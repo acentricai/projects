@@ -36,6 +36,7 @@ export const fakeProject = (id: string, name: string, look = 0): Project => ({
   name,
   timezone: "Europe/Berlin",
   avatar: { gradient: look },
+  manager: id.replace("pr-", "mb-manager"),
   revision: 1,
 });
 
