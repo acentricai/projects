@@ -132,7 +132,7 @@ func release(tx *store.Tx, a id.Agent, force bool) error {
 	if _, err := tx.Exec(`DELETE FROM waits WHERE agent=? AND (due<0 OR ?)`, a, force); err != nil || !force {
 		return err
 	}
-	_, err := tx.Exec(`UPDATE repairs SET due=0 WHERE run IN (SELECT run FROM turns WHERE agent=? AND state IN ('active', 'uncertain') AND state='uncertain')`, a)
+	_, err := tx.Exec(`UPDATE repairs SET due=0, attempts=0 WHERE run IN (SELECT run FROM turns WHERE agent=? AND state IN ('active', 'uncertain') AND state='uncertain')`, a)
 	return err
 }
 
@@ -364,7 +364,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		if r.at.phase == Recovering && r.state == "uncertain" {
 			st.Recovering = r.at.since
 		}
-		st.Stuck = r.at.phase == "" && hopeless(r.state, st.Problem, r.tries)
+		st.Stuck = r.at.phase == "" && hopeless(r.state, r.tries)
 		switch {
 		case r.state == "uncertain" && st.Phase == "" && st.Problem == "":
 			st.Problem, st.Waiting, due = ReconciliationRequired, Recovery, r.repair

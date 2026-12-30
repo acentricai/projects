@@ -14,8 +14,9 @@ import (
 )
 
 const (
-	// Core looks at an uncertain turn so often before somebody may give it up, which
-	// takes at least half a minute. It goes on afterwards.
+	// So many times Core tries to look at an uncertain turn before somebody may give it
+	// up, which takes at least half a minute. Without another problem it goes on
+	// afterwards. A look which shows that Core cannot settle the turn counts as all.
 	triesBeforeStuck = 5
 
 	abandonTime = 30 * time.Second
@@ -72,8 +73,8 @@ func (s *Service) Abandon(ctx context.Context, run id.Run, allowed func(*store.T
 		ended = true
 		fault.Point("loop/abandon/before-save")
 		err := s.db.Write(ctx, func(tx *store.Tx) error {
-			// A message or a resume may have cleared the problem meanwhile. That changes
-			// nothing: the turn is over, and the caller has decided.
+			// A resume may have asked for new tries meanwhile. That changes nothing: the
+			// turn is over, and the caller has decided.
 			if err := look(tx); err != nil && !errors.Is(err, errStillOpen) || !open {
 				return err
 			}
@@ -83,7 +84,8 @@ func (s *Service) Abandon(ctx context.Context, run id.Run, allowed func(*store.T
 			if _, err := tx.Exec(`UPDATE turns SET abandoned=1 WHERE run=?`, run); err != nil {
 				return err
 			}
-			_, err := tx.Exec(`UPDATE loops SET problem='' WHERE agent=?`, t.Agent)
+			// Any other problem is still there without this turn, such as a refused account.
+			_, err := tx.Exec(`UPDATE loops SET problem='' WHERE agent=? AND problem=?`, t.Agent, ReconciliationRequired)
 			return err
 		})
 		if err == nil {
@@ -101,25 +103,22 @@ func (s *Service) Abandon(ctx context.Context, run id.Run, allowed func(*store.T
 // the error errStillOpen.
 func abandonable(tx *store.Tx, run id.Run) (open bool, err error) {
 	var state string
-	var p Problem
 	var tries int
-	err = tx.QueryRow(`SELECT t.state, coalesce(l.problem, ''), coalesce(r.attempts, 0) FROM turns t
- LEFT JOIN loops l ON l.agent=t.agent LEFT JOIN repairs r ON r.run=t.run WHERE t.run=?`, run).Scan(&state, &p, &tries)
+	err = tx.QueryRow(`SELECT t.state, coalesce(r.attempts, 0) FROM turns t LEFT JOIN repairs r ON r.run=t.run WHERE t.run=?`, run).Scan(&state, &tries)
 	switch {
 	case err != nil:
 		return false, err
 	case state != "active" && state != "uncertain":
 		return false, nil
-	case !hopeless(state, p, tries):
+	case !hopeless(state, tries):
 		return true, errStillOpen
 	}
 	return true, nil
 }
 
-// hopeless says whether Core has tried to settle a turn and could not. A problem of an
-// agent with an uncertain turn always comes from that.
-func hopeless(state string, p Problem, tries int) bool {
-	return state == "uncertain" && (p != "" || tries >= triesBeforeStuck)
+// hopeless says whether Core has tried to settle a turn and could not.
+func hopeless(state string, tries int) bool {
+	return state == "uncertain" && tries >= triesBeforeStuck
 }
 
 // StuckTurn is a turn that Core cannot settle, and whose it is.

@@ -54,6 +54,8 @@ type process struct {
 
 	dead     atomic.Bool
 	leftover atomic.Bool // Something of an interrupted turn still runs.
+	occupied atomic.Bool // Nobody can open a session to repair it.
+	repairs  atomic.Int32
 	probes   chan<- probe
 	busy     atomic.Int32          // So many leases fail before anything is sent.
 	failure  atomic.Pointer[error] // Of the next turn, before anything is sent.
@@ -223,6 +225,10 @@ func (p *process) WithSelection(ctx context.Context, o accounts.Owner, c account
 }
 
 func (p *process) WithRecovery(ctx context.Context, account id.Account, session string, use func(context.Context, accounts.Repair) error) error {
+	p.repairs.Add(1)
+	if p.occupied.Load() {
+		return accounts.ErrBusy
+	}
 	return p.accounts.WithRecovery(ctx, account, session, func(ctx context.Context, r accounts.Repair) error { return use(ctx, repairing{r, p}) })
 }
 
