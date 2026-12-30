@@ -418,6 +418,76 @@ test("loads earlier messages without moving, and catches up over several pages",
   await working(p).waitFor();
 });
 
+test("keeps the text steady while a person scrolls up", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const manager = chat.manager();
+  for (let i = 1; i <= 20; i++) {
+    chat.write(manager, `Note ${i}`);
+    chat.reply(manager, Array.from({ length: 1 + ((i * 7) % 9) }, (_, k) => `Paragraph ${k}. ` + "Words that fill the line. ".repeat(8)).join("\n\n"));
+  }
+  const p = await paired(fake);
+  await p.getByText("Note 20", { exact: true }).waitFor();
+  await p.locator(".message-body p:not(.message-text)").first().waitFor(); // Markdown is ready.
+  await p.waitForTimeout(600); // It is at rest.
+  const moved = await conversation(p).evaluate(async (el) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const middle = el.getBoundingClientRect().top + el.clientHeight / 2;
+    const jumps: number[] = [];
+    while (el.scrollTop > 200) {
+      const read = [...el.querySelectorAll("article")].find((a) => a.getBoundingClientRect().bottom > middle)!;
+      const before = read.getBoundingClientRect().top;
+      el.scrollTop -= 120;
+      for (let i = 0; i < 3; i++) await frame();
+      const jump = read.getBoundingClientRect().top - before - 120;
+      if (Math.abs(jump) > 2) jumps.push(Math.round(jump));
+    }
+    return jumps;
+  });
+  assert.deepEqual(moved, []);
+});
+
+test("leaves a person alone who scrolls up while the conversation glides to its end", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  for (let i = 1; i <= 24; i++) chat.write(chat.manager(), `Note ${i}\n\nwith more lines`);
+  const p = await paired(fake);
+  await p.getByText("Note 24").waitFor();
+  const end = () => conversation(p).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await p.waitForTimeout(600); // It is at rest.
+  for (const key of ["", "Home"]) {
+    assert.ok((await end()) < 2);
+    await conversation(p).focus();
+    // Two frames after it has started to glide.
+    const glides = conversation(p).evaluate(
+      (el, scroll) =>
+        new Promise<void>((done) => {
+          const start = el.scrollTop;
+          const look = () => {
+            if (el.scrollTop <= start) return requestAnimationFrame(look);
+            if (scroll) el.scrollTop = 0;
+            done();
+          };
+          look();
+        }),
+      !key,
+    );
+    chat.write(chat.manager(), "A new one\n\nwith\n\nmany\n\nlines");
+    await glides;
+    if (key) await p.keyboard.press(key);
+    await p.waitForTimeout(700);
+    // The browser scrolls smoothly for a key. A glide would have won by now.
+    await p.waitForFunction(() => document.querySelector(".conversation")!.scrollTop === 0, undefined, { timeout: 2000 });
+    await conversation(p).evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await p.waitForTimeout(100);
+  }
+  // At the end it follows again.
+  chat.write(chat.manager(), "The last one");
+  await p.getByText("The last one").waitFor();
+  await p.waitForTimeout(700);
+  assert.ok((await end()) < 2);
+});
+
 test("shows replies as Markdown and never loads something from elsewhere", async () => {
   const { fake, chat } = await two();
   chat.reply(
