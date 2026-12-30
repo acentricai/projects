@@ -9,7 +9,6 @@ import (
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -262,11 +261,6 @@ func (s Members) Update(ctx context.Context, find Who, e Edit) (member team.Subj
 			return err
 		}
 		if plan.next != nil {
-			if open, err := loop.Unsettled(tx, plan.changed()); err != nil {
-				return err
-			} else if open {
-				return problem.Busy.Errorf("it is not known yet how the last turn ended, try again when that is settled")
-			}
 			if err := s.move(tx, member.Member, plan); err != nil {
 				return err
 			}
