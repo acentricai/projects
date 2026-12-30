@@ -181,11 +181,12 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
 
   return (
     <section className="project-chat" aria-label={route.at === "manager" ? "Manager" : "Member"} inert={inert}>
-      {thread?.messages.length ? (
+      {thread && (thread.messages.length || thread.abandoned.length) ? (
         <Conversation
           project={project.id}
           role={thread.member.role}
           messages={thread.messages}
+          abandoned={thread.abandoned}
           unread={thread.unread}
           lastSent={lastSent}
           read={read}

@@ -1,6 +1,6 @@
-import { lazy, memo, Suspense, useLayoutEffect, useRef } from "react";
+import { Fragment, lazy, memo, Suspense, useLayoutEffect, useRef } from "react";
 import { Check, Copy, Paperclip } from "lucide-react";
-import type { Message as ChatMessage, MemberRole } from "../api/generated.ts";
+import type { AbandonedTurn, Message as ChatMessage, MemberRole } from "../api/generated.ts";
 import { ScrollFade, useCopy } from "../ui/index.ts";
 import "./conversation.css";
 import { useFollow } from "./use-follow.ts";
@@ -109,6 +109,7 @@ export const Conversation = memo(function Conversation({
   project,
   role,
   messages,
+  abandoned,
   unread,
   lastSent,
   read,
@@ -118,6 +119,7 @@ export const Conversation = memo(function Conversation({
   project: string;
   role: MemberRole;
   messages: ChatMessage[];
+  abandoned: AbandonedTurn[];
   unread: number;
   /** The number of the last message sent from this screen. */
   lastSent: number;
@@ -126,12 +128,22 @@ export const Conversation = memo(function Conversation({
   loadingOlder: boolean;
 }) {
   const column = useRef<HTMLDivElement>(null);
-  const last = messages.at(-1)!;
-  const { handlers, follow } = useFollow(column, last.number);
+  // A member that only worked for the Manager can have a turn given up before its first message here.
+  const last = messages.at(-1)?.number ?? 0;
+  /** The turns that somebody gave up after this message and before the next one. */
+  const continued = (i: number) =>
+    abandoned
+      .filter(({ after }) => after >= (messages[i]?.number ?? 0) && after < (messages[i + 1]?.number ?? Infinity))
+      .map(({ turn, at, subagent }) => (
+        <p key={turn} className="chat-continued" title={new Date(at).toLocaleString()}>
+          {subagent ? `Continued without this turn of ${subagent}` : "Continued without this turn"}
+        </p>
+      ));
+  const { handlers, follow } = useFollow(column, last);
   useRead(column, unread, read);
   const anchor = useRef<{ number: number; offset: number } | null>(null);
   const releaseAnchor = useRef<(() => void) | null>(null);
-  const first = messages[0]!.number;
+  const first = messages[0]?.number ?? 0;
   useLayoutEffect(() => {
     const col = column.current;
     const el = col?.parentElement;
@@ -253,14 +265,12 @@ export const Conversation = memo(function Conversation({
             {loadingOlder ? "Loading…" : "Load earlier messages"}
           </button>
         )}
+        {continued(-1)}
         {messages.map((message, i) => (
-          <Message
-            key={message.id}
-            project={project}
-            role={role}
-            message={message}
-            previous={messages[i - 1]?.number}
-          />
+          <Fragment key={message.id}>
+            <Message project={project} role={role} message={message} previous={messages[i - 1]?.number} />
+            {continued(i)}
+          </Fragment>
         ))}
       </div>
     </ScrollFade>
