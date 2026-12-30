@@ -2,7 +2,6 @@ package resources
 
 import (
 	"context"
-	"crypto/rand"
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/store"
@@ -83,7 +82,7 @@ func InitialGrants(tx *store.Tx, who team.Subject, member id.Member, ids []id.Re
 
 func changeGrant(tx *store.Tx, rid id.Resource, member id.Member, grant bool) error {
 	if grant {
-		_, err := tx.Exec(`INSERT INTO resource_grants(resource,member,grant_id) VALUES(?,?,?) ON CONFLICT(resource,member) DO NOTHING`, rid, member, "rg-"+rand.Text())
+		_, err := tx.Exec(`INSERT INTO resource_grants(resource,member,grant_id) VALUES(?,?,?) ON CONFLICT(resource,member) DO NOTHING`, rid, member, id.New[id.ResourceGrant]())
 		return err
 	}
 	_, err := tx.Exec(`DELETE FROM resource_grants WHERE resource=? AND member=?`, rid, member)

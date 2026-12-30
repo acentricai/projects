@@ -54,7 +54,7 @@ func TestShowOffline(t *testing.T) {
 	defer cancel()
 	d := open()
 	cmd, err := d.Bash(ctx, `set -eu
-cd "$REMOTE_MACHINE_FILES_DIR"
+cd "$TOOLS_FILES_DIR"
 cat > ./-source
 while ! test -f "$BARRIER/go"; do sleep 0.02; done
 tools --help | grep -q 'Usage: tools'

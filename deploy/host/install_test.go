@@ -37,7 +37,7 @@ case "$1" in
   enable|bootstrap)
     if [ -f reject ]; then rm reject; exit 42; fi
     if [ -f broken ]; then exit 43; fi
-    cp .projects-machine/state/host.json running
+    cp .projects-host/state/host.json running
     cat running >>history ;;
   daemon-reload|reset-failed|disable) ;;
   *) exit 44 ;;
@@ -148,7 +148,7 @@ func (i *installer) run(success bool, input string, args ...string) string {
 func (i *installer) install(success bool, version, token, core string) string {
 	i.t.Helper()
 	i.put("candidate", strings.ReplaceAll(mockHost, "@release@", version))
-	args := []string{"install.sh", "candidate", i.home + "/.projects-machine", "projects", "user", core, "reverse-ws", "wss://example.test/machine/connect"}
+	args := []string{"install.sh", "candidate", i.home + "/.projects-host", "projects", "user", core, "reverse-ws", "wss://example.test/machine/connect"}
 	if token != "" {
 		args = append(args, token)
 	}
@@ -161,10 +161,10 @@ func (i *installer) install(success bool, version, token, core string) string {
 
 func (i *installer) finalize(success bool, action, token string) {
 	i.t.Helper()
-	i.run(success, i.script, "-s", "--", action, i.home+"/.projects-machine", "projects", "user", token)
+	i.run(success, i.script, "-s", "--", action, i.home+"/.projects-host", "projects", "user", token)
 }
 
-const root = ".projects-machine/"
+const root = ".projects-host/"
 const journal = root + ".host-update"
 
 func TestInstallTransaction(t *testing.T) {

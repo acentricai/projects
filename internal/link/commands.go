@@ -25,7 +25,7 @@ const (
 // directory. Regular files left there when the command ends are listed in
 // its result, at most MaxCommandFiles of them. Read them with Files.
 const (
-	FilesDirEnv     = "REMOTE_MACHINE_FILES_DIR"
+	FilesDirEnv     = "TOOLS_FILES_DIR"
 	MaxCommandFiles = 1000
 )
 

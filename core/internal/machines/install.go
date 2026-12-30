@@ -115,7 +115,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	if err != nil {
 		return "channel"
 	}
-	spec := hosts.Spec{Target: "boat:" + r.Environment, Root: "/opt/machine-host", Name: "default", Scope: "system", Mode: "websocket", Address: "0.0.0.0:7431", Endpoint: endpoint, Version: r.Version}
+	spec := hosts.Spec{Target: "boat:" + r.Environment, Root: "/opt/projects-host", Name: "default", Scope: "system", Mode: "websocket", Address: "0.0.0.0:7431", Endpoint: endpoint, Version: r.Version}
 	_, err = installer.InstallBound(ctx, run, spec, func(reg hosts.Registration) error {
 		if r.Host != "" && r.Host != reg.ID {
 			return problem.Conflict

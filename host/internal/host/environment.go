@@ -94,7 +94,7 @@ func loadProfile(parent context.Context, shell string) error {
 			continue
 		}
 		switch k {
-		case "", "_", "PWD", "OLDPWD", "SHLVL", "TERM", "TOOLS_SOCKET", "TOOLS_CONTEXT", "PROJECT_HOSTNAME", "PROJECT_PROXY", "REMOTE_MACHINE_FILES_DIR", "BOAT_API_KEY", "BOAT_TOKEN":
+		case "", "_", "PWD", "OLDPWD", "SHLVL", "TERM", "TOOLS_SOCKET", "TOOLS_CONTEXT", "PROJECT_HOSTNAME", "PROJECT_PROXY", "TOOLS_FILES_DIR", "BOAT_API_KEY", "BOAT_TOKEN":
 			continue
 		}
 		if err := os.Setenv(k, v); err != nil {
