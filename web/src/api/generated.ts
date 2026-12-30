@@ -233,6 +233,19 @@ export interface CreateProject {
   machine?: string;
 }
 
+export interface CreateResource {
+  /** Lowercase letter, then lowercase letters, digits or hyphens. Up to 64 bytes. */
+  name: string;
+  /** Up to 4096 bytes. */
+  description?: string;
+  /** HTTPS or loopback HTTP. Up to 4096 bytes. */
+  url: string;
+  /** Write only. Up to 8192 bytes. */
+  bearerToken?: string;
+  /** Neither right by default. Settings grants both. */
+  manager?: ResourceRights;
+}
+
 export interface CreditBalance {
   has_credits: boolean;
   unlimited: boolean;
@@ -275,6 +288,19 @@ export interface EditProject {
   name?: string;
   timezone?: string;
   avatar?: NewAvatar;
+}
+
+/**
+ * EditResource changes only the supplied fields. Changing the URL of a
+ * credentialed resource requires replacing or explicitly clearing its token.
+ */
+export interface EditResource {
+  revision: number;
+  name?: string;
+  description?: string;
+  url?: string;
+  /** Omit to keep the token, empty to clear it. */
+  bearerToken?: string;
 }
 
 /** Error is the body of every response that is not a success. */
@@ -645,6 +671,66 @@ export interface Reply {
   excerpt: string;
 }
 
+export interface Resource {
+  id: string;
+  revision: number;
+  name: string;
+  description: string;
+  url: string;
+  hasBearerToken: boolean;
+  toolCount: number;
+}
+
+/** Supply at most one stdin. An empty stream is different from no input. */
+export interface ResourceCall {
+  tool: string;
+  args?: string[];
+  stdin?: string;
+  stdinBase64?: string;
+}
+
+export interface ResourceDetail {
+  resource: Resource;
+  tools: ResourceTool[];
+  /** human or manager */
+  managedBy: string;
+  manager: ResourceRights;
+  members: string[];
+  pendingRevocations: number;
+}
+
+export interface ResourceResult {
+  exitCode: number;
+  stdout?: string;
+  stderr?: string;
+  stdoutBase64?: string;
+  stderrBase64?: string;
+}
+
+/** A stale revision gives a conflict. Reload the resource list. */
+export interface ResourceRevision {
+  revision: number;
+}
+
+export interface ResourceRights {
+  use: boolean;
+  delegate: boolean;
+}
+
+export interface ResourceSettings {
+  ready: boolean;
+  /** By name. */
+  resources: Resource[];
+}
+
+export interface ResourceTool {
+  name: string;
+  summary: string;
+  args?: string;
+  details?: string;
+  stdin: boolean;
+}
+
 export interface RetryMachineSetup {
   attempt: number;
   use_project_setup: boolean;
@@ -846,6 +932,12 @@ export interface Routes {
   "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
   "GET /v1/projects/{project}/members": { key: false; response: Member[] };
   "POST /v1/projects/{project}/members": { key: true; request: CreateMember; response: Member };
+  "POST /v1/projects/{project}/resources/{resource}/refresh": { key: false; request: ResourceRevision; response: Resource };
+  "GET /v1/projects/{project}/resources/{resource}/tools": { key: false; response: ResourceTool[] };
+  "DELETE /v1/projects/{project}/resources/{resource}": { key: false; request: ResourceRevision };
+  "PATCH /v1/projects/{project}/resources/{resource}": { key: false; request: EditResource; response: Resource };
+  "GET /v1/projects/{project}/resources": { key: false; response: ResourceSettings };
+  "POST /v1/projects/{project}/resources": { key: true; request: CreateResource; response: Resource };
   "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };
