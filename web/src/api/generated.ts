@@ -127,6 +127,11 @@ export interface ChangesStart {
   number: number;
 }
 
+/** CheckPreview asks whether something listens on a port. */
+export interface CheckPreview {
+  port: number;
+}
+
 /** Choice is the account, model and settings of an agent. */
 export interface Choice {
   account: string;
@@ -257,6 +262,8 @@ export interface EditOwner {
   /** Up to 100 characters. */
   name?: string;
   avatar?: NewAvatar;
+  /** Empty means UTC. An unknown one is "invalid". */
+  timezone?: string;
 }
 
 /**
@@ -283,6 +290,46 @@ export interface Error {
 }
 
 export type ErrorCode = "invalid" | "denied" | "not_found" | "conflict" | "too_large" | "busy" | "offline" | "unavailable" | "timeout" | "internal";
+
+export interface GitHubAccount {
+  id: string;
+  name: string;
+  /** If false, ask the owner to reconnect. */
+  connected: boolean;
+  /** API path to the saved avatar. */
+  picture?: string;
+}
+
+export interface GitHubLogin {
+  id: string;
+  account?: string;
+  status: GitHubLoginStatus;
+  url?: string;
+  user_code?: string;
+  expires_at?: string;
+  /** declined, expired, wrong_github or sign_in_failed. */
+  problem?: string;
+}
+
+/** GitHubLoginStatus disappears with the login after success or cancellation. */
+export type GitHubLoginStatus = "starting" | "waiting" | "failed";
+
+/**
+ * GitHubSettings lists accounts in connection order. Commands use the first
+ * connected one. To disconnect an account, pass ?next= with the ID of the
+ * first connected account that would remain.
+ */
+export interface GitHubSettings {
+  accounts: GitHubAccount[];
+  access_url: string;
+  /** Only for the client that started it. */
+  login?: GitHubLogin;
+}
+
+export interface GitHubSignIn {
+  /** For reconnect only. */
+  account?: string;
+}
 
 /**
  * Grants are the models that a project may use, by account and model ID. What is
@@ -360,6 +407,16 @@ export interface Limits {
   zero_spend_cap?: boolean;
   pools?: LimitPool[];
   windows: LimitWindow[];
+}
+
+/**
+ * MachineLink reserves the ID of a personal Machine. Treat the command
+ * as a secret. Issuing another link replaces this client's previous one.
+ */
+export interface MachineLink {
+  id: string;
+  command: string;
+  expires_at: string;
 }
 
 export interface MachineNetwork {
@@ -495,8 +552,41 @@ export interface Owner {
   /** Empty until setup is finished. */
   name: string;
   avatar: Avatar;
+  /** Such as "Europe/Berlin", or "UTC" until it is set. New projects start with it. */
+  timezone: string;
   /** Goes up with every edit. */
   revision: number;
+}
+
+/**
+ * PersonalMachine includes offline Machines. Only an available one may
+ * be chosen for a new Manager. Removing it never deletes the computer.
+ */
+export interface PersonalMachine {
+  id: string;
+  name: string;
+  os: string;
+  arch: string;
+  online: boolean;
+  available: boolean;
+  /** The project using it, if any. */
+  project?: string;
+}
+
+/** Port is a TCP port on which a program on the Manager's Machine listens. */
+export interface Port {
+  port: number;
+  /** Left out if it is not known. */
+  process?: string;
+}
+
+/**
+ * Preview says what access to the port is for. Gateway keeps the Machine with the
+ * access that it gives, and names it with every connection. Then the access does
+ * not carry over to a Machine that the Manager gets later.
+ */
+export interface Preview {
+  machine: string;
 }
 
 export interface PreviewLimits {
@@ -562,6 +652,26 @@ export interface SetCompaction {
   tokens: number;
 }
 
+/**
+ * Setup says what a new installation has so far. It reports what Core knows and
+ * contacts nobody. The order of the steps is the client's business.
+ */
+export interface Setup {
+  /** A provider account is connected. */
+  accounts: boolean;
+  /** Boat has a key. */
+  boat: boolean;
+  /** A GitHub account is connected. */
+  github: boolean;
+  /** The owner has a name. */
+  owner: boolean;
+  /**
+   * The project that was created with the key "first-project". It stays here
+   * after that project is deleted. Then new projects need a fresh key.
+   */
+  first_project?: string;
+}
+
 export interface SpendLimit {
   unit: string;
   used: string;
@@ -601,6 +711,40 @@ export interface Stop {
 }
 
 export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "checking" | "authentication_required" | "selection_denied" | "model_unavailable" | "provider_unavailable" | "archive_unavailable" | "images_unavailable" | "failed";
+
+export interface Terminal {
+  id: string;
+  /** Someone uses it. Connecting to it takes it over. */
+  attached: boolean;
+}
+
+/** TerminalEnd says why the connection to a terminal was closed. */
+export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "unavailable" | "invalid";
+
+export interface TerminalMessage {
+  type: TerminalMessageType;
+  /** With "ready". */
+  id?: string;
+  /** With "exit". Left out is 0. */
+  code?: number;
+}
+
+export type TerminalMessageType = "ready" | "exit";
+
+/** TerminalOpen starts a shell, or connects to one that is running. */
+export interface TerminalOpen {
+  /** Left out starts a new one. */
+  id?: string;
+  cols: number;
+  rows: number;
+}
+
+export interface TerminalResize {
+  /** "resize" */
+  type: string;
+  cols: number;
+  rows: number;
+}
 
 /** Upload is a body that is the file itself, not JSON. */
 export type Upload = Blob;
@@ -649,15 +793,30 @@ export interface Routes {
   "GET /v1/boat": { key: false; response: BoatAccount };
   "PUT /v1/boat": { key: false; request: EditBoat; response: BoatAccount };
   "GET /v1/changes": { key: false; events: Change };
+  "POST /v1/github/check": { key: false; response: GitHubSettings };
+  "GET /v1/github/picture/{version}": { key: false };
+  "DELETE /v1/github/sign-in/{login}": { key: false };
+  "POST /v1/github/sign-in": { key: false; request: GitHubSignIn };
+  "DELETE /v1/github/{account}": { key: false };
+  "GET /v1/github": { key: false; response: GitHubSettings };
+  "DELETE /v1/machine-links/{link}": { key: false };
+  "GET /v1/machine-links": { key: false; response: MachineLink[] };
+  "POST /v1/machine-links": { key: true; response: MachineLink };
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
+  "DELETE /v1/personal-machines/{machine}": { key: false };
+  "GET /v1/personal-machines": { key: false; response: PersonalMachine[] };
   "GET /v1/projects/{project}/accounts/{account}/models/{model}": { key: false; response: Model };
   "GET /v1/projects/{project}/accounts/{account}/models": { key: false; response: Model[] };
   "GET /v1/projects/{project}/accounts": { key: false; response: Account[] };
   "GET /v1/projects/{project}/attachments/{attachment}": { key: false };
   "POST /v1/projects/{project}/attachments": { key: false; request: Upload; response: Attachment };
   "GET /v1/projects/{project}/avatar/{version}": { key: false };
+  "GET /v1/projects/{project}/manager/ports": { key: false; response: Port[] };
+  "GET /v1/projects/{project}/manager/terminal": { key: false };
+  "DELETE /v1/projects/{project}/manager/terminals/{terminal}": { key: false };
+  "GET /v1/projects/{project}/manager/terminals": { key: false; response: Terminal[] };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };
   "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
@@ -668,5 +827,6 @@ export interface Routes {
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };
   "POST /v1/projects": { key: true; request: CreateProject; response: Project };
+  "GET /v1/setup": { key: false; response: Setup };
   "GET /v1/status": { key: false; response: Status };
 }

@@ -10,8 +10,13 @@ import (
 // can use them. Whoever adds a handler removes the line here. Core does not start
 // with both. The list must be empty before the first real installation.
 var planned = []string{
-	"GET /v1/boat",
-	"PUT /v1/boat",
+	"GET /v1/hosts/{host}",
+	"POST /v1/hosts/{host}/refresh",
+	"GET /v1/personal-machines",
+	"DELETE /v1/personal-machines/{machine}",
+	"GET /v1/machine-links",
+	"POST /v1/machine-links",
+	"DELETE /v1/machine-links/{link}",
 	"GET /v1/machines",
 	"GET /v1/machines/{machine}",
 	"DELETE /v1/machines/{machine}",
@@ -58,6 +63,13 @@ var planned = []string{
 	"PUT /v1/projects/{project}/members/{member}/read",
 	"POST /v1/projects/{project}/attachments",
 	"GET /v1/projects/{project}/attachments/{attachment}",
+	"DELETE /v1/projects/{project}/manager/terminals/{terminal}",
+	"GET /v1/projects/{project}/manager/ports",
+	"GET /v1/projects/{project}/manager/previews/{port}",
+	"GET /v1/projects/{project}/manager/terminal",
+	"GET /v1/projects/{project}/manager/terminals",
+	"POST /v1/projects/{project}/manager/previews",
+	"GET /v1/setup",
 }
 
 func notYet(patterns []string) Handlers {

@@ -122,6 +122,32 @@ func (g *ModelGrant) resolve(ctx context.Context, p provider.Provider, c Choice)
 	return c, ctx.Err()
 }
 
+// ValidateChoice checks a proposed assignment before its owner exists. The
+// returned choice includes any required default. This is not a reservation:
+// check the grants again when saving, and use WithSelection for every turn.
+func (s *Service) ValidateChoice(ctx context.Context, c Choice, g Grants) (Choice, error) {
+	var resolved Choice
+	err := s.withChoice(ctx, c, g, func(_ context.Context, _ provider.Provider, checked Choice) error {
+		resolved = checked
+		return nil
+	})
+	return resolved, err
+}
+
+func (s *Service) withChoice(ctx context.Context, c Choice, g Grants, use func(context.Context, provider.Provider, Choice) error) error {
+	c, rule, err := g.check(c)
+	if err != nil {
+		return err
+	}
+	return s.with(ctx, c.Account, func(ctx context.Context, p provider.Provider) error {
+		c, err := rule.resolve(ctx, p, c)
+		if err != nil {
+			return err
+		}
+		return use(ctx, p, c)
+	})
+}
+
 // Model is a model that may be chosen, with the settings that may be. A nil slice
 // or pointer means unknown. An empty slice means that there is no choice.
 type Model struct {

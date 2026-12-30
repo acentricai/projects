@@ -42,3 +42,14 @@ tar -tzf "${backup[0]}" var/lib/projects-core/{core.db,test-attachment} var/lib/
 ln -sfn "$root/releases/$(printf '%040d' 1)" "$root/current"
 bash "$release/manage.sh" backup
 assert_running
+
+# Serve the public origin through the actual proxy. Never request a public
+# certificate or install a trust root on the runner.
+stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
+cp -a "$release/." "$stage/"
+sed -i '/cert_issuer acme {/,/^\s*}/c\	local_certs\n\tskip_install_trust' "$stage/Caddyfile"
+grep -q local_certs "$stage/Caddyfile"
+bash "$stage/manage.sh" install --tls-port 18443 projects.example.test
+probe=(curl -ksS --noproxy '*' --max-time 5 --connect-to projects.example.test:443:127.0.0.1:18443 -o /dev/null -w '%{http_code}')
+[[ $("${probe[@]}" https://projects.example.test/pair) = 200 ]]
+[[ $("${probe[@]}" https://projects.example.test/machine/connect) = 403 ]]
