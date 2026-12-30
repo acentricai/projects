@@ -53,6 +53,7 @@ POST /v1/machine-links
 POST /v1/projects
 POST /v1/projects/{project}/attachments
 POST /v1/projects/{project}/members
+POST /v1/projects/{project}/members/{member}/abandon
 POST /v1/projects/{project}/members/{member}/machine/restart
 POST /v1/projects/{project}/members/{member}/messages
 POST /v1/projects/{project}/members/{member}/provision
