@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { call } from "../api/client.ts";
 import type { Resource } from "../api/generated.ts";
@@ -32,7 +32,7 @@ export function ResourceDialog({
   const [clear, setClear] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [key, setKey] = useState(() => crypto.randomUUID());
+  const key = useRef<string | undefined>(undefined);
   const removing = kind === "remove";
   const needsTokenChoice =
     row?.has_bearer_token && row.url !== url.trim() && !clear && !token.trim();
@@ -67,7 +67,7 @@ export function ResourceDialog({
               params: { project, resource: row.id }, body: { ...body, revision: row.revision }, timeout,
             })
           : await call("POST /v1/projects/{project}/resources", {
-              params: { project }, body: { ...body, manager: { use: true, delegate: true } }, key, timeout,
+              params: { project }, body: { ...body, manager: { use: true, delegate: true } }, key: key.current ??= crypto.randomUUID(), timeout,
             }));
       }
     } catch (e) {
@@ -100,7 +100,7 @@ export function ResourceDialog({
                   ? "Edit resource"
                   : "Add resource"}
             </Dialog.Title>
-            <form onSubmit={submit} onChange={() => setKey(crypto.randomUUID())}>
+            <form onSubmit={submit} onChange={() => { key.current = undefined; }}>
               {kind === "remove" ? (
                 <Dialog.Description>
                   Removing <strong>{row.name}</strong> disconnects its tools
