@@ -141,7 +141,7 @@ func childOptions(args []string, stdin []byte, create bool) (workflows.ChildOpti
 		o.Cwd = cwd
 	}
 	if f.set["reasoning"] {
-		o.Effort = new(withReasoning(accounts.Choice{}, *level))
+		o.Reasoning = func(c accounts.Choice) accounts.Choice { return withReasoning(c, *level) }
 	}
 	if !create {
 		if f.NFlag() == 0 {

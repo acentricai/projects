@@ -31,23 +31,13 @@ func (d Delegation) parent(tx *store.Tx) (team.Subject, error) {
 type ChildOptions struct {
 	Name, Cwd *string
 	Model     string
-	Effort    *accounts.Choice // Only Reasoning and Persistent are used.
+	Reasoning func(accounts.Choice) accounts.Choice
 }
 
 func (d Delegation) choose(ctx context.Context, base team.Selection, grants accounts.Grants, o ChildOptions) (accounts.Choice, error) {
-	next := base.Choice
-	if o.Model != "" && o.Model != next.Model {
-		if o.Effort == nil {
-			choice, err := d.Accounts.InitialChoice(ctx, next.Account, o.Model, grants)
-			if err != nil {
-				return accounts.Choice{}, unchecked(ctx, err)
-			}
-			return choice, nil
-		}
-		next.Model = o.Model
-	}
-	if o.Effort != nil {
-		next.Persistent, next.Reasoning = o.Effort.Persistent, o.Effort.Reasoning
+	next, err := d.edited(ctx, base.Choice, Edit{Model: o.Model, Reasoning: o.Reasoning}, grants)
+	if err != nil {
+		return accounts.Choice{}, err
 	}
 	checked, err := Choose(ctx, d.Accounts, []team.Selection{base}, grants, next)
 	if err != nil {
