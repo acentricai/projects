@@ -25,7 +25,7 @@ One real path through the real programs, and proof that the design holds when th
 
 ## What to build
 
-- **`app`:** builds every module, installs all handlers, then accepts connections. Follow the startup order in section 5 of the architecture, not the late setters in `core/cmd/harness-core/main.go`.
+- **`app`:** builds every module, installs all handlers, then accepts connections. Follow the startup order in section 4 of the architecture, not the late setters in `core/cmd/harness-core/main.go`.
 - **`tools`:** the command registry and help from `cli/`, the request handler from `server/server.go`, the caller check from `agents/cli.go`, the native tools from `agents/native.go`. Commands for now: `ping` and `message send`.
 - **`workflows`:** create a project with a Manager on an attached Machine, and send a message.
 - **Routes:** create a project, send and list messages, pause, resume, read a transcript.
