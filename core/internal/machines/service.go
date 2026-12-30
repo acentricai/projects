@@ -28,6 +28,11 @@ type Hosts interface {
 type provider interface {
 	Verify(context.Context, string) (string, error)
 	SetKey(string)
+	Allocate(context.Context, string, boat.Options, time.Time) (string, error)
+	Installer(context.Context, string, string) (string, func(context.Context, string, []byte) ([]byte, error), error)
+	Delete(context.Context, string, string, time.Time) error
+	Inspect(context.Context, string, string) (boat.PowerStatus, error)
+	Maintain(context.Context, string, string, bool, int) error
 }
 
 type Service struct {
@@ -37,14 +42,26 @@ type Service struct {
 	log   *events.Log
 	hosts Hosts
 
-	// Only temporary leases live here. A command takes a durable hold in
-	// its dispatch transaction, so removal is safe even before recovery runs.
-	mu     sync.Mutex
+	life          context.Context
+	cancel        context.CancelFunc
+	workers       sync.WaitGroup
+	handlers      Handlers
+	wake          chan struct{}
+	renewAfter    time.Duration
+	cycles        map[id.Machine]*cycle
+	powerProblems map[id.Machine]bool
+	// Temporary leases, and mirrored durable holds for powered Machines.
+	// SQLite is authoritative; Start restores these before workers run.
+	mu     sync.RWMutex
 	leases map[id.Machine]int
 }
 
 func New(db *store.DB, log *events.Log, hosts Hosts) *Service {
-	return &Service{db: db, log: log, hosts: hosts, boat: boat.New(""), leases: make(map[id.Machine]int)}
+	return &Service{
+		db: db, log: log, hosts: hosts, boat: boat.New(""),
+		leases: make(map[id.Machine]int), cycles: make(map[id.Machine]*cycle),
+		powerProblems: make(map[id.Machine]bool), renewAfter: 30 * time.Second, wake: make(chan struct{}, 1),
+	}
 }
 
 // Attach binds a registered Host to one Machine until removal.
@@ -65,77 +82,85 @@ func (s *Service) Attach(tx *store.Tx, host id.Host) (id.Machine, error) {
 
 func (s *Service) Host(tx *store.Tx, m id.Machine) (id.Host, error) {
 	var h id.Host
-	err := tx.QueryRow(`SELECT host FROM machines WHERE id=?`, m).Scan(&h)
+	err := tx.QueryRow(`SELECT host FROM machines WHERE id=? AND host IS NOT NULL AND state!='removing'`, m).Scan(&h)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", problem.NotFound.Errorf("no such Machine")
 	}
 	return h, err
 }
 
-// Remove and Acquire serialize through the writer. Attached Machines have
-// no external cleanup, so removal begins and ends in this transaction.
-func (s *Service) Remove(tx *store.Tx, m id.Machine) error {
-	s.mu.Lock()
-	busy := s.leases[m] > 0
-	s.mu.Unlock()
-	if busy {
-		return problem.Conflict.Errorf("Machine in use")
-	}
-	r, err := tx.Exec(`DELETE FROM machines WHERE id=? AND command_holds=0`, m)
-	if err != nil {
-		return err
-	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		if _, err := s.Host(tx, m); errors.Is(err, problem.NotFound) {
-			return nil
-		} else if err != nil {
-			return err
-		}
-		return problem.Conflict.Errorf("Machine has running commands")
-	}
-	return s.log.Touch(tx, events.Machine, string(m))
+func (s *Service) busy(m id.Machine) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.leases[m] > 0
 }
 
 type Lease struct {
-	Machine    link.Machine
-	Release    func()
-	id         id.Machine
-	hosts      Hosts
-	host       id.Host
-	generation int64
+	Machine            link.Machine
+	Release            func()
+	id                 id.Machine
+	service            *Service
+	token, environment string
+	host               id.Host
+	generation         int64
 }
 
 // Ready checks the live binding, not merely connectivity. A reconnected
 // Host can be online before its tools and network endpoints are installed.
 func (l Lease) Ready() bool {
-	_, ready := l.hosts.Ready(l.host)
+	_, ready := l.service.hosts.Ready(l.host)
 	return ready && l.Machine.Info().Online
 }
 
 // Acquire pins the binding through Release, not just for the life of ctx.
 func (s *Service) Acquire(ctx context.Context, m id.Machine) (Lease, error) {
-	l := Lease{id: m, hosts: s.hosts}
+	return s.acquire(ctx, m, "", false, false)
+}
+
+func (s *Service) AcquireReady(ctx context.Context, m id.Machine) (Lease, error) {
+	return s.acquire(ctx, m, "", false, true)
+}
+
+// AcquireSetup allows just the saved setup attempt to run before attachment.
+func (s *Service) AcquireSetup(ctx context.Context, m id.Machine, key string) (Lease, error) {
+	return s.acquire(ctx, m, key, false, true)
+}
+
+// AcquireSetupOutput allows diagnosis of a failed script, not a launch.
+func (s *Service) AcquireSetupOutput(ctx context.Context, m id.Machine) (Lease, error) {
+	return s.acquire(ctx, m, "", true, false)
+}
+
+func (s *Service) acquire(ctx context.Context, m id.Machine, key string, logs, wait bool) (Lease, error) {
+	l := Lease{id: m, service: s}
+	var hostname string
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
-		err := tx.QueryRow(`SELECT host,generation FROM machines WHERE id=?`, m).Scan(&l.host, &l.generation)
-		if errors.Is(err, sql.ErrNoRows) {
+		var state State
+		var attempt string
+		err := tx.QueryRow(`SELECT coalesce(host,''),generation,coalesce(token,''),coalesce(environment,''),coalesce(hostname,''),state,coalesce(setup_key,'') FROM machines WHERE id=?`, m).Scan(&l.host, &l.generation, &l.token, &l.environment, &hostname, &state, &attempt)
+		if errors.Is(err, sql.ErrNoRows) || state == Removing {
 			return problem.NotFound.Errorf("no such Machine")
 		}
 		if err != nil {
 			return err
 		}
+		if state != Attached && !(state == SettingUp && (logs || key != "" && key == attempt)) {
+			return problem.Unavailable.Errorf("Machine is not ready")
+		}
 		s.mu.Lock()
-		s.leases[m]++
-		s.mu.Unlock()
-		l.Release = sync.OnceFunc(func() {
-			s.mu.Lock()
-			defer s.mu.Unlock()
-			s.leases[m]--
-			if s.leases[m] == 0 {
-				delete(s.leases, m)
-			}
-		})
+		defer s.mu.Unlock()
+		if l.token != "" && (s.life == nil || s.life.Err() != nil) {
+			return link.ErrUnavailable
+		}
+		l.Release = s.holdLocked(m, l.token, l.environment)
 		return nil
 	})
+	if err == nil && l.token != "" {
+		err = s.waitForPower(ctx, m)
+	}
+	if err == nil && (wait || l.token != "") {
+		err = s.waitForHost(ctx, l.host)
+	}
 	if err == nil {
 		l.Machine, err = s.hosts.Machine(l.host)
 	}
@@ -148,20 +173,29 @@ func (s *Service) Acquire(ctx context.Context, m id.Machine) (Lease, error) {
 		}
 		return Lease{}, err
 	}
+	if hostname != "" {
+		l.Machine = networkMachine{Machine: l.Machine, hostname: hostname}
+	}
 	return l, nil
 }
 
-// AcquireReady also allows time for a Host to reconnect after restart.
-func (s *Service) AcquireReady(ctx context.Context, m id.Machine) (Lease, error) {
+func (s *Service) waitForHost(ctx context.Context, h id.Host) error {
+	if _, ready := s.hosts.Ready(h); ready {
+		return nil
+	}
+	if refresh, ok := s.hosts.(interface{ Refresh(id.Host) error }); ok {
+		_ = refresh.Refresh(h)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
 	for {
-		l, err := s.Acquire(ctx, m)
-		if !errors.Is(err, link.ErrOffline) {
-			return l, err
-		}
 		select {
 		case <-ctx.Done():
-			return Lease{}, ctx.Err()
-		case <-time.After(200 * time.Millisecond):
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+		if _, ready := s.hosts.Ready(h); ready {
+			return nil
 		}
 	}
 }
@@ -176,17 +210,29 @@ func (l Lease) HoldCommand(tx *store.Tx) error {
 	if n, _ := r.RowsAffected(); n != 1 {
 		return problem.Conflict.Errorf("the Machine changed")
 	}
+	if l.token != "" {
+		// Transfer power to the durable hold before releasing this temporary one.
+		tx.AfterCommit(func() {
+			s := l.service
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.life.Err() == nil {
+				s.holdLocked(l.id, l.token, l.environment)
+			}
+		})
+	}
 	return nil
 }
 
 // ReleaseCommand runs only in the transaction recording a terminal result.
 func (s *Service) ReleaseCommand(tx *store.Tx, m id.Machine) error {
-	r, err := tx.Exec(`UPDATE machines SET command_holds=command_holds-1 WHERE id=?`, m)
+	var managed bool
+	err := tx.QueryRow(`UPDATE machines SET command_holds=command_holds-1 WHERE id=? RETURNING token IS NOT NULL`, m).Scan(&managed)
 	if err != nil {
 		return err
 	}
-	if n, _ := r.RowsAffected(); n != 1 {
-		return errors.New("missing Machine for active command")
+	if managed {
+		tx.AfterCommit(func() { s.release(m) })
 	}
 	return nil
 }
