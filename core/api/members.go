@@ -41,6 +41,9 @@ type Member struct {
 	Revision int64      `json:"revision"`      // Of the name and the choice, see EditMember.
 	Busy     bool       `json:"busy"`          // A turn runs, or something waits to start one.
 	Stop     *Stop      `json:"stop,omitzero"` // Left out if nothing keeps it from working.
+	// What it does right now, and since when. Left out if it does nothing.
+	Phase      Phase     `json:"phase,omitempty"`
+	PhaseSince time.Time `json:"phase_since,omitzero"`
 	// Turns that keep the member or a subagent from working until somebody acts.
 	Stuck []StuckTurn `json:"stuck,omitempty"`
 	// How its Machine is. A member can think and answer while it is not ready.
@@ -53,6 +56,18 @@ type MemberRole string
 const (
 	RoleManager MemberRole = "manager"
 	RoleMember  MemberRole = "member"
+)
+
+// Phase is a part of a turn. A new one is announced as a change, at most once a second.
+type Phase string
+
+const (
+	PhaseStarting   Phase = "starting"
+	PhaseInference  Phase = "inference" // The model thinks or writes.
+	PhaseTools      Phase = "tools"
+	PhaseCompacting Phase = "compacting"
+	PhaseSettling   Phase = "settling"   // The model has finished. Its work is being saved.
+	PhaseRecovering Phase = "recovering" // Core finds out how the last turn ended.
 )
 
 // Stop says why a member does not work. Only the reason that matters most is given.

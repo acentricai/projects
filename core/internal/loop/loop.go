@@ -101,6 +101,8 @@ type slot struct {
 	stop  context.CancelFunc
 	phase Phase
 	since time.Time
+	// Whose phase this is on screens. Empty for a subagent, and until it is known.
+	member id.Member
 }
 
 // New also marks the turns that the last process was running as uncertain. Run

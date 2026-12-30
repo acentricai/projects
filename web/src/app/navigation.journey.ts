@@ -134,11 +134,29 @@ test("shows changes from elsewhere, also when an event or the connection is lost
   await button(p, "Project, Second").waitFor();
 });
 
+test("says when Core is out of reach for a while, and when it is back", async () => {
+  const fake = await two();
+  const p = await paired(fake);
+  await button(p, "Project, Default").waitFor();
+  const text = p.getByText("Can’t reach your core. Reconnecting…");
+  fake.offline = true;
+  fake.cut();
+  await text.waitFor();
+  await shot(p, "core-down");
+  fake.offline = false;
+  await text.waitFor({ state: "detached" });
+});
+
 test("offers a new project when there is none", async () => {
   const fake = await start();
   const p = await paired(fake);
   await button(p, "New project").waitFor();
+  await heading(p, "Create a project to start");
   await shot(p, "no-projects");
+  await button(p, "Create project").click();
+  await p.waitForURL("**/new");
+  await p.goBack();
+  await heading(p, "Create a project to start");
   fake.projects = [fakeProject("pr-one", "Default")];
   fake.changed("project", "pr-one");
   await button(p, "Project, Default").waitFor();

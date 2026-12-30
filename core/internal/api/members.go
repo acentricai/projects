@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -241,6 +242,7 @@ func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
 			return nil, err
 		}
 		m.Busy = !m.Archived && m.Stop == nil && (st.Run != "" || st.Inputs > 0)
+		m.Phase, m.PhaseSince = phase(st)
 		if m.Machine, err = v.machine(tx, who.Machine); err != nil {
 			return nil, err
 		}
@@ -267,6 +269,17 @@ func (v views) machine(tx *store.Tx, m id.Machine) (api.MemberMachine, error) {
 		out.Reason, out.Retryable = "The Machine could not be set up.", true
 	}
 	return out, nil
+}
+
+// phase leaves out what the loop still does after the end of a turn.
+func phase(st loop.Status) (api.Phase, time.Time) {
+	switch {
+	case !st.Recovering.IsZero():
+		return api.PhaseRecovering, st.Recovering.UTC()
+	case st.Phase == loop.Starting, st.Phase != "" && st.Run != "":
+		return api.Phase(st.Phase), st.Since.UTC()
+	}
+	return "", time.Time{}
 }
 
 func stopped(st loop.Status) api.StopReason {

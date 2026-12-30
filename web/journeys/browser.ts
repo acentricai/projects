@@ -52,7 +52,7 @@ export function journeys() {
 
   /** A new browser profile that is not paired. */
   async function page(viewport = desktop) {
-    const context = await browser.newContext({ viewport, permissions: ["clipboard-read", "clipboard-write"] });
+    const context = await browser.newContext({ viewport, hasTouch: viewport === phone, isMobile: viewport === phone, permissions: ["clipboard-read", "clipboard-write"] });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
     page.on("pageerror", (error) => mistakes.push(error.message));

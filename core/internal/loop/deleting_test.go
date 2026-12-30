@@ -42,7 +42,7 @@ func TestDeleteDuringRecovery(t *testing.T) {
 		if err := guard(tx); err != nil {
 			return err
 		}
-		w.loop.start(t.Context(), &work, done, x.Agent, Recovering, func(*slot) error { return w.loop.recover(t.Context(), x.run) })
+		w.loop.start(t.Context(), &work, done, x.Agent, Recovering, func(slot *slot) error { return w.loop.recover(t.Context(), x.run, slot) })
 		// Had it taken the slot first, deletion would have waited.
 		if err := guard(tx); !errors.Is(err, problem.Busy) {
 			return errors.New("deletion did not wait for a repair")

@@ -124,6 +124,9 @@ export interface BoatAccount {
  * Change says that an object is new, different or gone. The client reads the
  * object to find out which. Numbers only grow. If an object changes several
  * times, a client that was away gets only the last change.
+ *
+ * What is not stored, such as the phase of a member, changes without a new number: the
+ * last one is repeated. A client that was away does not get these changes later.
  */
 export interface Change {
   number: number;
@@ -631,6 +634,9 @@ export interface Member {
   busy: boolean;
   /** Left out if nothing keeps it from working. */
   stop?: Stop;
+  /** What it does right now, and since when. Left out if it does nothing. */
+  phase?: Phase;
+  phase_since?: string;
   /** Turns that keep the member or a subagent from working until somebody acts. */
   stuck?: StuckTurn[];
   /** How its Machine is. A member can think and answer while it is not ready. */
@@ -763,6 +769,9 @@ export interface PersonalMachine {
   /** The project using it, if any. */
   project?: string;
 }
+
+/** Phase is a part of a turn. A new one is announced as a change, at most once a second. */
+export type Phase = "starting" | "inference" | "tools" | "compacting" | "settling" | "recovering";
 
 /** Port is a TCP port on which a program on the Manager's Machine listens. */
 export interface Port {

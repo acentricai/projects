@@ -43,6 +43,8 @@ func streamChanges(w http.ResponseWriter, r *http.Request, db *store.DB, log *ev
 		}
 		after = n
 	}
+	hints := log.Hints() // From here on, because the client reads everything after the start.
+	defer hints.Close()
 	var head int64
 	if err := db.Read(r.Context(), func(tx *store.Tx) (err error) { head, err = log.Head(tx); return err }); err != nil {
 		fail(w, r, err)
@@ -90,6 +92,12 @@ func streamChanges(w http.ResponseWriter, r *http.Request, db *store.DB, log *ev
 		}
 		select {
 		case <-next:
+		case <-hints.New:
+			for _, c := range hints.Take() {
+				if err := send("", after, api.Change{Number: after, Kind: api.ObjectKind(c.Kind), ID: c.ID}); err != nil {
+					return err
+				}
+			}
 		case <-beat.C:
 			if _, err := fmt.Fprint(w, ":\n\n"); err != nil {
 				return err
