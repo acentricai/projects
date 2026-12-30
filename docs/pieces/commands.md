@@ -46,6 +46,9 @@ func (s *Service) Run(ctx context.Context, h Handlers) error // observe, deliver
 
 type Handlers struct {
     Environment func(context.Context, id.Machine) (map[string]string, error)
+    // For a command of an agent, in the transaction that creates it and in the one
+    // that saves its result. An error rolls back. Return nil if the agent is gone.
+    Activity func(*store.Tx, Status) error
     // Stores the notice and acknowledges the command in one transaction.
     Deliver func(tx *store.Tx, st Status, n Notice) error
 }

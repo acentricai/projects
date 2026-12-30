@@ -1,0 +1,29 @@
+{
+	admin off
+	on_demand_tls {
+		ask http://127.0.0.1:8788/preview-allowed
+	}
+}
+
+{$PROJECTS_HOST} {
+	@inbound path /machine/* /webhooks/*
+	handle @inbound {
+		reverse_proxy 127.0.0.1:8787 {
+			header_up -Cookie
+		}
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8788
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	@preview host *.preview.{$PROJECTS_HOST}
+	handle @preview {
+		reverse_proxy 127.0.0.1:8788
+	}
+	respond 421
+}

@@ -198,7 +198,7 @@ func (g *generator) typeOf(t ast.Expr) (string, error) {
 		}
 		return ts + "[]", err
 	case *ast.MapType:
-		if k, ok := t.Key.(*ast.Ident); ok && k.Name == "string" {
+		if key, err := g.typeOf(t.Key); err == nil && key == "string" {
 			ts, err := g.typeOf(t.Value)
 			return "Record<string, " + ts + ">", err
 		}

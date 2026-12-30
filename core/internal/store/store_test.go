@@ -319,6 +319,10 @@ func TestSchemaFiles(t *testing.T) {
 	d := open(t, dir, more)
 	check(t, d.Write(t.Context(), func(tx *Tx) error { _, err := tx.Exec(`INSERT INTO notes(text, at) VALUES('x', 1)`); return err }))
 	check(t, d.Close())
+	// The previous release continues on this database after a failed upgrade.
+	d = open(t, dir, testSchema)
+	check(t, d.Write(t.Context(), func(tx *Tx) error { _, err := tx.Exec(`INSERT INTO notes(text) VALUES('y')`); return err }))
+	check(t, d.Close())
 	gap := Schema{Module: "gap", Files: fstest.MapFS{"schema/002.sql": {Data: []byte(`SELECT 1`)}}}
 	if _, err := Open(t.Context(), dir, more, gap); err == nil {
 		t.Fatal("accepted a gap in the numbers")

@@ -1,0 +1,42 @@
+/* Menus, in the sidebar and in settings. */
+.sidebar-menu {
+  z-index: 125;
+  max-width: calc(100vw - 16px);
+  overflow: auto;
+  scrollbar-width: none;
+  border: var(--stroke);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-menu);
+  font-size: 13px;
+}
+.sidebar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-menu {
+  width: 224px;
+  max-height: min(400px, var(--radix-dropdown-menu-content-available-height));
+  padding: 4px;
+  background: var(--rail);
+  color: var(--subtle);
+}
+.sidebar-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+  outline: none;
+  cursor: pointer;
+  user-select: none;
+}
+.sidebar-item[data-highlighted] {
+  background: var(--active);
+  color: var(--ink);
+}
+.sidebar-name + svg.lucide {
+  width: 14px;
+  height: 14px;
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -43,6 +44,19 @@ func reply(w http.ResponseWriter, r *http.Request, v any, err error) {
 		return
 	}
 	write(w, http.StatusOK, v)
+}
+
+// replyAt answers with a list and the number of the latest change when it was read.
+// Take both from one read transaction.
+func replyAt(w http.ResponseWriter, r *http.Request, number int64, v any) {
+	w.Header().Set(api.ChangeHeader, strconv.FormatInt(number, 10))
+	reply(w, r, v, nil)
+}
+
+// failStale refuses an edit of an old revision and shows the current object.
+func failStale(w http.ResponseWriter, current any) {
+	w.Header().Set("Cache-Control", "no-store")
+	write(w, http.StatusConflict, api.Error{Code: api.CodeConflict, Message: "this was changed meanwhile", Current: current})
 }
 
 func write(w http.ResponseWriter, status int, v any) {

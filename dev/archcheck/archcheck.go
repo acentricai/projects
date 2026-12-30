@@ -143,7 +143,7 @@ func (c *checker) imports(where, from, target string) {
 			return
 		}
 		switch {
-		case target == "internal/link":
+		case within(target, "internal/link"):
 			pkg = "link"
 		case !internal:
 			pkg = target

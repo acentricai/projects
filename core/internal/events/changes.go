@@ -41,8 +41,10 @@ type Kind string
 
 const (
 	Account Kind = "account"
+	GitHub  Kind = "github" // There is one, with the ID "settings".
 	Machine Kind = "machine"
 	Member  Kind = "member"
+	Owner   Kind = "owner" // There is one, with the ID "owner".
 	Project Kind = "project"
 )
 
