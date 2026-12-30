@@ -127,11 +127,11 @@ func (s *Service) insertMember(tx *store.Tx, p id.Project, role, by Role, n NewM
 
 // CreateSubagent adds a subagent of a member. It shares the account and Machine.
 func (s *Service) CreateSubagent(tx *store.Tx, parent Subject, n NewSubagent) (Subject, error) {
-	if parent.Role != Member {
+	if parent.Role != Member || parent.Archived {
 		return Subject{}, problem.Denied.Errorf("only a member can have subagents")
 	}
-	if !validSubagent(n.Name) {
-		return Subject{}, problem.Invalid.Errorf("the name of a subagent starts with a letter and has up to 64 letters, digits, - and _")
+	if n.Name != "" && !validSubagent(n.Name) {
+		return Subject{}, errSubagentName
 	}
 	have, _, _, err := Assignment(tx, parent.Agent)
 	if err != nil {
@@ -139,6 +139,9 @@ func (s *Service) CreateSubagent(tx *store.Tx, parent Subject, n NewSubagent) (S
 	}
 	if n.Choice.Model == "" {
 		n.Choice = have
+	}
+	if n.Choice.Account != have.Account {
+		return Subject{}, problem.Denied.Errorf("a subagent shares the account of its parent")
 	}
 	if n.Cwd == "" {
 		n.Cwd = parent.Cwd
@@ -153,6 +156,8 @@ func (s *Service) touch(tx *store.Tx, m id.Member) error {
 	return s.log.Touch(tx, events.Member, string(m))
 }
 
+var errSubagentName = problem.Invalid.Errorf("use a unique name starting with a letter, up to 64 letters, digits, - and _; not ag-…, parent, human, manager or self")
+
 // Others use these words for somebody else.
 func validSubagent(name string) bool {
 	switch strings.ToLower(name) {
@@ -164,11 +169,15 @@ func validSubagent(name string) bool {
 
 var subagentName = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9_-]{0,63}$`)
 
+func validDirectory(cwd string) bool {
+	return validText(cwd) && (cwd == "" || cwd == "~" || strings.HasPrefix(cwd, "/") || strings.HasPrefix(cwd, "~/"))
+}
+
 func insertAgent(tx *store.Tx, m id.Member, parent id.Agent, name string, c accounts.Choice, instructions, cwd string) (Subject, error) {
 	if c.Model == "" {
 		return Subject{}, problem.Invalid.Errorf("an agent needs a model")
 	}
-	if !validText(instructions) || !validText(cwd) || cwd != "" && cwd != "~" && !strings.HasPrefix(cwd, "/") && !strings.HasPrefix(cwd, "~/") {
+	if !validText(instructions) || !validDirectory(cwd) {
 		return Subject{}, problem.Invalid.Errorf("the working directory must be absolute or start with ~/")
 	}
 	a := id.New[id.Agent]()
