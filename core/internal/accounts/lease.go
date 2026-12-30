@@ -16,7 +16,8 @@ type Sessions interface {
 	// Choice is what was checked, with the default reasoning filled in when the
 	// grant forbids some levels. Store it on the turn.
 	Choice() Choice
-	// Create and Open return a session with the model and settings of the choice.
+	// Create and Open return a session with the model and settings of the choice,
+	// and with the compaction policy of the account.
 	// A different model in the configuration is refused.
 	Create(context.Context, provider.SessionConfig) (provider.Session, error)
 	// Open also settles the usage of an earlier turn that ended without a record.
@@ -33,6 +34,10 @@ type Repair interface {
 	Adopt(context.Context, provider.Adoption) (provider.Result, error)
 	Rollback(context.Context) error
 }
+
+// compaction is the policy of every account until the owner can choose one: the
+// provider decides when to compact.
+var compaction provider.CompactionSettings
 
 type key struct {
 	account id.Account
@@ -132,7 +137,7 @@ func (l *lease) Create(ctx context.Context, c provider.SessionConfig) (provider.
 	if c.Model != "" && c.Model != l.choice.Model {
 		return nil, ErrDenied
 	}
-	c.Model, c.Settings = l.choice.Model, l.choice.settings()
+	c.Model, c.Settings, c.Compaction = l.choice.Model, l.choice.settings(), compaction
 	h := l.hold(key{l.choice.Account, c.ID})
 	if err := h.enter(ctx); err != nil {
 		return nil, err
@@ -184,6 +189,11 @@ func (l *lease) Open(ctx context.Context, id string) (provider.Session, error) {
 			patch.Reasoning = provider.ReasoningDefault
 		}
 		if err := session.UpdateSettings(ctx, patch); err != nil {
+			return nil, err
+		}
+	}
+	if status.State == provider.SessionIdle && c.Compaction != compaction {
+		if err := session.UpdateCompaction(ctx, compaction); err != nil {
 			return nil, err
 		}
 	}

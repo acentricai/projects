@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
@@ -70,7 +71,7 @@ func modelEndpoint(t *testing.T, answer func(int, wire) string, largeAt, largeIn
 func streamEndpoint(t *testing.T, answer func(int, wire, http.ResponseWriter, *http.Request) string, largeAt, largeInput int, model string, responseSpeed func(int) string) (string, *atomic.Int32) {
 	t.Helper()
 	if os.Getenv("SYSTEM_TESTS") == "" {
-		t.Skip("needs the installed Agent SDK, run it with make system")
+		t.Skip("needs the installed Agent SDK, run make contract")
 	}
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -663,5 +664,32 @@ func TestCheckpointCorruption(t *testing.T) {
 	})
 	if n.Load() != 1 {
 		t.Fatal("unexpected model call")
+	}
+}
+
+// The native program must not give up on a tool that takes long, such as a command.
+func TestDelayedTool(t *testing.T) {
+	start, n := fixture(t, func(i int, r wire) string {
+		if i == 1 {
+			return lookup
+		}
+		if i != 2 || !strings.Contains(string(r.Messages), "late-label") {
+			t.Errorf("continued without application result %s", r.Messages)
+		}
+		return "done"
+	})
+	p := start()
+	res, err := p.Run(t.Context(), example("slow", "lookup"), provider.Handlers{
+		OnToolCall: func(ctx context.Context, c provider.ToolCall) (provider.ToolResult, error) {
+			select {
+			case <-time.After(95 * time.Second):
+				return provider.ToolResult{Text: "late-label"}, nil
+			case <-ctx.Done():
+				return provider.ToolResult{}, ctx.Err()
+			}
+		},
+	})
+	if err != nil || n.Load() != 2 || res.Text != "done" {
+		t.Fatal(err, n.Load())
 	}
 }

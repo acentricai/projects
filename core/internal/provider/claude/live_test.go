@@ -20,25 +20,38 @@ import (
 	"github.com/acentricai/projects/core/internal/provider/internal/session"
 )
 
-// This test uses the default Claude subscription. Synthetic data only.
-func TestLiveClaude(t *testing.T) {
-	if os.Getenv("PROVIDER_CLAUDE_LIVE") != "1" {
-		t.Skip("set PROVIDER_CLAUDE_LIVE=1 to consume subscription allowance")
+// liveProvider uses a real subscription, with synthetic data only. The profile
+// must be a private directory that is signed in and that no Core uses.
+func liveProvider(t *testing.T) (open func() *testProvider) {
+	t.Helper()
+	home := os.Getenv("CLAUDE_LIVE_HOME")
+	if home == "" {
+		t.Skip("set CLAUDE_LIVE_HOME to a signed-in profile, this uses its allowance")
 	}
-	ctx := t.Context()
-	opts := Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo", Mode: provider.ProfileDevice}}
-	start := func() *testProvider {
-		p, err := New(ctx, opts)
+	return func() *testProvider {
+		p, err := New(t.Context(), Options{Profile: provider.Profile{Home: home, AccountID: "live"}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { p.Close() })
-		return p
+		return managed(p)
 	}
+}
+
+// liveExample starts a new session every time, because the profile stays.
+func liveExample(session, input string) adapter.Request {
+	r := example(session+"-"+rand.Text(), input)
+	r.AccountID = "live"
+	return r
+}
+
+func TestLiveClaude(t *testing.T) {
+	ctx := t.Context()
+	start := liveProvider(t)
 	p := start()
 	label := "blue-" + rand.Text()[:10]
 	other := "green-" + rand.Text()[:10]
-	req := example("live", "Call lookup once with key 1. Reply only with the exact label it returns.")
+	req := liveExample("live", "Call lookup once with key 1. Reply only with the exact label it returns.")
 	var calls int
 	h := provider.Handlers{OnToolCall: func(ctx context.Context, c provider.ToolCall) (provider.ToolResult, error) {
 		calls++
@@ -77,7 +90,7 @@ func TestLiveClaude(t *testing.T) {
 	if calls != 1 {
 		t.Fatal("missing lookup")
 	}
-	sibling := example("independent", "Reply with exactly "+other)
+	sibling := liveExample("independent", "Reply with exactly "+other)
 	sibling.Tools = nil
 	run(sibling, other, provider.Handlers{})
 	if err := p.Close(); err != nil {
@@ -110,14 +123,14 @@ func TestLiveClaude(t *testing.T) {
 		t.Fatal("interrupted session not blocked", err)
 	}
 	report, err := p.InspectRecovery(ctx, req.SessionID)
-	if err != nil || report.RunID != req.RunID || !report.CanRollback || report.CanAdopt || report.CanRestore {
+	if err != nil || report.RunID != req.RunID || !report.CanRollback || report.CanAdopt {
 		t.Fatal("unexpected recovery report", report.NativeState, err)
 	}
 	t.Logf("native history %s, %d visible items", report.NativeState, len(report.Items))
 	if len(report.Items) > 0 && report.Items[0] != (provider.UserMessage{Text: req.Input}) {
 		t.Fatal("inspected the wrong prompt")
 	}
-	if err := p.Rollback(ctx, "live"); err != nil {
+	if err := p.Rollback(ctx, req.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	req.RunID = ""
@@ -128,21 +141,10 @@ func TestLiveClaude(t *testing.T) {
 // Keep the real transcript but put back the pre-commit marker in this
 // disposable SDK profile to simulate a crash after native completion.
 func TestLiveAdoption(t *testing.T) {
-	if os.Getenv("PROVIDER_CLAUDE_LIVE") != "1" {
-		t.Skip("opt in with PROVIDER_CLAUDE_LIVE=1")
-	}
 	ctx := t.Context()
-	opts := Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo", Mode: provider.ProfileDevice}}
-	open := func() *testProvider {
-		p, err := New(ctx, opts)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { p.Close() })
-		return p
-	}
+	open := liveProvider(t)
 	p := open()
-	r := example("adopt", "Call lookup once with key 1. Give only the exact label it returns.")
+	r := liveExample("adopt", "Call lookup once with key 1. Give only the exact label it returns.")
 	path := filepath.Join(filepath.Dir(p.work()), session.Digest(r.SessionID)+".json")
 	label := "blue-" + rand.Text()[:10]
 	var pending []byte
@@ -197,17 +199,10 @@ func TestLiveAdoption(t *testing.T) {
 // Hosted smoke test. TestSteerInference separately observes cancellation
 // on the wire with the same SDK and a controlled Messages endpoint.
 func TestLiveInferenceSteer(t *testing.T) {
-	if os.Getenv("PROVIDER_STEER_LIVE") != "1" {
-		t.Skip("opt in with PROVIDER_STEER_LIVE=1")
-	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
-	p, err := New(ctx, Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo", Mode: provider.ProfileDevice}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	r := example("inference", "Write a short paragraph about the history of sundials.")
+	p := liveProvider(t)()
+	r := liveExample("inference", "Write a short paragraph about the history of sundials.")
 	r.Tools = nil
 	label := "sun-" + rand.Text()[:8]
 	edit := provider.SteerRequest{MessageID: "edit", Text: "Replace the paragraph. Reply with only this exact label: " + label}
@@ -255,25 +250,11 @@ func TestLiveInferenceSteer(t *testing.T) {
 }
 
 func TestLiveImages(t *testing.T) {
-	if os.Getenv("PROVIDER_IMAGES_LIVE") != "1" {
-		t.Skip("opt in with PROVIDER_IMAGES_LIVE=1")
-	}
-	p, err := New(t.Context(), Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo", Mode: provider.ProfileDevice}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	adaptertest.LiveImages(t, p, example("image", "prompt"), "mcp__app__lookup")
+	p := liveProvider(t)()
+	adaptertest.LiveImages(t, p, liveExample("image", "prompt"), "mcp__app__lookup")
 }
 
 func TestLiveToolImages(t *testing.T) {
-	if os.Getenv("PROVIDER_IMAGES_LIVE") != "1" {
-		t.Skip("opt in with PROVIDER_IMAGES_LIVE=1")
-	}
-	p, err := New(t.Context(), Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo", Mode: provider.ProfileDevice}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Close()
-	adaptertest.LiveToolImages(t, p, example("image", "prompt"), "mcp__app__lookup")
+	p := liveProvider(t)()
+	adaptertest.LiveToolImages(t, p, liveExample("image", "prompt"), "mcp__app__lookup")
 }

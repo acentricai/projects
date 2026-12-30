@@ -15,13 +15,13 @@ import (
 
 // LiveImages checks that both attachments reach a vision model without
 // revealing the expected colors in text.
-func LiveImages(t *testing.T, p provider.SessionProvider, r adapter.Request, toolName string) {
+func LiveImages(t *testing.T, p Provider, r adapter.Request, toolName string) {
 	for _, mode := range []string{"tool", "inference"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			req := provider.RunRequest{Input: "Write a paragraph describing these two colors.", Images: []provider.Image{Swatches(false)}}
-			config := provider.SessionConfig{ID: "images-" + mode, Model: r.Model, Instructions: "Follow the latest user request exactly. Only call tools if asked."}
+			config := provider.SessionConfig{ID: r.SessionID + "-" + mode, Model: r.Model, Instructions: "Follow the latest user request exactly. Only call tools if asked."}
 			edit := provider.SteerRequest{MessageID: "revised", Text: "Change of plan. Give both colors from the first picture and both colors from this new picture, left to right. Reply only with the four English color names, separated by spaces. No more tools.", Images: []provider.Image{Swatches(true)}}
 			if mode == "tool" {
 				config.Tools = r.Tools

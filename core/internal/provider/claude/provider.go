@@ -34,6 +34,9 @@ var (
 	ErrTurn          = errors.New("claude: native turn failed")
 )
 
+// sdkVersion is a variable only for the test that opens a session with two versions.
+var sdkVersion = provider.ClaudeVersion
+
 type Options struct {
 	Runtime provider.RuntimeOptions
 	provider.Profile
@@ -105,8 +108,8 @@ func setupProvider(ctx context.Context, o Options, fixtureURL string) (*Provider
 	for _, pkg := range []string{sdk, native} {
 		var meta struct{ Version string }
 		b, err := os.ReadFile(filepath.Join(pkg, "package.json"))
-		if err != nil || json.Unmarshal(b, &meta) != nil || meta.Version != provider.ClaudeVersion {
-			return nil, fmt.Errorf("claude: %s needs Agent SDK %s with its native program, run npm ci there", dir, provider.ClaudeVersion)
+		if err != nil || json.Unmarshal(b, &meta) != nil || meta.Version != sdkVersion {
+			return nil, fmt.Errorf("claude: %s needs Agent SDK %s with its native program, run npm ci there", dir, sdkVersion)
 		}
 	}
 	home, err := filepath.EvalSymlinks(o.Home)
