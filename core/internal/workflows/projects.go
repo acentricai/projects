@@ -1,7 +1,6 @@
 package workflows
 
 import (
-	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
@@ -19,11 +18,6 @@ func CreateProject(tx *store.Tx, ms *machines.Service, group *team.Service, req 
 	}
 	if (n.Size == "") == (n.Manager.Machine == "") {
 		return "", problem.Invalid.Errorf("choose a Machine or a sandbox size")
-	}
-	for a := range n.Grants {
-		if _, err := accounts.Get(tx, a); err != nil {
-			return "", err
-		}
 	}
 	n.ID = id.New[id.Project]()
 	if n.Size == "" {
