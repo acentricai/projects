@@ -119,7 +119,8 @@ func (d *Devices) CancelKey(issuer, id string) error {
 	return nil
 }
 
-// Pair uses up a key and returns the new device with its session token.
+// Pair uses up a key and returns the new device with its session token. It also
+// removes the devices that were not used for too long.
 func (d *Devices) Pair(key, name string) (Device, string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > 100 || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) }) {
@@ -132,6 +133,7 @@ func (d *Devices) Pair(key, name string) (Device, string, error) {
 	token := base64.RawURLEncoding.EncodeToString(raw[:])
 	now := time.Now()
 	v := Device{ID: rand.Text(), Name: name, Created: now.UnixMilli(), LastUsed: now.UnixMilli()}
+	var gone []string
 	err := d.write(func(tx *sql.Tx) error {
 		res, err := tx.Exec(`DELETE FROM pairing_keys WHERE key=? AND expires>?
 			AND (issuer IS NULL OR issuer IN (SELECT id FROM devices WHERE last_used>?))`, digest(key), now.UnixMilli(), idleSince(now))
@@ -143,12 +145,16 @@ func (d *Devices) Pair(key, name string) (Device, string, error) {
 		} else if n != 1 {
 			return ErrInvalidKey
 		}
+		if gone, err = deleteDevices(tx, idle, idleSince(now)); err != nil {
+			return err
+		}
 		_, err = tx.Exec(`INSERT INTO devices(id, name, token, created, last_used) VALUES(?, ?, ?, ?, ?)`, v.ID, v.Name, digest(token), v.Created, v.LastUsed)
 		return err
 	})
 	if err != nil {
 		return Device{}, "", err
 	}
+	d.end(gone)
 	d.announce()
 	return v, token, nil
 }
@@ -189,32 +195,45 @@ func (d *Devices) List(current string) (List, error) {
 // ID is not an error.
 func (d *Devices) Remove(id string) error { return d.remove(`id=?`, id) }
 
+const idle = `last_used<=?` // With idleSince.
+
 func (d *Devices) remove(which string, arg any) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var gone []string
-	err := d.write(func(tx *sql.Tx) (err error) {
-		if gone, err = ids(tx.Query(`DELETE FROM devices WHERE `+which+` RETURNING id`, arg)); err != nil {
-			return err
-		}
-		for _, id := range gone {
-			if _, err := tx.Exec(`INSERT INTO removed_devices(id) VALUES(?)`, id); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
+	err := d.write(func(tx *sql.Tx) (err error) { gone, err = deleteDevices(tx, which, arg); return err })
 	if err != nil || len(gone) == 0 {
 		return err
 	}
+	d.end(gone)
+	d.announce()
+	return nil
+}
+
+// deleteDevices also notes that Core has to hear of it. Call end after the commit.
+func deleteDevices(tx *sql.Tx, which string, arg any) ([]string, error) {
+	gone, err := ids(tx.Query(`DELETE FROM devices WHERE `+which+` RETURNING id`, arg))
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range gone {
+		if _, err := tx.Exec(`INSERT INTO removed_devices(id) VALUES(?)`, id); err != nil {
+			return nil, err
+		}
+	}
+	return gone, nil
+}
+
+// end ends the requests of deleted devices.
+func (d *Devices) end(gone []string) {
 	for _, id := range gone {
 		for s := range d.running[id] {
 			s.cancel(ErrSignedOut)
 		}
 	}
-	d.announce()
-	d.wakeRun()
-	return nil
+	if len(gone) > 0 {
+		d.wakeRun()
+	}
 }
 
 // write runs fn in a transaction. It does not depend on the browser's request:

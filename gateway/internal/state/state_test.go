@@ -37,3 +37,30 @@ func TestOpen(t *testing.T) {
 		}
 	}
 }
+
+// After a failed upgrade the older Gateway runs again, on a database that the
+// newer one has already added to.
+func TestOpenAfterNewer(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	const newer = 1000
+	exec := func(query string) {
+		t.Helper()
+		d, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer d.Close()
+		if _, err := d.DB.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+		var have int
+		if err := d.DB.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil || have != newer {
+			t.Fatal(have, err)
+		}
+	}
+	exec(`ALTER TABLE devices ADD COLUMN color TEXT; CREATE TABLE more (id TEXT) STRICT; PRAGMA user_version=1000`)
+	exec(`INSERT INTO devices(id, name, token, created, last_used) VALUES('a', 'b', x'00', 1, 1)`)
+}

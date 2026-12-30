@@ -10,7 +10,7 @@ import (
 
 const (
 	touchEvery = time.Minute // Not every request needs a write.
-	cleanEvery = time.Hour
+	cleanEvery = time.Hour   // At the latest, in case the clock was changed.
 	firstRetry = time.Second
 	lastRetry  = time.Minute
 	dropLimit  = 10 * time.Second
@@ -81,12 +81,12 @@ func (d *Devices) wakeRun() {
 func (d *Devices) Run(ctx context.Context, drop func(ctx context.Context, device string) error) {
 	retry := firstRetry
 	for {
-		wait := cleanEvery
-		if err := errors.Join(d.remove(`last_used<=?`, idleSince(time.Now())), d.dropRemoved(ctx, drop)); err == nil {
+		wait, err := d.removeIdle()
+		if err = errors.Join(err, d.dropRemoved(ctx, drop)); err == nil {
 			retry = firstRetry
 		} else if ctx.Err() == nil {
 			slog.Warn("cleaning up after removed devices failed and will be repeated", "error", err, "after", retry)
-			wait, retry = retry, min(2*retry, lastRetry)
+			wait, retry = min(wait, retry), min(2*retry, lastRetry)
 		}
 		select {
 		case <-ctx.Done():
@@ -95,6 +95,21 @@ func (d *Devices) Run(ctx context.Context, drop func(ctx context.Context, device
 		case <-time.After(wait):
 		}
 	}
+}
+
+// removeIdle returns when to call it again: when the next device is due, so that
+// what it has open ends on time.
+func (d *Devices) removeIdle() (time.Duration, error) {
+	now := time.Now()
+	if err := d.remove(idle, idleSince(now)); err != nil {
+		return cleanEvery, err
+	}
+	var last sql.NullInt64
+	if err := d.db.QueryRow(`SELECT min(last_used) FROM devices`).Scan(&last); err != nil || !last.Valid {
+		return cleanEvery, err
+	}
+	due := time.UnixMilli(last.Int64).Add(IdleLimit).Sub(now)
+	return max(time.Millisecond, min(due, cleanEvery)), nil
 }
 
 func (d *Devices) dropRemoved(ctx context.Context, drop func(context.Context, string) error) error {

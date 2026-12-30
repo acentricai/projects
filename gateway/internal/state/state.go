@@ -99,10 +99,9 @@ func apply(db *sql.DB) error {
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&have); err != nil {
 		return err
 	}
-	if have > len(names) {
-		return errors.New("the database was made by a newer Gateway")
-	}
-	for i, name := range names[have:] {
+	// A newer Gateway may have been here before a failed upgrade was taken back. Its
+	// changes only add things, so this one works with them and leaves the number.
+	for i, name := range names[min(have, len(names)):] {
 		text, err := schema.ReadFile(name)
 		if err != nil {
 			return err

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -48,12 +49,9 @@ type config struct{ listen, origin, core, state, web string }
 
 func run(ctx context.Context, c config) (err error) {
 	// Whoever connects can say on behalf of whom, because the proxy does.
-	address, err := net.ResolveTCPAddr("tcp", c.listen)
-	if err != nil {
-		return err
-	}
-	if !address.IP.IsLoopback() {
-		return errors.New("Gateway only listens on a loopback address, behind a proxy with TLS")
+	address, err := netip.ParseAddrPort(c.listen)
+	if err != nil || !address.Addr().IsLoopback() {
+		return errors.New("-listen needs a loopback IP address and a port. A proxy with TLS belongs in front")
 	}
 	if c.state == "" || c.core == "" {
 		return errors.New("-state and -core are required")
@@ -76,7 +74,7 @@ func run(ctx context.Context, c config) (err error) {
 	if err != nil {
 		return err
 	}
-	browsers, err := net.ListenTCP("tcp", address)
+	browsers, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(address))
 	if err != nil {
 		return err
 	}

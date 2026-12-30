@@ -133,7 +133,7 @@ func TestIdleDeviceEnds(t *testing.T) {
 		}()
 		start := time.Now()
 		<-s.Context.Done()
-		if took := time.Since(start); took < IdleLimit || took > IdleLimit+2*cleanEvery || !errors.Is(context.Cause(s.Context), ErrSignedOut) {
+		if took := time.Since(start); took < IdleLimit || took > IdleLimit+time.Second || !errors.Is(context.Cause(s.Context), ErrSignedOut) {
 			t.Fatal(took, context.Cause(s.Context))
 		}
 		s.Leave()
@@ -142,6 +142,30 @@ func TestIdleDeviceEnds(t *testing.T) {
 		}
 		cancel()
 		<-done
+	})
+}
+
+// Pairing removes expired devices by itself, before the cleaning runs.
+func TestPairingRemovesIdle(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, end := open(t, t.TempDir())
+		defer end()
+		old, token := pair(t, d, "")
+		s, err := d.Enter(t.Context(), token)
+		check(t, err)
+		time.Sleep(IdleLimit)
+		if s.Context.Err() != nil {
+			t.Fatal("ended before anything has looked")
+		}
+		pair(t, d, "")
+		if !errors.Is(context.Cause(s.Context), ErrSignedOut) {
+			t.Fatal("the request still runs")
+		}
+		s.Leave()
+		removed, err := ids(d.db.Query(`SELECT id FROM removed_devices`))
+		if err != nil || !slices.Equal(removed, []string{old.ID}) {
+			t.Fatal(removed, err)
+		}
 	})
 }
 
