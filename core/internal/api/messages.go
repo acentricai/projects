@@ -1,9 +1,11 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -17,6 +19,9 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/workflows"
 )
+
+// sendLimit ends a send whose model check takes too long, before the client gives up.
+const sendLimit = 25 * time.Second
 
 const memberPath = "/v1/projects/{project}/members/{member}"
 
@@ -55,7 +60,9 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, mail workflows.Mai
 			if c := req.Change; c != nil {
 				msg.Change = &workflows.Change{Before: choiceOf(c.Before), Next: choiceOf(c.Next)}
 			}
-			m, err := mail.SendOwner(r.Context(), msg)
+			ctx, cancel := context.WithTimeout(r.Context(), sendLimit)
+			defer cancel()
+			m, err := mail.SendOwner(ctx, msg)
 			if errors.Is(err, team.ErrChanged) {
 				var current api.Member
 				if err = db.Read(r.Context(), func(tx *store.Tx) error {

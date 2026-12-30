@@ -68,8 +68,11 @@ type Draft struct {
 	ReplyTo string // The reference of a message between the same two.
 	// Key makes a retry safe: the same key with the same request returns the first
 	// message. Clients choose their own. For a tool call, use Key.
-	Key   string
-	Files Files // From Uploads.
+	Key string
+	// Attachments are as the request names them, so that a retry can be recognized
+	// without their contents. Files has the same ones, prepared by Uploads.
+	Attachments []string
+	Files       Files
 	// Also names what else the request does. A retry must do the same.
 	Also string
 }
@@ -82,6 +85,30 @@ const (
 	maxExcerpt = 160
 )
 
+// digest identifies the request, for retries.
+func (d Draft) digest() ([]byte, error) {
+	request, err := json.Marshal([]any{d.To, d.Content, d.ReplyTo, d.Attachments, d.Also})
+	sum := sha256.Sum256(request)
+	return sum[:], err
+}
+
+// Replay returns the message that an earlier request with this key stored. A
+// different request under the same key is a conflict. Files are not needed.
+func Replay(tx *store.Tx, d Draft) (Message, bool, error) {
+	want, err := d.digest()
+	if err != nil {
+		return Message{}, false, err
+	}
+	m, have, err := sent(tx, d.From, d.Key)
+	if err != nil || have == nil {
+		return Message{}, false, err
+	}
+	if string(have) != string(want) {
+		return Message{}, false, problem.Conflict.Errorf("this request key was already used for a different message")
+	}
+	return m, true, nil
+}
+
 // Append stores a message and queues it for its recipient. Everything it changes
 // is part of tx, so a message without its input cannot exist.
 func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
@@ -93,21 +120,20 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 	case len(d.Content) > maxContent:
 		return Message{}, problem.TooLarge.Errorf("a message can have up to 2 MiB of text")
 	}
-	request, err := json.Marshal([]any{d.To, d.Content, d.ReplyTo, d.Files.names, d.Also})
-	if err != nil {
-		return Message{}, err
-	}
-	digest := sha256.Sum256(request)
 	// Before anything else, because names, replies and archives may have changed
 	// since, and its uploads are used up.
-	if m, have, err := sent(tx, d.From, d.Key); err != nil || have != nil {
-		if err == nil && string(have) != string(digest[:]) {
-			err = problem.Conflict.Errorf("this request key was already used for a different message")
-		}
+	if m, ok, err := Replay(tx, d); ok || err != nil {
 		return m, err
 	}
 	if d.Files.err != nil {
 		return Message{}, d.Files.err
+	}
+	if (len(d.Attachments) == 0) != (len(d.Files.list) == 0) {
+		return Message{}, errors.New("the attachments of a message were not prepared")
+	}
+	digest, err := d.digest()
+	if err != nil {
+		return Message{}, err
 	}
 	to, err := team.Route(tx, d.From, d.To)
 	if err != nil {
@@ -127,7 +153,7 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 	}
 	err = tx.QueryRow(`INSERT INTO messages(id, project, member, sender, recipient, delivery, content, reply_to, excerpt, at, key, digest)
  VALUES(?, ?, ?, ?, ?, ?, ?, nullif(?, 0), ?, ?, ?, ?) RETURNING number`,
-		m.ID, m.Project, m.Member, m.From, m.To, m.Delivery, m.Content, m.ReplyTo, m.Excerpt, m.At.UnixMilli(), d.Key, digest[:]).Scan(&m.Number)
+		m.ID, m.Project, m.Member, m.From, m.To, m.Delivery, m.Content, m.ReplyTo, m.Excerpt, m.At.UnixMilli(), d.Key, digest).Scan(&m.Number)
 	if err != nil {
 		return Message{}, err
 	}

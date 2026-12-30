@@ -50,8 +50,10 @@ func (m Mail) SendOwner(ctx context.Context, msg OwnerMessage) (sent messages.Me
 	if len(msg.Key) > 256 || strings.TrimSpace(msg.Key) == "" {
 		return sent, problem.Invalid.Errorf("invalid message key")
 	}
-	d := messages.Draft{To: string(msg.To), Content: msg.Content, Key: "owner:" + msg.Key,
-		Files: m.Messages.Uploads(ctx, msg.Project, msg.Attachments)}
+	d := messages.Draft{To: string(msg.To), Content: msg.Content, Key: "owner:" + msg.Key}
+	for _, a := range msg.Attachments {
+		d.Attachments = append(d.Attachments, string(a))
+	}
 	if msg.Change != nil {
 		also, err := json.Marshal(msg.Change)
 		if err != nil {
@@ -59,6 +61,17 @@ func (m Mail) SendOwner(ctx context.Context, msg OwnerMessage) (sent messages.Me
 		}
 		d.Also = string(also)
 	}
+	replay := false
+	if err := m.DB.Read(ctx, func(tx *store.Tx) (err error) {
+		if d.From, err = team.Resolve(tx, team.Owner(msg.Project)); err != nil {
+			return err
+		}
+		sent, replay, err = messages.Replay(tx, d)
+		return err
+	}); err != nil || replay {
+		return sent, err
+	}
+	d.Files = m.Messages.Uploads(ctx, msg.Project, msg.Attachments)
 	// The choice is checked outside the transaction, and again if it changed since.
 	for range 3 {
 		var plan move
@@ -155,7 +168,10 @@ func Choose(ctx context.Context, ac *accounts.Service, before []team.Selection, 
 
 // unchecked hides the errors of providers, which can contain anything.
 func unchecked(ctx context.Context, err error) error {
-	if _, ok := problem.Of(err); ok || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, ok := problem.Of(err); ok {
 		return err
 	}
 	if accounts.Refused(err) {

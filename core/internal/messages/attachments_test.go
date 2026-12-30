@@ -30,7 +30,11 @@ func (o *office) upload(name, content string) id.Attachment {
 }
 
 func (o *office) attach(key string, ids ...id.Attachment) (Message, error) {
-	return o.send(Draft{From: o.person, To: "manager", Content: "Look", Key: key, Files: o.s.Uploads(o.t.Context(), o.person.Project, ids)})
+	d := Draft{From: o.person, To: "manager", Content: "Look", Key: key, Files: o.s.Uploads(o.t.Context(), o.person.Project, ids)}
+	for _, a := range ids {
+		d.Attachments = append(d.Attachments, string(a))
+	}
+	return o.send(d)
 }
 
 // stored returns the names in the directory of the attachments.
@@ -77,6 +81,8 @@ func TestUploadRetry(t *testing.T) {
 	}
 	_, err = o.attach("k", pic)
 	want(t, err, problem.Conflict)
+	_, err = o.attach("k", make([]id.Attachment, maxAttachments+1)...)
+	want(t, err, problem.Conflict)
 	_, err = o.attach("other", text)
 	want(t, err, problem.Invalid)
 	if in := o.inputs(o.manager); len(in) != 1 || in[0].Digest == "" {
@@ -95,7 +101,7 @@ func TestAttachmentConcurrentSends(t *testing.T) {
 	for _, key := range []string{"a", "b"} {
 		wg.Go(func() {
 			results <- o.db.Write(context.Background(), func(tx *store.Tx) error {
-				_, err := o.s.Append(tx, Draft{From: o.person, To: "manager", Content: key, Key: key, Files: files})
+				_, err := o.s.Append(tx, Draft{From: o.person, To: "manager", Content: key, Key: key, Attachments: []string{string(a)}, Files: files})
 				return err
 			})
 		})
