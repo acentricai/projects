@@ -22,12 +22,15 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/tools"
+	"github.com/acentricai/projects/core/internal/workflows"
 )
 
 // Config is what differs between installations.
 type Config struct {
+	MachineOrigin, HostReleases string
 	// Only core-dev supplies a scripted account.
 	OpenAccounts func(context.Context, *store.DB, *events.Log, string) (*accounts.Service, error)
+	Providers    string // Bundled provider runtimes. Empty uses the source tree.
 	Inbound      string // Optional loopback IP:port behind Caddy.
 	State        string // Private directory with the database and operator.sock.
 	Client       string // Path of client.sock. Its directory decides who can reach it.
@@ -48,11 +51,11 @@ func Run(ctx context.Context, c Config) (err error) {
 	var ac *accounts.Service
 	if c.OpenAccounts != nil {
 		ac, err = c.OpenAccounts(ctx, db, log, c.State)
-		if err != nil {
-			return err
-		}
 	} else {
-		ac = accounts.New(db, log, nil)
+		ac, err = accounts.Open(ctx, db, log, c.State, c.Providers)
+	}
+	if err != nil {
+		return err
 	}
 	defer ac.Close()
 	links, err := hosts.New(db, c.State)
@@ -67,6 +70,14 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 
 	ms := machines.New(db, log, links)
+	if c.MachineOrigin != "" && (c.Inbound == "" || c.HostReleases == "") {
+		return errors.New("machine origin requires inbound and Host releases")
+	}
+	invitations, err := hosts.NewLinks(links, c.MachineOrigin, c.HostReleases)
+	if err != nil {
+		return err
+	}
+	personal := workflows.Personal{DB: db, Hosts: links, Machines: ms, Links: invitations}
 	// The key belongs only to Core. Do not pass it on to provider processes.
 	key := os.Getenv("BOAT_API_KEY")
 	if err := os.Unsetenv("BOAT_API_KEY"); err != nil {
@@ -80,11 +91,14 @@ func Run(ctx context.Context, c Config) (err error) {
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
-		handlers.Clients(git.DropClient),
+		handlers.Clients(git.DropClient, invitations.DropClient, ac.DropClient),
+		handlers.Accounts(db, ac),
 		handlers.GitHub(git),
+		handlers.Personal(personal, log),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.Boat(ms),
+		handlers.MachineTerminals(ms),
 		handlers.Commands(jobs),
 	)
 	if err != nil {
@@ -132,7 +146,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		func() error { return server.Serve(ctx, client, operator) },
 	}
 	if inbound != nil {
-		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, links) })
+		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal) })
 	}
 	return runTogether(cancel, workers)
 }

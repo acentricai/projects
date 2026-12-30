@@ -6,5 +6,14 @@ CREATE TABLE hosts (
     owner TEXT NOT NULL,
     endpoint TEXT NOT NULL,
     epoch TEXT NOT NULL,
+    installing TEXT, -- reserved Machine while a first personal install proves readiness
     state BLOB NOT NULL
+) STRICT;
+
+CREATE TABLE install_links (
+    id TEXT PRIMARY KEY,
+    label TEXT NOT NULL UNIQUE,
+    digest BLOB NOT NULL UNIQUE,
+    version TEXT NOT NULL,
+    expires INTEGER NOT NULL
 ) STRICT;

@@ -155,7 +155,10 @@ func (s *Service) insert(tx *store.Tx, req store.Request, st *Status) error {
 
 func (s *Service) prune(ctx context.Context, cutoff time.Time) error {
 	return s.db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM commands WHERE finished>0 AND finished<? AND (kind!='bash' OR delivery='inline' OR acked=1)`, cutoff.UnixNano())
+		if err := s.pruneSetup(tx, cutoff.UnixNano()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`DELETE FROM commands WHERE kind!='setup' AND finished>0 AND finished<? AND (kind!='bash' OR delivery='inline' OR acked=1)`, cutoff.UnixNano())
 		return err
 	})
 }
