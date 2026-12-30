@@ -1,0 +1,25 @@
+[Unit]
+Description=Projects Core
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=projects-core
+StateDirectory=projects-core
+StateDirectoryMode=0700
+RuntimeDirectory=projects-core
+RuntimeDirectoryMode=0750
+WorkingDirectory=/var/lib/projects-core
+UMask=0077
+ExecStart=/opt/projects/current/core -state /var/lib/projects-core -client /run/projects-core/client.sock
+Restart=on-failure
+RestartSec=4
+TimeoutStopSec=90
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
