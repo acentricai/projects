@@ -70,6 +70,9 @@ func (s *Service) Running(ctx context.Context, st Status) Receipt {
 	if st.Command.State == Dispatching {
 		msg = "Dispatch pending in background"
 	}
+	if st.Problem == OutcomeUnknown {
+		msg = "Outcome unknown. Checking by command ID in the background. Do not repeat this command."
+	}
 	out.Result.Text = fmt.Sprintf("[%s] %s", out.Ref, msg)
 	if st.Done() {
 		out.Result.Text += " (already finished)"

@@ -86,6 +86,9 @@ func (s *Service) dispatch(job launch) {
 	if err != nil {
 		return
 	}
+	if st.Done() {
+		return
+	}
 	if st.StopRequested {
 		s.publish(c, link.Command{ID: native, State: link.Stopped, Result: &link.CommandResult{StoppedBy: link.StopRequested}}, "")
 		return
@@ -95,6 +98,10 @@ func (s *Service) dispatch(job launch) {
 	var cmd link.Command
 	fault.Point("commands/dispatch/before-send")
 	if ctx.Err() != nil {
+		return
+	}
+	if !job.machine.Info().Online {
+		s.publish(c, link.Command{ID: native, State: Failed}, "not_sent")
 		return
 	}
 	if job.script != "" {
@@ -118,6 +125,9 @@ func (s *Service) dispatch(job launch) {
 	case errors.Is(err, link.ErrConflict):
 		problem = "conflict"
 	default:
+		// The request may have reached the supervisor. Keep the durable hold
+		// and observe by ID instead of claiming success or sending again.
+		s.publish(c, st.Command, OutcomeUnknown)
 		return
 	}
 	s.publish(c, link.Command{ID: native, State: Failed}, problem)
@@ -234,6 +244,9 @@ func (s *Service) monitor(c id.Command) {
 			} else {
 				missing = time.Time{}
 			}
+		}
+		if st.Problem == "" {
+			s.publish(c, st.Command, OutcomeUnknown)
 		}
 		s.pause(delay)
 		delay = min(2*delay, 2*time.Second)
