@@ -39,15 +39,31 @@ type generator struct {
 	out    strings.Builder
 }
 
-// generate describes every exported type in dir, except those in route.go, and
-// the browser routes. It refuses what it cannot describe exactly.
+// generate describes the browser routes and the exported types in dir, except those
+// in route.go and those that only other routes use. It refuses what it cannot
+// describe exactly.
 func generate(dir string, routes []api.Route) (string, error) {
 	g := &generator{fset: token.NewFileSet(), docs: map[*ast.TypeSpec]string{}, values: map[string][]string{}, known: map[string]bool{}}
 	if err := g.read(dir); err != nil {
 		return "", err
 	}
 	g.out.WriteString("// Made by `make types` from core/api. Do not edit.\n")
+	browser, others := map[string]bool{}, map[string]bool{}
+	for _, r := range routes {
+		into := others
+		if r.For == api.Browser {
+			into = browser
+		}
+		for _, v := range []any{r.Request, r.Response, r.Events} {
+			if v != nil {
+				g.reach(strings.TrimSuffix(nameOf(reflect.TypeOf(v)), "[]"), into)
+			}
+		}
+	}
 	for _, t := range g.types {
+		if others[t.Name.Name] && !browser[t.Name.Name] {
+			continue
+		}
 		if err := g.declare(t); err != nil {
 			return "", fmt.Errorf("%s: %s: %w", g.fset.Position(t.Pos()), t.Name.Name, err)
 		}
@@ -97,6 +113,31 @@ func (g *generator) read(dir string) error {
 	}
 	slices.SortFunc(g.types, func(a, b *ast.TypeSpec) int { return strings.Compare(a.Name.Name, b.Name.Name) })
 	return nil
+}
+
+// reach adds the type and every type that it is made of.
+func (g *generator) reach(name string, into map[string]bool) {
+	i := slices.IndexFunc(g.types, func(t *ast.TypeSpec) bool { return t.Name.Name == name })
+	if i < 0 || into[name] {
+		return
+	}
+	into[name] = true
+	var visit func(ast.Node) bool
+	visit = func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Field: // Its name is not a type.
+			if n.Tag == nil || !strings.Contains(n.Tag.Value, `json:"-"`) {
+				ast.Inspect(n.Type, visit)
+			}
+			return false
+		case *ast.SelectorExpr: // Of another package.
+			return false
+		case *ast.Ident:
+			g.reach(n.Name, into)
+		}
+		return true
+	}
+	ast.Inspect(g.types[i].Type, visit)
 }
 
 func (g *generator) comment(indent, text string) {

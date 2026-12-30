@@ -23,6 +23,7 @@ type PersonalMachine struct {
 	Name, OS, Arch    string
 	Online, Available bool
 	Outdated          bool
+	Reason            string
 	Project           id.Project
 }
 
@@ -38,7 +39,9 @@ func (p Personal) List(tx *store.Tx) ([]PersonalMachine, error) {
 			info := machine.Info()
 			m.Name, m.OS, m.Arch = info.Hostname, info.OS, info.Arch
 			st, _ := p.Hosts.Status(a.Host)
-			m.Online, m.Outdated = st.Ready, st.Problem == hosts.Outdated
+			m.Online = st.Ready
+			m.Reason = p.Machines.PersonalUpdate(st)
+			m.Outdated = m.Reason != ""
 			m.Available = m.Online && !a.Busy && a.Project == ""
 		}
 		if m.Name == "" {

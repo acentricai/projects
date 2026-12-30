@@ -245,9 +245,31 @@ const (
 
 func (s *Service) setPhase(slot *slot, p Phase) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if slot.phase != p {
+	changed, member := slot.phase != p, slot.member
+	if changed {
 		slot.phase, slot.since = p, time.Now()
+	}
+	s.mu.Unlock()
+	if changed {
+		s.hint(member)
+	}
+}
+
+// show makes screens follow the phases of an agent. They have none of a subagent.
+func (s *Service) show(slot *slot, who team.Subject) {
+	if who.Role == team.Subagent {
+		return
+	}
+	s.mu.Lock()
+	slot.member = who.Member
+	s.mu.Unlock()
+	s.hint(who.Member)
+}
+
+// hint announces a phase. Phases are only in memory, and change too often to store.
+func (s *Service) hint(m id.Member) {
+	if m != "" {
+		s.log.Hint(events.Member, string(m))
 	}
 }
 
@@ -265,6 +287,7 @@ type Status struct {
 	Inputs   int    // Waiting for a turn.
 
 	Until      time.Time // When it can continue, such as the reset of a limit. Zero if nobody knows.
+	Recovering time.Time // Since when Core looks at the uncertain turn. Zero if it does not right now.
 	NextCheck  time.Time // When it tries again. At a limit this asks first whether it is over.
 	WaitReason string    // The kind of limit: usage, rate or spend.
 }
@@ -276,7 +299,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UnixNano()
+	now := time.Now().UnixMilli()
 	for _, a := range ids {
 		if _, err := team.Find(tx, a); errors.Is(err, problem.NotFound) {
 			continue
@@ -307,6 +330,9 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		s.mu.Unlock()
 		if at.phase != "" && at.phase != Recovering && at.phase != Checking {
 			st.Activity, st.Phase, st.Since = Working, at.phase, at.since
+		}
+		if at.phase == Recovering && state == "uncertain" {
+			st.Recovering = at.since
 		}
 		switch {
 		case state == "uncertain" && st.Phase == "" && st.Problem == "":

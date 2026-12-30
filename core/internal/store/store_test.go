@@ -103,7 +103,7 @@ func TestPrivateFiles(t *testing.T) {
 
 func TestSettings(t *testing.T) {
 	d := open(t, privateDir(t))
-	for name, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "foreign_keys": "1", "busy_timeout": "5000"} {
+	for name, want := range map[string]string{"auto_vacuum": "2", "journal_mode": "wal", "synchronous": "2", "foreign_keys": "1", "busy_timeout": "5000"} {
 		for _, db := range []string{"write", "read"} {
 			run := d.Write
 			if db == "read" {
@@ -432,4 +432,138 @@ func TestNestedWriteFailsWithStacks(t *testing.T) {
 	if err == nil || !strings.Contains(out, "a write is stuck") || !strings.Contains(out, "store_test.go") {
 		t.Fatal(err, out)
 	}
+}
+
+func TestReclaim(t *testing.T) {
+	dir := privateDir(t)
+	d := open(t, dir, testSchema)
+
+	// No-op when there are no free pages.
+	check(t, d.Reclaim(t.Context(), 128))
+
+	// Populate enough data to allocate hundreds of pages, then delete it.
+	blob := strings.Repeat("x", 3500)
+	check(t, d.Write(t.Context(), func(tx *Tx) error {
+		for i := range 300 {
+			if _, err := tx.Exec(`INSERT INTO notes(text) VALUES(?)`, fmt.Sprintf("%03d-%s", i, blob)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	check(t, d.Write(t.Context(), func(tx *Tx) error {
+		_, err := tx.Exec(`DELETE FROM notes`)
+		return err
+	}))
+
+	counts := func() (pages, free int) {
+		t.Helper()
+		check(t, d.Read(t.Context(), func(tx *Tx) error {
+			if err := tx.QueryRow(`PRAGMA page_count`).Scan(&pages); err != nil {
+				return err
+			}
+			return tx.QueryRow(`PRAGMA freelist_count`).Scan(&free)
+		}))
+		return pages, free
+	}
+	pagesBefore, freeBefore := counts()
+	if freeBefore < 200 {
+		t.Fatalf("expected >=200 free pages after delete, got %d (total %d)", freeBefore, pagesBefore)
+	}
+
+	// Respects page bound (16 pages).
+	check(t, d.Reclaim(t.Context(), 16))
+	pagesMid, freeMid := counts()
+	if pagesBefore-pagesMid != 16 || freeBefore-freeMid != 16 {
+		t.Fatalf("bounded reclaim: pages %d->%d, free %d->%d", pagesBefore, pagesMid, freeBefore, freeMid)
+	}
+
+	// Reclaims remaining free pages across multiple 64-page slices, concurrently with normal writes.
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for i := range 20 {
+			check(t, d.Write(t.Context(), add(fmt.Sprintf("live-%d", i))))
+		}
+	})
+	check(t, d.Reclaim(t.Context(), 1024))
+	wg.Wait()
+	pagesAfter, freeAfter := counts()
+	if pagesAfter >= pagesMid || freeAfter >= freeMid {
+		t.Fatalf("expected further reclamation: pages %d->%d, free %d->%d", pagesMid, pagesAfter, freeMid, freeAfter)
+	}
+	if got := all(t, d); len(got) != 20 {
+		t.Fatalf("expected 20 live rows after concurrent reclaim, got %d", len(got))
+	}
+}
+
+func TestReclaimWithFailedSibling(t *testing.T) {
+	d := open(t, privateDir(t), testSchema)
+	blob := strings.Repeat("y", 3500)
+	check(t, d.Write(t.Context(), func(tx *Tx) error {
+		for i := range 150 {
+			if _, err := tx.Exec(`INSERT INTO notes(text) VALUES(?)`, fmt.Sprintf("%03d-%s", i, blob)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	check(t, d.Write(t.Context(), func(tx *Tx) error { _, err := tx.Exec(`DELETE FROM notes`); return err }))
+	var before int
+	check(t, d.Read(t.Context(), func(tx *Tx) error { return tx.QueryRow(`PRAGMA freelist_count`).Scan(&before) }))
+
+	// Hold a batch open, join with Reclaim and a failing write, then let the batch commit.
+	entered, release := make(chan struct{}), make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		check(t, d.Write(t.Context(), func(tx *Tx) error {
+			close(entered)
+			<-release
+			return add("kept")(tx)
+		}))
+	})
+	<-entered
+	var failErr error
+	wg.Go(func() {
+		failErr = d.Write(t.Context(), func(tx *Tx) error {
+			if err := add("rolled-back")(tx); err != nil {
+				return err
+			}
+			return errors.New("abort sibling")
+		})
+	})
+	wg.Go(func() { check(t, d.Reclaim(t.Context(), 64)) })
+	time.Sleep(15 * time.Millisecond)
+	close(release)
+	wg.Wait()
+	if failErr == nil {
+		t.Fatal("expected sibling write to fail")
+	}
+	var after int
+	check(t, d.Read(t.Context(), func(tx *Tx) error { return tx.QueryRow(`PRAGMA freelist_count`).Scan(&after) }))
+	if after >= before {
+		t.Fatalf("expected freelist to shrink: %d -> %d", before, after)
+	}
+	if got := all(t, d); !slices.Equal(got, []string{"kept"}) {
+		t.Fatalf("unexpected rows after shared commit with reclaim: %v", got)
+	}
+}
+
+func TestReclaimLegacyDatabase(t *testing.T) {
+	dir := privateDir(t)
+	path := filepath.Join(dir, "core.db")
+	check(t, os.WriteFile(path, nil, 0600))
+	// Simulate an existing database created before auto_vacuum=INCREMENTAL.
+	raw, err := connect(path, "immediate", "busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)")
+	check(t, err)
+	_, err = raw.Exec(`CREATE TABLE legacy (id INTEGER PRIMARY KEY)`)
+	check(t, err)
+	check(t, raw.Close())
+
+	d := open(t, dir, testSchema)
+	var mode int
+	check(t, d.Read(t.Context(), func(tx *Tx) error { return tx.QueryRow(`PRAGMA auto_vacuum`).Scan(&mode) }))
+	if mode != 0 {
+		t.Fatalf("legacy database auto_vacuum=%d, want 0", mode)
+	}
+	check(t, d.Reclaim(t.Context(), 128))
 }

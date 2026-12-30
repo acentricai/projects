@@ -38,7 +38,7 @@ func commands(t *testing.T, c m.Machine) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	opts := m.RunOptions{ID: "cmd", Cwd: dir, Env: map[string]string{"WORD": "value"}, Stdin: []byte{0, 1, 255}, Wait: 10 * time.Second}
-	script := "printf %s \"$WORD\"; cat; printf error >&2; printf kept > \"$REMOTE_MACHINE_FILES_DIR/a b.txt\" && exit 7"
+	script := "printf %s \"$WORD\"; cat; printf error >&2; printf kept > \"$TOOLS_FILES_DIR/a b.txt\" && exit 7"
 	cmd, err := c.Bash(ctx, script, opts)
 	check(t, err)
 	if cmd.State != m.Exited || *cmd.Result.ExitCode != 7 || len(cmd.Result.Files) != 1 || cmd.Result.Files[0].Size != 4 {
@@ -212,11 +212,6 @@ func ports(t *testing.T, d *daemon.Daemon, c m.Machine) {
 	if !visible() {
 		t.Fatal("missing service")
 	}
-	check(t, d.SetPortPolicy(daemon.PortPolicy{Restrict: true}))
-	_, err = c.DialLoopback(ctx, port)
-	expect(t, err, m.ErrDenied)
-	allowed := []uint16{port}
-	check(t, d.SetPortPolicy(daemon.PortPolicy{Restrict: true, Allowed: allowed}))
 	finished := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
@@ -245,7 +240,8 @@ func ports(t *testing.T, d *daemon.Daemon, c m.Machine) {
 		t.Fatal("forwarding mismatch")
 	}
 	check(t, <-finished)
-	check(t, d.SetPortPolicy(daemon.PortPolicy{Restrict: true, Allowed: allowed, Control: allowed}))
+	_, err = d.ReserveControlPort(port)
+	check(t, err)
 	if visible() {
 		t.Fatal("visible control port")
 	}

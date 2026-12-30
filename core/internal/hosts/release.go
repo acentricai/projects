@@ -28,6 +28,10 @@ var versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,
 
 func ValidVersion(v string) bool { return versionPattern.MatchString(v) }
 
+// Newer compares published versions only. A development build or an
+// unrecognized version does not authorize replacing a running Host.
+func Newer(a, b string) bool { return ValidVersion(a) && ValidVersion(b) && newer(a, b) }
+
 func newer(a, b string) bool {
 	if b == "" {
 		return true

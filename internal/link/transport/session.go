@@ -43,7 +43,6 @@ type Session struct {
 	end      *endpoint
 	mux      *yamux.Session
 	incoming chan *yamux.Stream
-	protocol string
 	denied   *atomic.Bool
 }
 
@@ -88,7 +87,7 @@ func startSession(conn *tls.Conn, e *endpoint, cfg settings) (*Session, error) {
 	}
 	s := &Session{
 		end: e, mux: mux, incoming: make(chan *yamux.Stream),
-		protocol: conn.ConnectionState().NegotiatedProtocol, denied: denied,
+		denied: denied,
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
@@ -116,12 +115,11 @@ func (s *Session) receive() {
 }
 
 func (s *Session) watchTrust(lifetime context.Context, interval time.Duration) {
-	// Check the host grant immediately to schedule its exact expiry even
-	// when no new streams are opened. Re-read it on renewal or revocation.
-	host := s.end.server
+	// The Host reads its grants from a file and looks more often, so that a removed
+	// one ends the session soon.
 	delay := interval
-	if host {
-		delay = 0
+	if s.end.server {
+		delay = min(delay, 5*time.Second)
 	}
 	timer := time.NewTimer(delay)
 	defer timer.Stop()
@@ -130,19 +128,8 @@ func (s *Session) watchTrust(lifetime context.Context, interval time.Duration) {
 		case <-s.Done():
 			return
 		case <-timer.C:
-			delay = interval
 			ctx, cancel := context.WithTimeout(lifetime, interval)
-			var err error
-			if host {
-				var grant identity.TrustedPeer
-				grant, err = s.end.local.ClientGrant(ctx, s.end.peer.PublicKey)
-				delay = min(delay, 5*time.Second)
-				if !grant.ExpiresAt.IsZero() {
-					delay = min(delay, time.Until(grant.ExpiresAt))
-				}
-			} else {
-				err = s.end.authorize(ctx)
-			}
+			err := s.end.authorize(ctx)
 			cancel()
 			if err != nil {
 				s.Close()
@@ -187,9 +174,6 @@ func (s *Session) IsServer() bool { return s.end.server }
 
 // LocalPeerID identifies the installation whose trust policy governs the session.
 func (s *Session) LocalPeerID() identity.PeerID { return s.end.local.Peer().ID }
-
-// Protocol reports the negotiated wire version.
-func (s *Session) Protocol() string { return s.protocol }
 
 // Denied reports whether the machine refused an EarlyClient. A session that
 // ends without a decision was lost instead.

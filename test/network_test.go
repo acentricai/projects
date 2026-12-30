@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -30,7 +31,7 @@ type networkPeer struct {
 	lab        *lab
 	host       api.HostRegistered
 	machine    api.AttachedMachine
-	network    api.MachineNetwork
+	hostname   string
 	tools, dir string
 }
 
@@ -88,7 +89,7 @@ exec /bin/sh -c "$2"
 	p.ready(t)
 	check(t, l.request(t, "POST", "/machines", rand.Text(), api.AttachMachine{Host: p.host.ID}, &p.machine))
 	if network != "" {
-		p.network = p.join(t, network)
+		p.hostname = p.join(t, network)
 	}
 	return p
 }
@@ -109,15 +110,17 @@ func (p networkPeer) ready(t *testing.T) {
 	})
 }
 
-func (p networkPeer) join(t *testing.T, network string) api.MachineNetwork {
+// join gives the Machine to a project, as if the project had made it for a member.
+// Through the API only a sandbox of Boat becomes one.
+func (p networkPeer) join(t *testing.T, project string) string {
 	t.Helper()
-	var joined, stored api.MachineNetwork
-	check(t, p.lab.request(t, "PUT", p.path()+"/network", "", api.JoinMachineNetwork{ID: network}, &joined))
-	check(t, p.lab.request(t, "GET", p.path()+"/network", "", nil, &stored))
-	if joined != stored || joined.ID != network || !netstream.ValidHostname(joined.Hostname) {
-		t.Fatal("wrong membership", joined, stored)
-	}
-	return joined
+	db, err := sql.Open("sqlite", filepath.Join(p.lab.dir, "core.db")+"?_pragma=busy_timeout(5000)")
+	check(t, err)
+	defer db.Close()
+	hostname := strings.TrimPrefix(string(p.machine.ID), "m-") + ".project.internal"
+	_, err = db.Exec(`UPDATE machines SET project=?1, hostname=iif(?1='', NULL, ?2) WHERE id=?3`, project, hostname, p.machine.ID)
+	check(t, err)
+	return hostname
 }
 
 func (p networkPeer) expect(t *testing.T, method, suffix string, body any, status int) {
@@ -211,15 +214,12 @@ func TestMachineNetwork(t *testing.T) {
 	if err := other.toolCommand(t.Context(), "list").Run(); err == nil {
 		t.Fatal("unassigned Machine received a network grant")
 	}
-	other.expect(t, "PUT", "/network", api.JoinMachineNetwork{ID: "../escape"}, 400)
-	other.expect(t, "PUT", "/network", api.JoinMachineNetwork{ID: "pr-" + strings.Repeat("a", 26)}, 403)
-	other.network = other.join(t, "b")
+	other.hostname = other.join(t, "b")
 	hostname := func(p networkPeer) string { return p.run(t, api.StartCommand{Bash: `echo "$PROJECT_HOSTNAME"`}) }
-	if other.join(t, "b") != other.network || hostname(other) != other.network.Hostname {
-		t.Fatal("repeated assignment changed hostname")
+	if got := hostname(other); got != other.hostname {
+		t.Fatal("wrong hostname", got)
 	}
 	other.holds(t, 0)
-	other.expect(t, "PUT", "/network", api.JoinMachineNetwork{ID: "a"}, 409)
 	for _, args := range [][]string{
 		{"hostname"}, {"proxy"}, {"hostname", "--help"}, {"proxy", "--help"}, {"list", "extra"},
 		{"expose", "0"}, {"expose", "080"}, {"expose", "65536"}, {"unexpose", "80", "extra"},
@@ -231,7 +231,7 @@ func TestMachineNetwork(t *testing.T) {
 		}
 	}
 
-	if hostname(a) != a.network.Hostname || b.network.Hostname == a.network.Hostname {
+	if hostname(a) != a.hostname || b.hostname == a.hostname {
 		t.Fatal("invalid names")
 	}
 	help := b.tool(t, "--help")
@@ -242,12 +242,12 @@ func TestMachineNetwork(t *testing.T) {
 	if details := b.tool(t, "forward", "--help"); !strings.Contains(details, `--proxy "$PROJECT_PROXY"`) || !strings.Contains(details, "--local 9000") {
 		t.Fatal("forward help missing connection examples")
 	}
-	if got := b.tool(t, "list"); got != fmt.Sprintf(`{"hostname":%q,"ports":[]}`, b.network.Hostname) {
+	if got := b.tool(t, "list"); got != fmt.Sprintf(`{"hostname":%q,"ports":[]}`, b.hostname) {
 		t.Fatalf("empty network list: %s", got)
 	}
 	b.tool(t, "expose", "10001")
 	b.tool(t, "expose", "999", "--ensure", "/opt/start api.sh")
-	if got := b.tool(t, "list"); got != fmt.Sprintf(`{"hostname":%q,"ports":[{"port":999,"ensure":"/opt/start api.sh"},{"port":10001}]}`, b.network.Hostname) {
+	if got := b.tool(t, "list"); got != fmt.Sprintf(`{"hostname":%q,"ports":[{"port":999,"ensure":"/opt/start api.sh"},{"port":10001}]}`, b.hostname) {
 		t.Fatalf("network list ordering or fields: %s", got)
 	}
 	b.tool(t, "expose", "999")
@@ -261,12 +261,12 @@ func TestMachineNetwork(t *testing.T) {
 	}))
 	defer endpoint.Close()
 	port := portOf(endpoint.Listener.Addr().String())
-	addr := b.network.Hostname + ":" + port
+	addr := b.hostname + ":" + port
 	a.dial(t, addr, false)
 	if b.tool(t, "expose", port) != addr {
 		t.Fatal("wrong address")
 	}
-	if strings.Contains(a.tool(t, "list"), b.network.Hostname) {
+	if strings.Contains(a.tool(t, "list"), b.hostname) {
 		t.Fatal("received peer directory")
 	}
 	other.dial(t, addr, false)
@@ -277,7 +277,7 @@ func TestMachineNetwork(t *testing.T) {
 	if socket != "socks5h://localhost"+a.socket() || proxy(b) != "socks5h://localhost"+b.socket() {
 		t.Fatal("long or URL-unsafe state path in proxy")
 	}
-	if b.run(t, api.StartCommand{Program: "/bin/sh", Args: []string{"-c", `echo "$PROJECT_HOSTNAME"`}}) != b.network.Hostname {
+	if b.run(t, api.StartCommand{Program: "/bin/sh", Args: []string{"-c", `echo "$PROJECT_HOSTNAME"`}}) != b.hostname {
 		t.Fatal("missing hostname for Exec")
 	}
 
@@ -317,7 +317,7 @@ func TestMachineNetwork(t *testing.T) {
 		p.ready(t)
 		check(t, c.request(t, "POST", "/hosts/"+string(p.host.ID)+"/probe", "", nil, nil))
 	}
-	if hostname(b) != b.network.Hostname {
+	if hostname(b) != b.hostname {
 		t.Fatal("hostname changed")
 	}
 	other.dial(t, addr, false)
@@ -367,10 +367,9 @@ func TestMachineNetwork(t *testing.T) {
 	}
 	a.holds(t, 0)
 	b.holds(t, 0)
-	check(t, c.request(t, "DELETE", b.path(), "", nil, nil))
+	b.join(t, "") // As if the member were deleted.
 	a.dial(t, addr, false)
-	b.expect(t, "GET", "/network", nil, 404)
-	t.Log("withdrawal closed both ends, Core restart kept exposure, TCP forwarding worked and removal revoked access")
+	t.Log("withdrawal closed both ends, Core restart kept exposure, TCP forwarding worked and leaving the project revoked access")
 }
 
 func TestMachineNetworkActivation(t *testing.T) {
@@ -457,7 +456,7 @@ echo started
 		t.Fatal("activation duplicated")
 	}
 	got := b.tool(t, "list")
-	want := fmt.Sprintf(`{"hostname":%q,"ports":[{"port":%s,"ensure":%q}]}`, b.network.Hostname, port, script)
+	want := fmt.Sprintf(`{"hostname":%q,"ports":[{"port":%s,"ensure":%q}]}`, b.hostname, port, script)
 	if got != want {
 		t.Fatalf("activation metadata leaked or startup path missing: %s", got)
 	}

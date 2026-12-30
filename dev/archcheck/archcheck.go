@@ -23,11 +23,38 @@ type checker struct {
 	root     string
 	tables   map[string]string // Table to the module that creates it.
 	problems []string
+	used     map[string]bool // The imports of modules, as "from to".
 }
 
 // Check returns one line per problem in the repository at root.
 func Check(root string) ([]string, error) {
-	c := &checker{root: root, tables: map[string]string{}}
+	c, err := check(root)
+	if err != nil {
+		return nil, err
+	}
+	return c.problems, nil
+}
+
+// Unused returns what the table of modules allows and nobody needs.
+func Unused(root string) ([]string, error) {
+	c, err := check(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for name, m := range modules {
+		for _, to := range strings.Fields(m.uses) {
+			if to != "*" && !c.used[name+" "+to] {
+				out = append(out, name+" doesn't import "+to)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func check(root string) (*checker, error) {
+	c := &checker{root: root, tables: map[string]string{}, used: map[string]bool{}}
 	if err := c.findTables(); err != nil {
 		return nil, err
 	}
@@ -55,7 +82,7 @@ func Check(root string) ([]string, error) {
 		return nil
 	})
 	slices.Sort(c.problems)
-	return c.problems, err
+	return c, err
 }
 
 func (c *checker) bad(where, format string, args ...any) {
@@ -148,6 +175,7 @@ func (c *checker) imports(where, from, target string) {
 		case !internal:
 			pkg = target
 		}
+		c.used[name+" "+pkg] = true
 		if !modules[name].mayUse(pkg) {
 			c.bad(where, "%s may not import %s", name, target)
 		}

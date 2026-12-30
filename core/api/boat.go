@@ -12,11 +12,6 @@ var boatRoutes = []Route{
 	{Method: "GET", Path: "/v1/machines", For: Operator, Response: []MachineStatus{}},
 	{Method: "GET", Path: "/v1/machines/{machine}", For: Operator, Response: MachineStatus{}},
 	{Method: "DELETE", Path: "/v1/machines/{machine}", For: Operator},
-	{Method: "GET", Path: "/v1/machines/{machine}/power", For: Operator, Response: MachinePower{}},
-	{Method: "POST", Path: "/v1/machines/{machine}/provision", For: Operator, Key: true, Response: MachineStatus{}},
-	{Method: "POST", Path: "/v1/machines/{machine}/setup/retry", For: Operator, Key: true, Request: RetryMachineSetup{}, Response: MachineStatus{}},
-	{Method: "GET", Path: "/v1/machines/{machine}/network", For: Operator, Response: MachineNetwork{}},
-	{Method: "PUT", Path: "/v1/machines/{machine}/network", For: Operator, Request: JoinMachineNetwork{}, Response: MachineNetwork{}},
 }
 
 // BoatAccount describes the current connection without exposing the key.
@@ -48,15 +43,8 @@ type MachineStatus struct {
 	PowerProblem bool          `json:"power_problem"`
 	Size         string        `json:"size,omitempty"`
 	Version      string        `json:"install_version,omitempty"`
-	Capabilities []string      `json:"capabilities"`
 	Setup        *MachineSetup `json:"setup,omitempty"`
 	Problem      string        `json:"problem,omitempty"`
-}
-
-type MachinePower struct {
-	State     string `json:"state"`
-	SleepAt   string `json:"sleep_at,omitempty"`
-	ExpiresAt string `json:"data_expires_at,omitempty"`
 }
 
 type MachineSetup struct {
@@ -70,13 +58,4 @@ type MachineSetup struct {
 type RetryMachineSetup struct {
 	Attempt         int  `json:"attempt"`
 	UseProjectSetup bool `json:"use_project_setup"`
-}
-
-type MachineNetwork struct {
-	ID       string `json:"network_id"`
-	Hostname string `json:"hostname"`
-}
-
-type JoinMachineNetwork struct {
-	ID string `json:"network_id"`
 }

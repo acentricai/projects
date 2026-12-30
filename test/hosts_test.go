@@ -49,7 +49,7 @@ exec curl -qfsS --unix-socket "$HOME/control.sock" "http://local/$action"
 	if runtime.GOOS == "darwin" {
 		check(t, os.Symlink("/usr/bin/plutil", filepath.Join(home, "plutil")))
 	}
-	root := filepath.Join(home, ".projects-machine")
+	root := filepath.Join(home, ".projects-host")
 	var mu sync.Mutex
 	var host *exec.Cmd
 	stop := func() {

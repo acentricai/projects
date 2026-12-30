@@ -23,7 +23,7 @@ test("the pieces stay apart", () => {
   for (const file of globSync("**/*.{ts,tsx}", { cwd: root })) {
     const [directory] = file.split(sep) as [string];
     const may = allowed[directory];
-    if (!may || /\.(test|journey)\.ts$/.test(file)) continue;
+    if (!may || /\.(test|journey|system)\.ts$/.test(file)) continue;
     for (const [, target] of readFileSync(join(root, file), "utf8").matchAll(/(?:from|import) "(\.[^"]+)"/g)) {
       const to = join(dirname(file), target!).split(sep).join("/");
       if (![directory, ...may].some((path) => to === path || to.startsWith(path + "/"))) wrong.push(`${file} imports ${to}`);

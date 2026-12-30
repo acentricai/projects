@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"slices"
@@ -17,45 +18,19 @@ import (
 
 var _ machines.Ports = (*Daemon)(nil)
 
-// PortPolicy is configured by the host of the daemon. The zero value lets
-// clients reach every loopback port, which a paired client can already do
-// from a command. Control ports are hidden and always denied.
-type PortPolicy struct {
-	// Restrict limits connections to the Allowed ports. Allowed must be
-	// empty without it.
-	Restrict bool
-	Allowed  []uint16
-	Control  []uint16
-}
-
-func (p PortPolicy) permits(port uint16) bool {
-	if slices.Contains(p.Control, port) {
-		return false
-	}
-	return !p.Restrict || slices.Contains(p.Allowed, port)
-}
-
 type portAccess struct {
 	mu        sync.RWMutex
-	policy    PortPolicy
-	listeners map[uint16]int
+	listeners map[uint16]int // The daemon's own, see ReserveControlPort.
 }
 
-func (p *portAccess) snapshot() PortPolicy {
+func (p *portAccess) control() []uint16 {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	policy := p.policy
-	if len(p.listeners) > 0 {
-		policy.Control = slices.Clone(policy.Control)
-		for port := range p.listeners {
-			policy.Control = append(policy.Control, port)
-		}
-	}
-	return policy
+	return slices.Collect(maps.Keys(p.listeners))
 }
 
 // ReserveControlPort hides a live control listener and denies loopback dials
-// to it even across policy changes. Call the returned function on shutdown.
+// to it. Call the returned function on shutdown.
 // Several listeners can share a port number on different addresses.
 func (d *Daemon) ReserveControlPort(port uint16) (release func(), err error) {
 	if err := machines.ValidatePort(port); err != nil {
@@ -78,25 +53,6 @@ func (d *Daemon) ReserveControlPort(port uint16) (release func(), err error) {
 	}), nil
 }
 
-// SetPortPolicy replaces the policy for future operations. Existing streams
-// belong to callers.
-func (d *Daemon) SetPortPolicy(policy PortPolicy) error {
-	if !policy.Restrict && len(policy.Allowed) > 0 {
-		return fmt.Errorf("%w: allowed ports need Restrict", machines.ErrInvalid)
-	}
-	for _, ports := range [][]uint16{policy.Allowed, policy.Control} {
-		for _, port := range ports {
-			if err := machines.ValidatePort(port); err != nil {
-				return err
-			}
-		}
-	}
-	d.ports.mu.Lock()
-	defer d.ports.mu.Unlock()
-	d.ports.policy = PortPolicy{Restrict: policy.Restrict, Allowed: slices.Clone(policy.Allowed), Control: slices.Clone(policy.Control)}
-	return nil
-}
-
 // ListPorts uses the OS listener table. It never probes a service.
 func (d *Daemon) ListPorts(ctx context.Context) ([]machines.Port, error) {
 	if err := ctx.Err(); err != nil {
@@ -109,7 +65,7 @@ func (d *Daemon) ListPorts(ctx context.Context) ([]machines.Port, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: list TCP listeners: %w", machines.ErrUnavailable, err)
 	}
-	list := visiblePorts(ports, d.ports.snapshot().Control)
+	list := visiblePorts(ports, d.ports.control())
 	d.tagPorts(list)
 	return list, nil
 }
@@ -156,7 +112,7 @@ func (d *Daemon) DialLoopback(ctx context.Context, port uint16) (net.Conn, error
 	if err := machines.ValidatePort(port); err != nil {
 		return nil, err
 	}
-	if !d.ports.snapshot().permits(port) {
+	if slices.Contains(d.ports.control(), port) {
 		return nil, fmt.Errorf("%w: loopback port %d", machines.ErrDenied, port)
 	}
 	var dialer net.Dialer

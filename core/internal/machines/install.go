@@ -56,7 +56,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 		changed := s.log.Next()
 		next := *r
 		next.Version = version
-		next.started = time.Now().Unix()
+		next.started = time.Now().UnixMilli()
 		err = s.db.Write(ctx, func(tx *store.Tx) error {
 			if s.handlers.Template != nil && r.Project != "" {
 				snapshot, err := s.handlers.Template(tx, r.ID, r.Project)
@@ -82,7 +82,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	}
 	if r.Environment == "" {
 		fault.Point("machines/allocate/before-create")
-		env, err := s.boat.Allocate(ctx, r.token, boat.Options{Size: r.Size, From: r.snapshot}, time.Unix(r.started, 0))
+		env, err := s.boat.Allocate(ctx, r.token, boat.Options{Size: r.Size, From: r.snapshot}, time.UnixMilli(r.started))
 		if err != nil || env == "" {
 			return "allocation"
 		}
@@ -115,7 +115,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	if err != nil {
 		return "channel"
 	}
-	spec := hosts.Spec{Target: "boat:" + r.Environment, Root: "/opt/machine-host", Name: "default", Scope: "system", Mode: "websocket", Address: "0.0.0.0:7431", Endpoint: endpoint, Version: r.Version}
+	spec := sandboxHost(*r, endpoint, r.Version)
 	_, err = installer.InstallBound(ctx, run, spec, func(reg hosts.Registration) error {
 		if r.Host != "" && r.Host != reg.ID {
 			return problem.Conflict
@@ -144,4 +144,8 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	}
 	fault.Point("machines/install/after-trust")
 	return ""
+}
+
+func sandboxHost(r record, endpoint, version string) hosts.Spec {
+	return hosts.Spec{Target: "boat:" + r.Environment, Root: "/opt/projects-host", Name: "default", Scope: "system", Mode: "websocket", Address: "0.0.0.0:7431", Endpoint: endpoint, Version: version}
 }

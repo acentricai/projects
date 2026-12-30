@@ -30,9 +30,8 @@ type Personal struct {
 }
 
 // Include offline and assigned personal computers, never Boat environments.
-// A manual network membership also rules out assignment to a project.
 func (s *Service) PersonalComputers(tx *store.Tx) ([]Personal, error) {
-	rows, err := tx.Query(`SELECT id,host,project,command_holds>0 OR network!='' FROM machines WHERE token IS NULL AND state='attached' ORDER BY id`)
+	rows, err := tx.Query(`SELECT id,host,project,command_holds>0 FROM machines WHERE token IS NULL AND state='attached' ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -56,7 +55,7 @@ func (s *Service) RemovePersonal(tx *store.Tx, m id.Machine) (id.Host, error) {
 	if err != nil {
 		return "", err
 	}
-	if r.token != "" || r.State != Attached || r.Project != "" || r.Networked || r.holds > 0 || s.busy(m) {
+	if r.token != "" || r.State != Attached || r.Project != "" || r.holds > 0 || s.busy(m) {
 		return "", problem.Conflict.Errorf("Machine is in use")
 	}
 	if _, err := tx.Exec(`DELETE FROM machines WHERE id=?`, m); err != nil {

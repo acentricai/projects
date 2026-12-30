@@ -155,9 +155,7 @@ func TestFirstProjectTwice(t *testing.T) {
 			var used []id.Machine
 			check(t, db.Read(t.Context(), func(tx *store.Tx) (err error) {
 				for _, m := range free {
-					if assigned, err := team.MachineAssigned(tx, m); err != nil {
-						return err
-					} else if assigned {
+					if _, err := team.OnMachine(tx, m); err == nil {
 						used = append(used, m)
 					}
 				}

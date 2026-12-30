@@ -24,7 +24,7 @@ func TestForgetCommand(t *testing.T) {
 	ended(t, d, busy.ID)
 
 	// The record, output and files go, including a directory left read-only.
-	script := `cd "$REMOTE_MACHINE_FILES_DIR" && mkdir locked && echo x > locked/x && chmod 500 locked`
+	script := `cd "$TOOLS_FILES_DIR" && mkdir locked && echo x > locked/x && chmod 500 locked`
 	_, err = d.Bash(ctx, script, m.RunOptions{ID: "done", Wait: 15 * time.Second})
 	check(t, err)
 	check(t, d.ForgetCommand(ctx, "done"))
@@ -167,10 +167,7 @@ func TestRetentionSweep(t *testing.T) {
 	defer func() { sweepDelay, sweepInterval = time.Minute, time.Hour }()
 	d := testDaemon(t, t.TempDir())
 	ctx := t.Context()
-	if err := d.SetCommandRetention(-time.Second); !errors.Is(err, m.ErrInvalid) {
-		t.Fatal(err)
-	}
-	check(t, d.SetCommandRetention(0))
+	d.keep.Store(0)
 	_, err := d.Bash(ctx, "true", m.RunOptions{ID: "kept", Wait: 15 * time.Second})
 	check(t, err)
 	past := time.Now().Add(-48 * time.Hour)
@@ -179,7 +176,7 @@ func TestRetentionSweep(t *testing.T) {
 	if _, err := d.WaitCommand(ctx, "kept", 0); err != nil {
 		t.Fatal("zero retention removed a command", err)
 	}
-	check(t, d.SetCommandRetention(time.Hour))
+	d.keep.Store(int64(time.Hour))
 	waitFor(t, func() bool {
 		_, err := d.WaitCommand(ctx, "kept", 0)
 		return errors.Is(err, m.ErrNotFound)

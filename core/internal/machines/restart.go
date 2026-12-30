@@ -30,7 +30,7 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 	if r.token == "" {
 		return problem.Invalid.Errorf("Only Boat sandboxes can be restarted")
 	}
-	if r.State != Attached || r.Environment == "" {
+	if r.updating || r.State != Attached || r.Environment == "" {
 		return problem.Conflict.Errorf("Machine is not available for restart")
 	}
 	if r.holds != 0 {
@@ -41,7 +41,7 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 			return err
 		}
 	}
-	result, err := tx.Exec(`UPDATE machines SET state='restarting',restart_step='inspect',stop_id='',restart_issue='',generation=generation+1 WHERE id=? AND command_holds=0`, m)
+	result, err := tx.Exec(`UPDATE machines SET state='restarting',update_target='',update_attempts=0,update_after=0,update_issue='',restart_step='inspect',stop_id='',restart_issue='',generation=generation+1 WHERE id=? AND command_holds=0`, m)
 	if err != nil {
 		return err
 	}
@@ -94,7 +94,7 @@ func (s *Service) restart(r record) {
 		// An accepted resume is asynchronous. A stale archived view is not
 		// a reason to submit it again on the next poll (or Core restart).
 		if next == "verify" && r.restartStep != "verify" {
-			r.resumeAfter = time.Now().Add(2 * time.Minute).Unix()
+			r.resumeAfter = time.Now().Add(2 * time.Minute).UnixMilli()
 		}
 		err := s.db.Write(s.life, func(tx *store.Tx) error {
 			result, err := tx.Exec(`UPDATE machines SET state=?,restart_step=?,stop_id=?,restart_issue=?,resume_after=? WHERE id=? AND generation=? AND state='restarting'`, state, next, stop, issue, r.resumeAfter, r.ID, r.generation)
@@ -189,7 +189,7 @@ func (s *Service) restartStep(ctx context.Context, r record) (next, stop, issue 
 		if st.State == "awake" {
 			return "", "", issue
 		}
-		if st.State == "asleep" && time.Now().Unix() >= r.resumeAfter {
+		if st.State == "asleep" && time.Now().UnixMilli() >= r.resumeAfter {
 			return "resume", r.stopID, ""
 		}
 		return "verify", r.stopID, issue

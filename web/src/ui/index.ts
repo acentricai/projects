@@ -17,4 +17,5 @@ export { SettingPicker } from "./setting-picker.tsx";
 export { SettingRow } from "./setting-row.tsx";
 export { ToastProvider, useToast } from "./toast.tsx";
 export { copyText, useCopy } from "./use-copy.ts";
+export { useLasting } from "./use-lasting.ts";
 export { Welcome, WelcomeForm } from "./welcome.tsx";

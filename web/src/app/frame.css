@@ -7,6 +7,48 @@
   background: var(--rail);
   animation: ade-fade var(--enter) var(--smooth) backwards;
 }
+/* Above everything, also above dialogs, because nothing works without Core. */
+.connection {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 200;
+  translate: -50% 0;
+  padding: 6px 14px;
+  border: var(--stroke);
+  border-radius: 999px;
+  background: var(--card);
+  box-shadow: var(--shadow-menu);
+  font: 400 13px/20px var(--sans);
+  color: var(--ink);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.connection:empty {
+  display: none;
+}
+.no-project {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  height: calc(100% - var(--toolbar));
+  padding: 0 20px var(--toolbar);
+  text-align: center;
+}
+.no-project h1 {
+  margin: 0;
+  font:
+    400 30px/1.2 "Hedvig Letters Serif Variable",
+    Georgia,
+    serif;
+}
+.no-project p {
+  max-width: 400px;
+  margin: 0 0 8px;
+  color: var(--secondary);
+}
 .home > aside {
   display: flex;
   flex: none;

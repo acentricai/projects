@@ -153,10 +153,10 @@ func TestInstallCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rolledBack := false
-	_, err := d.Install(ctx, func(ctx context.Context, script string, stdin []byte) ([]byte, error) {
+	_, err := d.InstallBound(ctx, func(ctx context.Context, script string, stdin []byte) ([]byte, error) {
 		switch {
 		case script == "uname -sm":
-			_, err := d.Install(ctx, func(context.Context, string, []byte) ([]byte, error) { t.Fatal("overlapping install"); return nil, nil }, spec)
+			_, err := d.InstallBound(ctx, func(context.Context, string, []byte) ([]byte, error) { t.Fatal("overlapping install"); return nil, nil }, spec, nil)
 			if !errors.Is(err, problem.Conflict) {
 				t.Fatal(err)
 			}
@@ -169,7 +169,7 @@ func TestInstallCancellation(t *testing.T) {
 			rolledBack = true
 		}
 		return nil, nil
-	}, spec)
+	}, spec, nil)
 	if !errors.Is(err, context.Canceled) || !rolledBack {
 		t.Fatal(err, rolledBack)
 	}

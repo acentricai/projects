@@ -85,14 +85,6 @@ func (r *Registry) Register(cmd Command) error {
 	return nil
 }
 
-func (r *Registry) Remove(path string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if path != "ping" {
-		delete(r.commands, path)
-	}
-}
-
 func usage(msg string) protocol.Result {
 	return protocol.Result{ExitCode: 2, Stderr: []byte("tools: " + msg + "\n")}
 }

@@ -1,11 +1,9 @@
 package api
 
 import (
-	"encoding/base64"
 	"errors"
 	"net/http"
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/id"
@@ -16,12 +14,10 @@ import (
 func Resources(s *resources.Service) Handlers {
 	const list = "/v1/projects/{project}/resources"
 	const item = list + "/{resource}"
-	const grants = "/v1/projects/{project}/members/{member}/resources"
 	owner := func(r *http.Request) resources.Access { return s.Owner(id.Project(r.PathValue("project"))) }
 	rid := func(r *http.Request) id.Resource { return id.Resource(r.PathValue("resource")) }
 	show := func(w http.ResponseWriter, r *http.Request) {
-		member := id.Member(r.PathValue("member"))
-		page, err := owner(r).List(r.Context(), member)
+		page, err := owner(r).List(r.Context(), "")
 		if err != nil {
 			fail(w, r, err)
 			return
@@ -29,10 +25,6 @@ func Resources(s *resources.Service) Handlers {
 		rows := make([]api.Resource, 0, len(page.Rows))
 		for _, v := range page.Rows {
 			rows = append(rows, resourceSummary(v))
-		}
-		if member != "" {
-			replyAt(w, r, page.Change, rows)
-			return
 		}
 		replyAt(w, r, page.Change, api.ResourceSettings{Ready: page.Ready, Resources: rows})
 	}
@@ -79,21 +71,11 @@ func Resources(s *resources.Service) Handlers {
 		}
 		resourceSaved(w, r, v, err)
 	}
-	grant := func(w http.ResponseWriter, r *http.Request) {
-		if r.ContentLength != 0 {
-			fail(w, r, problem.Invalid.Errorf("unexpected request body"))
-			return
-		}
-		reply(w, r, nil, owner(r).SetMember(r.Context(), id.Member(r.PathValue("member")), rid(r), r.Method == http.MethodPut))
-	}
 	return Handlers{
-		"GET " + list:                      show,
-		"GET " + grants:                    show,
-		"PUT " + grants + "/{resource}":    grant,
-		"DELETE " + grants + "/{resource}": grant,
-		"PATCH " + item:                    change,
-		"DELETE " + item:                   change,
-		"POST " + item + "/refresh":        change,
+		"GET " + list:               show,
+		"PATCH " + item:             change,
+		"DELETE " + item:            change,
+		"POST " + item + "/refresh": change,
 		"POST " + list: func(w http.ResponseWriter, r *http.Request) {
 			var in api.CreateResource
 			if err := decodeUpTo(w, r, &in, 64<<10); err != nil {
@@ -101,11 +83,7 @@ func Resources(s *resources.Service) Handlers {
 				return
 			}
 			spec := resources.Spec{Name: in.Name, Description: in.Description, Endpoint: resources.Endpoint{URL: in.URL}}
-			var rights *resources.Rights
-			if in.Manager != nil {
-				rights = new(resources.Rights(*in.Manager))
-			}
-			v, err := owner(r).Register(r.Context(), r.Header.Get(api.KeyHeader), spec, in.BearerToken, rights)
+			v, err := owner(r).Register(r.Context(), r.Header.Get(api.KeyHeader), spec, in.BearerToken)
 			resourceSaved(w, r, v, err)
 		},
 		"GET " + item + "/tools": func(w http.ResponseWriter, r *http.Request) {
@@ -133,55 +111,9 @@ func Resources(s *resources.Service) Handlers {
 				return
 			}
 			p := v.Policy
-			reply(w, r, api.ResourceDetail{Resource: resourceSummary(v), Tools: resourceTools(v), ManagedBy: string(p.ManagedBy), Manager: api.ResourceRights(p.Manager), Members: p.Members, PendingRevocations: p.Pending}, nil)
-		},
-		"PUT " + item + "/manager": func(w http.ResponseWriter, r *http.Request) {
-			var in struct {
-				Use      *bool `json:"use"`
-				Delegate *bool `json:"delegate"`
-			}
-			if err := decode(w, r, &in); err != nil {
-				fail(w, r, err)
-				return
-			}
-			if in.Use == nil || in.Delegate == nil {
-				fail(w, r, problem.Invalid.Errorf("both use and delegate are required"))
-				return
-			}
-			reply(w, r, nil, owner(r).SetManager(r.Context(), rid(r), resources.Rights{Use: *in.Use, Delegate: *in.Delegate}))
-		},
-		"POST " + item + "/call": func(w http.ResponseWriter, r *http.Request) {
-			var in api.ResourceCall
-			if err := decodeUpTo(w, r, &in, resources.MaxWire); err != nil {
-				fail(w, r, err)
-				return
-			}
-			input := resources.Input{Tool: in.Tool, Args: in.Args}
-			if in.Stdin != nil {
-				input.Stdin = []byte(*in.Stdin)
-			}
-			if in.StdinBase64 != nil {
-				data, err := base64.StdEncoding.DecodeString(*in.StdinBase64)
-				if err != nil || in.Stdin != nil {
-					fail(w, r, problem.Invalid.Errorf("invalid resource input"))
-					return
-				}
-				input.Stdin = data
-			}
-			result, err := owner(r).Call(r.Context(), r.Header.Get(api.KeyHeader), rid(r), input)
-			out := api.ResourceResult{ExitCode: result.ExitCode}
-			out.Stdout, out.StdoutBase64 = resourceStream(result.Stdout)
-			out.Stderr, out.StderrBase64 = resourceStream(result.Stderr)
-			reply(w, r, out, err)
+			reply(w, r, api.ResourceDetail{Resource: resourceSummary(v), Tools: resourceTools(v), ManagedBy: string(p.ManagedBy), Members: p.Members, PendingRevocations: p.Pending}, nil)
 		},
 	}
-}
-
-func resourceStream(b []byte) (*string, string) {
-	if utf8.Valid(b) {
-		return new(string(b)), ""
-	}
-	return nil, base64.StdEncoding.EncodeToString(b)
 }
 
 func resourceSaved(w http.ResponseWriter, r *http.Request, v resources.Resource, err error) {

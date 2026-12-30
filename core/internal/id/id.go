@@ -22,7 +22,9 @@ type (
 	Project    string
 	Resource   string
 	Run        string // One turn of an agent.
-	Template   string
+
+	ResourceCall  string // One use of a resource.
+	ResourceGrant string // What allows a member to use one. A new grant has another ID.
 )
 
 func (Account) Prefix() string    { return "a-" }
@@ -39,7 +41,9 @@ func (Message) Prefix() string    { return "msg-" }
 func (Project) Prefix() string    { return "pr-" }
 func (Resource) Prefix() string   { return "rs-" }
 func (Run) Prefix() string        { return "run-" }
-func (Template) Prefix() string   { return "tp-" }
+
+func (ResourceCall) Prefix() string  { return "rc-" }
+func (ResourceGrant) Prefix() string { return "rg-" }
 
 // Kind is any of the types above.
 type Kind interface {

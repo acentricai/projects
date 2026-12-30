@@ -37,7 +37,7 @@ func (s *Service) Run(ctx context.Context, t Tools) error {
 			found.next = time.Now().Add(time.Second)
 		}
 		for _, run := range found.repairs {
-			s.start(ctx, &work, done, run.agent, Recovering, func(*slot) error { return s.recover(ctx, run.run) })
+			s.start(ctx, &work, done, run.agent, Recovering, func(slot *slot) error { return s.recover(ctx, run.run, slot) })
 		}
 		for _, a := range found.limits {
 			s.start(ctx, &work, done, a, Checking, func(slot *slot) error { return s.check(ctx, a, slot) })
@@ -58,8 +58,10 @@ func (s *Service) Run(ctx context.Context, t Tools) error {
 			// Not earlier, so that a scan cannot start the agent twice. What arrived
 			// while the slot was given back is found by the next scan.
 			s.mu.Lock()
+			member := s.slots[a].member
 			delete(s.slots, a)
 			s.mu.Unlock()
+			s.hint(member)
 		}
 	}
 }
@@ -113,9 +115,9 @@ type uncertainRun struct {
 
 // scan finds all work from the tables alone. Signals only make it look sooner.
 func (s *Service) scan(ctx context.Context) (f found, err error) {
-	now := time.Now().UnixNano()
+	now := time.Now().UnixMilli()
 	soon := func(due int64) {
-		if at := time.Unix(0, due); f.next.IsZero() || at.Before(f.next) {
+		if at := time.UnixMilli(due); f.next.IsZero() || at.Before(f.next) {
 			f.next = at
 		}
 	}
@@ -192,6 +194,7 @@ func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error
 		if err != nil {
 			return err
 		}
+		s.show(slot, a.Subject)
 		stored := false
 		owner := accounts.Owner{Project: a.Project, Member: a.Member, Agent: a.Agent}
 		err = s.accounts.WithSelection(ctx, owner, a.choice, a.grants, func(ctx context.Context, p accounts.Sessions) error {

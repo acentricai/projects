@@ -185,26 +185,21 @@ func newDesk(t *testing.T) *desk {
 		return nil
 	}))
 	d.assigned = d.id[0]
-	groups := []Handlers{
-		Workspace(d.db, d.log, d.service, func(_ *store.Tx, p id.Project) (id.Machine, string, error) {
-			d.mu.Lock()
-			defer d.mu.Unlock()
-			if p != d.project {
-				return "", "", problem.NotFound.Errorf("no such project")
-			}
-			return d.assigned, "/work", d.problem
-		}),
-		MachineTerminals(d.service),
-	}
+	handlers := Workspace(d.db, d.log, d.service, func(_ *store.Tx, p id.Project) (id.Machine, string, error) {
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if p != d.project {
+			return "", "", problem.NotFound.Errorf("no such project")
+		}
+		return d.assigned, "/work", d.problem
+	})
 	var routes []api.Route
 	for _, r := range api.Routes {
-		for _, g := range groups {
-			if g[r.Pattern()] != nil {
-				routes = append(routes, r)
-			}
+		if handlers[r.Pattern()] != nil {
+			routes = append(routes, r)
 		}
 	}
-	s, err := build(routes, groups...)
+	s, err := build(routes, handlers)
 	check(t, err)
 	d.client, d.operator = start(t, s)
 	return d
@@ -383,28 +378,6 @@ func TestPortsAndErrors(t *testing.T) {
 	}
 }
 
-func TestMachineTerminals(t *testing.T) {
-	d := newDesk(t)
-	path := "/v1/machines/" + string(d.id[1]) + "/terminal"
-	s := d.shell(d.operator, path, `{"command":"top","cwd":"/tmp","env":{"A":"b"}}`)
-	s.want(`{"type":"ready","id":"t1"}`)
-	if o := d.machine[1].opened[0]; o.Command != "top" || o.Cwd != "/tmp" || o.Env["A"] != "b" {
-		t.Fatal(o)
-	}
-	// A mistake neither starts a shell nor takes one over.
-	for _, open := range []string{`{"id":""}`, `{"id":" "}`, `{"id":"t1","command":"top"}`, `{"id":"t1","cwd":"/"}`, `{"id":"t1","env":{}}`, `{"id":"t1","cols":80,"rows":24}`, `{"cols":80}`} {
-		d.shell(d.operator, path, open).ends(api.TerminalInvalid)
-	}
-	s.send(websocket.MessageBinary, "still mine")
-	s.want("still mine")
-	if len(d.machine[1].opened) != 1 {
-		t.Fatal("started another shell")
-	}
-	d.shell(d.operator, path, `{"id":"t1"}`).want(`{"type":"ready","id":"t1"}`)
-	s.ends(api.TerminalDetached)
-	d.call("GET", path+"s", "", "not_found") // Not on client.sock.
-}
-
 // pipes is a listener without a network, for simulated time.
 type pipes chan net.Conn
 
@@ -417,14 +390,12 @@ func (p pipes) Accept() (net.Conn, error) {
 func (p pipes) Close() error   { return nil }
 func (p pipes) Addr() net.Addr { return &net.UnixAddr{Name: "pipe"} }
 
-// An operator has 15 seconds to say what to open, a browser 10.
+// A browser has 10 seconds to say what to open.
 func TestTerminalOpenLimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		mux := http.NewServeMux()
-		for _, g := range []Handlers{Workspace(nil, nil, nil, nil), MachineTerminals(nil)} {
-			for pattern, h := range g {
-				mux.HandleFunc(pattern, h)
-			}
+		for pattern, h := range Workspace(nil, nil, nil, nil) {
+			mux.HandleFunc(pattern, h)
 		}
 		ln := make(pipes)
 		srv := &http.Server{Handler: mux}
@@ -435,24 +406,22 @@ func TestTerminalOpenLimit(t *testing.T) {
 			ln <- far
 			return near, nil
 		}}}
-		for path, limit := range map[string]time.Duration{"/v1/projects/x/manager/terminal": 10 * time.Second, "/v1/machines/x/terminal": 15 * time.Second} {
-			dial := func() *shell {
-				conn, _, err := websocket.Dial(t.Context(), "ws://core"+path, &websocket.DialOptions{HTTPClient: client})
-				check(t, err)
-				return &shell{t, conn}
-			}
-			s := dial()
-			time.Sleep(limit - time.Second)
-			s.send(websocket.MessageText, `[]`)
-			s.ends(api.TerminalInvalid)
-
-			s, begin := dial(), time.Now()
-			_, _, err := s.conn.Read(t.Context())
-			if took := time.Since(begin); err == nil || took != limit {
-				t.Errorf("%s: %v after %s", path, err, took)
-			}
-			s.conn.CloseNow()
+		dial := func() *shell {
+			conn, _, err := websocket.Dial(t.Context(), "ws://core/v1/projects/x/manager/terminal", &websocket.DialOptions{HTTPClient: client})
+			check(t, err)
+			return &shell{t, conn}
 		}
+		s := dial()
+		time.Sleep(9 * time.Second)
+		s.send(websocket.MessageText, `[]`)
+		s.ends(api.TerminalInvalid)
+
+		s, begin := dial(), time.Now()
+		_, _, err := s.conn.Read(t.Context())
+		if took := time.Since(begin); err == nil || took != 10*time.Second {
+			t.Errorf("%v after %s", err, took)
+		}
+		s.conn.CloseNow()
 	})
 }
 

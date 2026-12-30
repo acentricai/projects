@@ -8,12 +8,11 @@ CREATE TABLE resources (
  tools TEXT NOT NULL CHECK(json_valid(tools)),
  revision INTEGER NOT NULL DEFAULT 1,
  managed_by TEXT NOT NULL CHECK(managed_by IN ('human','manager')),
- delegate INTEGER NOT NULL,
  UNIQUE(project,name)
 ) STRICT;
 
 -- A new grant after revocation is never the same permission, even if it is
--- for the same member and resource. The Manager's use right is also a grant.
+-- for the same member and resource. The Manager has one for every resource.
 CREATE TABLE resource_grants (
  resource TEXT NOT NULL REFERENCES resources(id) ON DELETE CASCADE,
  member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,

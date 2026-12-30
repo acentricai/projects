@@ -25,7 +25,7 @@ func Active(tx *store.Tx, agents []id.Agent) ([]Activity, error) {
 		return nil, err
 	}
 	rows, err := tx.Query(`SELECT agent,key,delivery NOT IN ('','inline'),submitted FROM commands
- WHERE finished=0 AND kind='bash' AND agent IN (SELECT value FROM json_each(?)) ORDER BY submitted,id`, string(encoded))
+ WHERE finished=0 AND kind='bash' AND agent IN (SELECT value FROM json_each(?)) ORDER BY submitted,rowid`, string(encoded))
 	if err != nil {
 		return nil, err
 	}
@@ -33,11 +33,11 @@ func Active(tx *store.Tx, agents []id.Agent) ([]Activity, error) {
 	var out []Activity
 	for rows.Next() {
 		var a Activity
-		var ns int64
-		if err := rows.Scan(&a.Agent, &a.Key, &a.Background, &ns); err != nil {
+		var ms int64
+		if err := rows.Scan(&a.Agent, &a.Key, &a.Background, &ms); err != nil {
 			return nil, err
 		}
-		a.StartedAt = time.Unix(0, ns).UTC()
+		a.StartedAt = time.UnixMilli(ms).UTC()
 		out = append(out, a)
 	}
 	return out, rows.Err()

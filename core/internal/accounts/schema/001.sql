@@ -1,15 +1,14 @@
--- Provider accounts of the owner. The provider keeps the login in the home
--- directory. Core never reads it.
+-- Provider accounts of the owner. The provider keeps the login in a directory that is
+-- named after the ID. Core never reads it.
 CREATE TABLE accounts (
  id TEXT PRIMARY KEY,
  provider TEXT NOT NULL,
  name TEXT NOT NULL,
- home TEXT NOT NULL UNIQUE,
  revision INTEGER NOT NULL DEFAULT 1,
  compaction INTEGER NOT NULL DEFAULT 0,
  signed_in INTEGER NOT NULL DEFAULT 0 CHECK (signed_in IN (0,1)),
  lifecycle TEXT NOT NULL DEFAULT 'ready' CHECK (lifecycle IN ('creating','ready','removed')),
- created_at INTEGER NOT NULL
+ created INTEGER NOT NULL
 ) STRICT;
 
 -- Who a session works for, from its first turn on. The row stays when that turn is

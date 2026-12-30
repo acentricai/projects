@@ -147,7 +147,7 @@ func (s *Service) RetrySetup(tx *store.Tx, m id.Machine, attempt int, latest boo
 	if err != nil {
 		return err
 	}
-	if r.State != SettingUp || r.Setup.State != "failed" || r.Setup.Attempt != attempt {
+	if r.updating || r.State != SettingUp || r.Setup.State != "failed" || r.Setup.Attempt != attempt {
 		return problem.Conflict
 	}
 	if latest {

@@ -24,7 +24,6 @@ test("connect a server, refresh tools, keep and remove a saved token, then disco
     assert.ok(key);
     attempts.push(key);
     const request = body as CreateResource;
-    assert.deepEqual(request.manager, { use: true, delegate: true });
     assert.ok(request.bearer_token);
     if (attempts.length < 3) throw new Failure("denied");
     resources.push({ ...base });

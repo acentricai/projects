@@ -19,21 +19,12 @@ import (
 	"github.com/acentricai/projects/core/internal/store"
 )
 
-type authenticator func(provider.Profile, provider.SignInFlow) (provider.Authenticator, error)
+// Authenticator opens the native sign-in of one profile.
+type Authenticator func(provider.Profile, provider.SignInFlow) (provider.Authenticator, error)
 
 // Open runs under Core's exclusive state lock. It starts no providers. An
 // empty providers directory argument uses the adapter's development defaults.
 func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers string) (*Service, error) {
-	dir, err := filepath.Abs(filepath.Join(state, "accounts"))
-	if err != nil || !private(state) {
-		return nil, errProfile
-	}
-	if err = os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-	if !private(dir) {
-		return nil, errProfile
-	}
 	var opts claude.Options
 	var agy, codexCLI string
 	if providers != "" {
@@ -42,7 +33,7 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 		opts.SDKDir = filepath.Join(providers, "claude")
 		opts.NodePath = filepath.Join(providers, "node", "bin", "node")
 	}
-	s := New(db, log, map[string]Factory{
+	return OpenWith(ctx, db, log, state, map[string]Factory{
 		"codex": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 			return codex.New(ctx, codex.Options{Profile: p, BinaryPath: codexCLI})
 		},
@@ -54,9 +45,7 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 			o.Profile = p
 			return claude.New(ctx, o)
 		},
-	})
-	s.dir = dir
-	s.auth = map[string]authenticator{
+	}, map[string]Authenticator{
 		"codex": func(p provider.Profile, flow provider.SignInFlow) (provider.Authenticator, error) {
 			// The authenticator itself defers opening the CLI until the first
 			// request. Distinguish a missing installation from a failed login.
@@ -74,7 +63,24 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 			o.Profile = p
 			return claude.NewAuthenticator(o)
 		},
+	})
+}
+
+// OpenWith is Open with other providers and sign-ins. Besides Open, only
+// core-dev calls it, for stand-ins that need no real account.
+func OpenWith(ctx context.Context, db *store.DB, log *events.Log, state string, providers map[string]Factory, sign map[string]Authenticator) (*Service, error) {
+	dir, err := filepath.Abs(filepath.Join(state, "accounts"))
+	if err != nil || !private(state) {
+		return nil, errProfile
 	}
+	if err = os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	if !private(dir) {
+		return nil, errProfile
+	}
+	s := New(db, log, providers)
+	s.dir, s.auth = dir, sign
 	if err := s.recoverProfiles(ctx); err != nil {
 		s.Close()
 		return nil, err
@@ -100,18 +106,18 @@ func (s *Service) recoverProfiles(ctx context.Context) error {
 	}
 	pending := map[id.Account]string{}
 	err = s.db.Read(ctx, func(tx *store.Tx) error {
-		rows, err := tx.Query(`SELECT id, home, lifecycle FROM accounts`)
+		rows, err := tx.Query(`SELECT id, lifecycle FROM accounts`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var k id.Account
-			var home, state string
-			if err := rows.Scan(&k, &home, &state); err != nil {
+			var state string
+			if err := rows.Scan(&k, &state); err != nil {
 				return err
 			}
-			if _, err := id.Parse[id.Account](string(k)); err != nil || home != s.home(k) {
+			if _, err := id.Parse[id.Account](string(k)); err != nil {
 				return errProfile
 			}
 			if state == "ready" {
@@ -147,23 +153,28 @@ func (s *Service) recoverProfiles(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) home(k id.Account) string { return filepath.Join(s.dir, string(k)) }
+func (s *Service) home(k id.Account) string {
+	if dir, ok := s.homes.Load(k); ok {
+		return dir.(string)
+	}
+	return filepath.Join(s.dir, string(k))
+}
 
 func (s *Service) beginCreation(ctx context.Context, kind, name string) (Account, error) {
 	k := id.New[id.Account]()
-	a := Account{ID: k, Revision: 1, Provider: kind, Name: name, Home: s.home(k), Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
+	a := Account{ID: k, Revision: 1, Provider: kind, Name: name, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
 	if !private(s.dir) {
 		return Account{}, errProfile
 	}
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO accounts(id,provider,name,home,created_at,lifecycle) VALUES(?,?,?,?,?,'creating')`, k, kind, name, a.Home, a.Created.UnixMilli())
+		_, err := tx.Exec(`INSERT INTO accounts(id,provider,name,created,lifecycle) VALUES(?,?,?,?,'creating')`, k, kind, name, a.Created.UnixMilli())
 		return err
 	})
 	if err != nil {
 		return Account{}, err
 	}
 	fault.Point("accounts/create/before-directory")
-	if err := os.Mkdir(a.Home, 0700); err != nil {
+	if err := os.Mkdir(s.home(k), 0700); err != nil {
 		return Account{}, err
 	}
 	return a, nil

@@ -27,7 +27,7 @@ func from(t *testing.T, source string) (string, error) {
 	}
 	return generate(dir, []api.Route{
 		{Method: "POST", Path: "/v1/x", For: api.Browser, Key: true, Request: api.Status{}, Response: []api.Change{}},
-		{Method: "GET", Path: "/v1/secret", For: api.Operator, Response: api.Status{}},
+		{Method: "GET", Path: "/v1/secret", For: api.Operator, Response: []api.HostStatus{}},
 	})
 }
 
@@ -54,13 +54,33 @@ type Thing struct {
 	Data json.RawMessage `+"`json:\"data\"`"+`
 	Hidden string `+"`json:\"-\"`"+`
 }
-type Upload struct{}`)
+type Upload struct{}
+type Change struct {
+	Kind Kind `+"`json:\"kind\"`"+`
+	Secret string `+"`json:\"secret\"`"+`
+	Other id.Secret `+"`json:\"other\"`"+`
+	Hidden *Secret `+"`json:\"-\"`"+`
+}
+type Kind string
+type HostStatus struct {
+	Kind Kind `+"`json:\"kind\"`"+`
+	Secret *Secret `+"`json:\"secret\"`"+`
+}
+type Secret struct{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := `
+export interface Change {
+  kind: Kind;
+  secret: string;
+  other: string;
+}
+
 /** Color of a thing. */
 export type Color = "red" | "blue";
+
+export type Kind = string;
 
 export type Name = string;
 

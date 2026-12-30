@@ -85,9 +85,9 @@ func scan(row interface{ Scan(...any) error }) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-	st.SubmittedAt = time.Unix(0, submitted).UTC()
+	st.SubmittedAt = time.UnixMilli(submitted).UTC()
 	if finished != 0 {
-		st.FinishedAt = time.Unix(0, finished).UTC()
+		st.FinishedAt = time.UnixMilli(finished).UTC()
 	}
 	if err := json.Unmarshal(data, &st.Command); err != nil {
 		return Status{}, err
@@ -115,7 +115,7 @@ func (s *Service) read(ctx context.Context, c id.Command) (st Status, err error)
 
 func (s *Service) List(ctx context.Context, m id.Machine) (out []Status, err error) {
 	err = s.db.Read(ctx, func(tx *store.Tx) error {
-		rows, err := tx.Query(columns+`WHERE machine=? OR ?='' ORDER BY submitted,id`, m, m)
+		rows, err := tx.Query(columns+`WHERE machine=? OR ?='' ORDER BY submitted,rowid`, m, m)
 		if err != nil {
 			return err
 		}
@@ -144,7 +144,7 @@ func (s *Service) insert(tx *store.Tx, req store.Request, st *Status) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(`INSERT INTO commands(id,key,kind,machine,agent,number,submitted,snapshot) VALUES(?,?,?,?,?,?,?,?)`, st.ID, req.Key, st.Kind, st.Machine, st.Agent, st.Number, st.SubmittedAt.UnixNano(), string(data))
+	_, err = tx.Exec(`INSERT INTO commands(id,key,kind,machine,agent,number,submitted,snapshot) VALUES(?,?,?,?,?,?,?,?)`, st.ID, req.Key, st.Kind, st.Machine, st.Agent, st.Number, st.SubmittedAt.UnixMilli(), string(data))
 	if err != nil {
 		return err
 	}
@@ -156,10 +156,10 @@ func (s *Service) insert(tx *store.Tx, req store.Request, st *Status) error {
 
 func (s *Service) prune(ctx context.Context, cutoff time.Time) error {
 	return s.db.Write(ctx, func(tx *store.Tx) error {
-		if err := s.pruneSetup(tx, cutoff.UnixNano()); err != nil {
+		if err := s.pruneSetup(tx, cutoff.UnixMilli()); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`DELETE FROM commands WHERE kind!='setup' AND finished>0 AND finished<? AND (kind!='bash' OR delivery='inline' OR acked=1)`, cutoff.UnixNano())
+		_, err := tx.Exec(`DELETE FROM commands WHERE kind!='setup' AND finished>0 AND finished<? AND (kind!='bash' OR delivery='inline' OR acked=1)`, cutoff.UnixMilli())
 		return err
 	})
 }

@@ -228,7 +228,7 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 		}
 		st = Status{
 			ID: id.New[id.Command](), Machine: q.Machine, Kind: q.Kind, Agent: q.Agent,
-			SubmittedAt: time.Now().UTC(), Command: link.Command{ID: native, State: Dispatching},
+			SubmittedAt: time.Now().UTC().Truncate(time.Millisecond), Command: link.Command{ID: native, State: Dispatching},
 		}
 		if q.Kind == Setup {
 			if err := s.machines.BindSetup(tx, q.Machine, q.Key, st.ID); err != nil {
@@ -356,19 +356,6 @@ func (s *Service) OpenOutput(ctx context.Context, id id.Command, opts link.Outpu
 	st, err := s.Wait(ctx, id, 0)
 	if err != nil {
 		return nil, err
-	}
-	return s.openSnapshot(ctx, st, opts)
-}
-
-// OpenRuntimeOutput binds the read to the previously authorized Host
-// command, even if the logical ID was forgotten and reused meanwhile.
-func (s *Service) OpenRuntimeOutput(ctx context.Context, st Status, opts link.OutputOptions) (io.ReadCloser, error) {
-	if st.Agent == "" || opts.Follow || opts.Validate() != nil {
-		return nil, link.ErrInvalid
-	}
-	current, err := s.Wait(ctx, st.ID, 0)
-	if err != nil || current.Machine != st.Machine || current.Command.ID != st.Command.ID || current.Agent != st.Agent || current.Kind != st.Kind {
-		return nil, link.ErrNotFound
 	}
 	return s.openSnapshot(ctx, st, opts)
 }

@@ -65,16 +65,16 @@ func resourceFailure(err error) protocol.Result {
 const registrationHelp = `Supply a public HTTPS base URL without credentials, a query or a fragment. Resource and command names match [a-z][a-z0-9-]{0,63}.
 GET /tools returns {"tools":[{"name":"echo","summary":"Echo input","args":"[ARG ...]","details":"Optional help","stdin":true}]}.
 POST /call receives {"id":"...","resource_id":"...","grant_id":"...","caller":{"project_id":"...","member_id":"...","agent_id":"...","role":"member"},"tool":"echo","args":[],"stdin":"hello"}.
-Return {"exit_code":0,"stdout":"hello","stderr":""}. Use *_base64 instead of a text stream for binary data. Stdin is optional. Human calls omit member, agent and grant IDs.
+Return {"exit_code":0,"stdout":"hello","stderr":""}. Use *_base64 instead of a text stream for binary data. Stdin is optional.
 POST /revoke receives id, resource_id, project_id, member_id and grant_id. Deduplicate by id and return 204. Decide how to handle in-flight calls.
-Registration grants you use and delegation. Run tools resource refresh NAME after changing the catalog.
+You can use the resource at once and grant it to members. Run tools resource refresh NAME after changing the catalog.
 `
 
 func resourceCommands() []Command {
 	const credential = "Pass an optional bearer token via --stdin from a file or secret source. Keep it out of command arguments."
 	return []Command{
-		{Path: "resource list", Args: "[--member MEMBER_ID]", Summary: "List project resources and your permissions. Filter by a member’s grants.", Details: "can_use and can_delegate describe your permissions, including when filtering by member. Run tools use for callable resources."},
-		{Path: "resource get", Args: "NAME", Summary: "Show tool summaries, member grants and your permissions. Use tools use NAME for commands."},
+		{Path: "resource list", Args: "[--member MEMBER_ID]", Summary: "List project resources. Filter by a member’s grants.", Details: "Run tools use for callable resources."},
+		{Path: "resource get", Args: "NAME", Summary: "Show tool summaries and member grants. Use tools use NAME for commands."},
 		{Path: "resource register", Args: "--name NAME --url HTTPS_URL [--description TEXT]", Stdin: true,
 			Summary: "Register an external HTTPS resource and discover its tools.",
 			Details: registrationHelp + credential},
@@ -83,7 +83,7 @@ func resourceCommands() []Command {
 			Details: "Use a public HTTPS base URL. " + credential},
 		{Path: "resource refresh", Args: "NAME", Summary: "Reload tools and help for a resource you manage. Failure preserves the previous commands."},
 		{Path: "resource delete", Args: "NAME", Summary: "Remove a registration you manage and all its grants. The server stays running."},
-		{Path: "resource grant", Args: "NAME MEMBER_ID", Summary: "Give a member and its subagents access. Requires delegation."},
+		{Path: "resource grant", Args: "NAME MEMBER_ID", Summary: "Give a member and its subagents access."},
 		{Path: "resource revoke", Args: "NAME MEMBER_ID", Summary: "Withdraw access for a member and its subagents. In-flight calls are up to the server."},
 	}
 }
@@ -97,12 +97,10 @@ type registration struct {
 	Name        string    `json:"name"`
 	Description string    `json:"description"`
 	ManagedBy   team.Role `json:"managed_by"`
-	CanUse      bool      `json:"can_use"`
-	CanDelegate bool      `json:"can_delegate"`
 }
 
 func resourceRow(v resources.Resource) registration {
-	return registration{v.Name, v.Description, v.Policy.ManagedBy, v.CanUse, v.Policy.Manager.Delegate}
+	return registration{v.Name, v.Description, v.Policy.ManagedBy}
 }
 
 type resourceDetail struct {
@@ -201,7 +199,7 @@ func editResource(ctx context.Context, access resources.Access, ref resources.Re
 		return resources.Resource{}, problem.Invalid
 	}
 	if ref.ID == "" {
-		return access.Register(ctx, "", resources.Spec{Name: *name, Description: *desc, Endpoint: resources.Endpoint{URL: *url}}, token, nil)
+		return access.Register(ctx, "", resources.Spec{Name: *name, Description: *desc, Endpoint: resources.Endpoint{URL: *url}}, token)
 	}
 	var edits resources.Edits
 	f.Visit(func(arg *flag.Flag) {

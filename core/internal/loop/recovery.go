@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"reflect"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -33,7 +32,7 @@ func readTurn(tx *store.Tx, run id.Run) (turn, error) {
 // recover looks at the session of an uncertain turn. This also works if the agent
 // is paused or may no longer use the model, because nothing here can run a model
 // or a tool.
-func (s *Service) recover(ctx context.Context, run id.Run) error {
+func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 	var t turn
 	// Serialize with CheckDeleting. A stale scan can take the slot after a
 	// deletion checks it; under the writer it then finds no turn to recover.
@@ -43,6 +42,7 @@ func (s *Service) recover(ctx context.Context, run id.Run) error {
 		}
 		return err
 	}
+	s.show(slot, t.Subject)
 	probe, cancel := context.WithTimeout(ctx, probeTime)
 	defer cancel()
 	failure := s.accounts.WithRecovery(probe, t.choice.Account, t.session, func(ctx context.Context, session accounts.Repair) error {
@@ -68,7 +68,7 @@ func (s *Service) recover(ctx context.Context, run id.Run) error {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO repairs(run, due, attempts) VALUES(?, ?, ?) ON CONFLICT(run) DO UPDATE SET due=excluded.due, attempts=excluded.attempts`,
-			run, time.Now().Add(backoff(failureDelay, attempts)).UnixNano(), attempts+1)
+			run, time.Now().Add(backoff(failureDelay, attempts)).UnixMilli(), attempts+1)
 		return errors.Join(err, s.touch(tx, t.Member))
 	})
 }
@@ -178,7 +178,7 @@ func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, ev
 		return ErrConflict
 	}
 	for i, e := range events {
-		if !reflect.DeepEqual(e.Item, report.Items[i]) {
+		if !sameItem(e.Item, report.Items[i]) {
 			return ErrConflict
 		}
 	}

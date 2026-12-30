@@ -52,6 +52,8 @@ type MachineSample struct {
 	Existing, Ready, PowerProblem bool
 	Idle                          bool // Managed and offline without a hold or known fault.
 	Problem                       string
+	Updating                      bool
+	UpdateReason                  string
 	Restarting                    bool
 	RestartIssue                  string
 	RestartGeneration             int64 // Includes a restart completed entirely between two samples.

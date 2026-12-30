@@ -35,7 +35,8 @@ type world struct {
 
 	account  id.Account
 	second   id.Account
-	home     string // Of the second account.
+	first    string // The profile of the first account.
+	home     string // Of the second one.
 	runtimes map[string]accounts.Factory
 	grants   accounts.Grants
 	manager  team.Subject
@@ -107,16 +108,11 @@ func newWorld(t *testing.T, play func(*scripted.Turn)) *world {
 		play = func(x *scripted.Turn) { w.turns <- x }
 	}
 	w.model, w.other = scripted.New(play), scripted.New(play)
-	w.home = storetest.Dir(t)
+	w.first, w.home = storetest.Dir(t), storetest.Dir(t)
 	w.runtimes = map[string]accounts.Factory{"scripted": w.runtime, "antigravity": w.antigravity}
 	w.open()
-	a, err := w.accounts.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
-	check(t, err)
-	b, err := w.accounts.Register(t.Context(), "scripted", "Second", w.home)
-	check(t, err)
-	w.account, w.second = a.ID, b.ID
-	w.grants = accounts.Grants{a.ID: {scripted.Model: {}}, b.ID: {scripted.Model: {}}}
-	w.write(func(tx *store.Tx) error {
+	w.grants = accounts.Grants{w.account: {scripted.Model: {}}, w.second: {scripted.Model: {}}}
+	w.write(func(tx *store.Tx) (err error) {
 		w.manager, err = w.team.CreateProject(tx, team.NewProject{Name: "Test", Grants: w.grants,
 			Manager: team.NewMember{Machine: id.New[id.Machine](), Choice: w.choice()}})
 		return err
@@ -144,6 +140,11 @@ func (w *world) open() {
 	p := &process{db: db, probes: w.probes, team: team.New(log), accounts: accounts.New(db, log, w.runtimes)}
 	p.loop, err = New(w.t.Context(), db, log, p)
 	check(w.t, err)
+	a, err := p.accounts.Register(w.t.Context(), "scripted", "Test", w.first)
+	check(w.t, err)
+	b, err := p.accounts.Register(w.t.Context(), "scripted", "Second", w.home)
+	check(w.t, err)
+	w.account, w.second = a.ID, b.ID
 	p.kill = func() { p.dead.Store(true); db.Close(); p.accounts.Close() }
 	w.process = p
 	w.t.Cleanup(func() { p.kill() })

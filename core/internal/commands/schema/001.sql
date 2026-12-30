@@ -15,7 +15,7 @@ CREATE TABLE commands (
  delivery TEXT NOT NULL DEFAULT '',
  acked INTEGER NOT NULL DEFAULT 0
 ) STRICT;
-CREATE INDEX commands_machine ON commands(machine, submitted, id);
+CREATE INDEX commands_machine ON commands(machine, submitted);
 CREATE INDEX commands_finished ON commands(finished);
 CREATE INDEX commands_pending ON commands(agent, finished, number)
  WHERE kind='bash' AND delivery NOT IN ('','inline') AND acked=0;

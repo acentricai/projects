@@ -36,10 +36,6 @@ func TestRegistration(t *testing.T) {
 	if err := r.Register(missing); err == nil {
 		t.Fatal("accepted command with no authorization check")
 	}
-	r.Remove("item add")
-	if err := r.Register(testCommand("item")); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func TestDiscoveryAndInvocation(t *testing.T) {
@@ -130,7 +126,9 @@ func TestDynamicGroup(t *testing.T) {
 	group.Children = func(ctx context.Context, host id.Host, next string) ([]Command, error) {
 		opened++
 		// Registration from the callback should not deadlock.
-		r.Remove("unused")
+		if err := r.Register(testCommand("later")); opened == 1 && err != nil {
+			t.Error(err)
+		}
 		if Invocation(ctx) != "scope" || host != "permitted" {
 			t.Fatal("wrong caller")
 		}

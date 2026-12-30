@@ -65,7 +65,7 @@ func (w *world) waiting(a team.Subject) (x wait) {
 func (w *world) expire(a team.Subject, due time.Time) {
 	w.t.Helper()
 	w.write(func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE waits SET due=?, reset=min(reset, 1) WHERE agent=?`, due.UnixNano(), a.Agent)
+		_, err := tx.Exec(`UPDATE waits SET due=?, reset=min(reset, 1) WHERE agent=?`, due.UnixMilli(), a.Agent)
 		tx.AfterCommit(w.loop.signal)
 		return err
 	})
@@ -93,7 +93,8 @@ func limits(a id.Account, windows ...accounts.LimitWindow) accounts.Limits {
 	return accounts.Limits{Account: a, CheckedAt: time.Now(), Windows: windows}
 }
 
-func soon(d time.Duration) time.Time { return time.Now().Add(d).UTC() }
+// soon is a time as it is stored.
+func soon(d time.Duration) time.Time { return time.Now().Add(d).UTC().Truncate(time.Millisecond) }
 
 // limited brings an agent to a limit.
 func limited(w *world, reset time.Time) team.Subject {
@@ -119,11 +120,14 @@ func TestLimit(t *testing.T) {
 	w.send(a, "three", team.Direct)
 	w.restart()
 	quiet(t, "asked before the limit renews", w.probes)
-	due := time.Now().Add(200 * time.Millisecond)
+	due := soon(200 * time.Millisecond)
 	w.expire(a, due)
 	p := receive(t, w.probes)
-	if time.Now().Before(due) || p.account != w.account || p.model != scripted.Model {
-		t.Fatal(p)
+	if now := time.Now(); now.Before(due) {
+		t.Fatalf("checked the limit %s before it was due", due.Sub(now))
+	}
+	if p.account != w.account || p.model != scripted.Model {
+		t.Fatal("checked the wrong account or model")
 	}
 	if st := w.status(a); st.Activity != Idle || st.Problem != LimitReached || !st.Until.IsZero() || !st.NextCheck.IsZero() {
 		t.Fatal(st)
@@ -283,7 +287,7 @@ func TestAfterLimit(t *testing.T) {
 	}
 	usage := wait{reason: Limit, account: "a", model: "m", kind: provider.UsageLimit, window: "week", attempts: 2}
 	with := func(change func(*wait)) wait { w := usage; change(&w); return w }
-	past := with(func(w *wait) { w.reset = now.Add(-time.Minute).UnixNano() })
+	past := with(func(w *wait) { w.reset = now.Add(-time.Minute).UnixMilli() })
 	rate := with(func(w *wait) { w.kind, w.window = provider.RateLimit, "" })
 	spend := with(func(w *wait) { w.kind, w.window = provider.SpendLimitReached, "" })
 	for _, x := range []struct {
@@ -322,9 +326,9 @@ func TestAfterLimit(t *testing.T) {
 		case over:
 			expected.due = 0
 		case retry:
-			expected.due, expected.attempts = now.Add(2*time.Minute).UnixNano(), 3
+			expected.due, expected.attempts = now.Add(2*time.Minute).UnixMilli(), 3
 		default:
-			expected.due, expected.reset, expected.attempts = reset.UnixNano(), reset.UnixNano(), 3
+			expected.due, expected.reset, expected.attempts = reset.UnixMilli(), reset.UnixMilli(), 3
 		}
 		if got != expected {
 			t.Errorf("%s: got %+v, want %+v", x.name, got, expected)

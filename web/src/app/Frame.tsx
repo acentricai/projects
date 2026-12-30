@@ -1,6 +1,6 @@
 import { PanelLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { AccountSettings } from "../account/index.tsx";
+import { AccountSettings, type AccountPage } from "../account/index.tsx";
 import { useLive } from "../api/useLive.ts";
 import { Chat, Sidebar } from "../chat/index.tsx";
 import { projectList } from "../data/projects.ts";
@@ -37,6 +37,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
   const [desktopOpen, setDesktopOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [accountPage, setAccountPage] = useState<AccountPage>("general");
   const { leaving, leave } = useLogout(onExit);
   const sidebarOpen = mobile ? drawerOpen : desktopOpen;
   const toggle = useRef<HTMLButtonElement>(null);
@@ -65,6 +66,11 @@ export function Frame({ onExit }: { onExit: () => void }) {
     return () => document.removeEventListener("keydown", escape);
   }, [drawerOpen, accountOpen]);
 
+  function openAccount(page: AccountPage) {
+    setAccountPage(page);
+    setAccountOpen(true);
+  }
+
   function open(to: Route) {
     navigate(to);
     if (mobile) dismissDrawer();
@@ -88,7 +94,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
           <Sidebar key={current.id} project={current} route={route} visible={sidebarOpen} open={open} />
         )}
         {settings && <SettingsTabs page={current && route.page} open={open} />}
-        <ProfileMenu ref={profile} openSettings={() => setAccountOpen(true)} leaving={leaving} leave={leave} />
+        <ProfileMenu ref={profile} openSettings={() => openAccount("general")} leaving={leaving} leave={leave} />
       </aside>
       <main aria-label={settings ? "Project Settings" : "Workspace"}>
         <div className="workspace-center">
@@ -105,7 +111,16 @@ export function Frame({ onExit }: { onExit: () => void }) {
               <PanelLeft aria-hidden="true" />
             </Button>
           </header>
-          {!settings && current && <Chat key={current.id + path} project={current} route={route} inert={blocked} />}
+          {!settings && current && <Chat key={current.id + path} project={current} route={route} inert={blocked} openAccounts={() => openAccount("accounts")} />}
+          {!settings && projects?.length === 0 && (
+            <div className="no-project">
+              <h1>Create a project to start</h1>
+              <p>Each project has a Manager. Tell it what you want, and it does the work or hires members for it.</p>
+              <Button kind="primary" onClick={() => open({ at: "new-project" })}>
+                Create project
+              </Button>
+            </div>
+          )}
         </div>
         {route.at === "manager" && current && <Pane key={current.id} project={current} blocked={blocked} />}
         {settings && current && (
@@ -117,6 +132,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
       </main>
       <AccountSettings
         open={accountOpen}
+        first={accountPage}
         onOpenChange={setAccountOpen}
         onCloseFocus={() => (profile.current ?? toggle.current)?.focus({ preventScroll: true })}
         signingOut={leaving}

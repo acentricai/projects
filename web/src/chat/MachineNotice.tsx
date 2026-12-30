@@ -1,9 +1,9 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { call, CallError, explain } from "../api/client.ts";
 import type { Member, MemberMachine } from "../api/generated.ts";
 import type { Project } from "../data/projects.ts";
-import { Button, useToast } from "../ui/index.ts";
+import { useLasting, useToast } from "../ui/index.ts";
+import { Ask } from "./Ask.tsx";
 
 type Props = {
   project: Project;
@@ -13,14 +13,24 @@ type Props = {
   onChange: (machine?: MemberMachine) => void;
 };
 
+function offline({ since }: MemberMachine) {
+  if (!since) return "is offline";
+  const at = new Date(since);
+  const today = at.toDateString() === new Date().toDateString();
+  return "has been offline since " + at.toLocaleString([], today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" });
+}
+
 /**
  * Says that the setup of the Machine failed, and starts it again. Or that the Machine
- * hangs, and restarts it after a question. Other states are no fault.
+ * hangs, and restarts it after a question. Or that the Machine is offline.
+ * Other states are no fault: a sandbox sleeps when nobody needs it.
  */
 export function MachineNotice({ project, member, machine, onChange }: Props) {
   const notify = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A computer connects again by itself after a restart of Core. A sandbox needs time to wake.
+  const away = useLasting(machine.state === "offline" && !machine.idle, machine.restartable ? 60_000 : 5000);
   const pending = useRef<{ request: string; key: string }>(undefined);
   // The next failure is a new request, also if the answer to the last one was lost.
   useEffect(() => {
@@ -81,6 +91,12 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
       onChange(machine || undefined);
     });
 
+  if (away)
+    return (
+      <div className="chat-problem flex" role="status">
+        {machine.reason || `The ${machine.restartable ? "Machine" : "computer"} ${offline(machine)}. You can still send messages.`}
+      </div>
+    );
   if (machine.state === "restarting")
     return (
       <div className="chat-problem flex" role="status">
@@ -105,29 +121,18 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
     <div className="chat-problem flex">
       <span role="status">{machine.reason || "The Machine isn’t answering."}</span>
       {machine.restartable && (
-        <Dialog.Root open={open} onOpenChange={ask}>
-          <Dialog.Trigger asChild>
-            <button type="button">Restart</button>
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="ade-scrim">
-              <Dialog.Content className="ade-dialog">
-                <Dialog.Title>Restart this Machine?</Dialog.Title>
-                <Dialog.Description>
-                  Commands that are running now end and are not repeated. The files on its disk stay.
-                </Dialog.Description>
-                <footer className="flex">
-                  <Dialog.Close asChild>
-                    <Button>Cancel</Button>
-                  </Dialog.Close>
-                  <Button kind="danger" busy={busy} onClick={() => void restart()}>
-                    Restart Machine
-                  </Button>
-                </footer>
-              </Dialog.Content>
-            </Dialog.Overlay>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <Ask
+          label="Restart"
+          title="Restart this Machine?"
+          confirm="Restart Machine"
+          danger
+          busy={busy}
+          open={open}
+          show={ask}
+          onConfirm={() => void restart()}
+        >
+          Commands that are running now end and are not repeated. The files on its disk stay.
+        </Ask>
       )}
     </div>
   );
