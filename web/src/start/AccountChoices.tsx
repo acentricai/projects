@@ -1,5 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { Button, ProviderMark } from "../ui/index.ts";
+import "../ui/account-card.css";
 import { accountLabel } from "../ui/providers.ts";
 import type { ModelAccess } from "./useModelAccess.ts";
 

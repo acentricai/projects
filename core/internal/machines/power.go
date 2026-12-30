@@ -25,10 +25,12 @@ func (s *Service) PowerStatus(ctx context.Context, m id.Machine) (boat.PowerStat
 }
 
 type cycle struct {
-	signal  chan struct{}
-	ready   chan struct{}
-	settled bool
-	err     error
+	signal   chan struct{}
+	done     chan struct{}
+	draining bool
+	ready    chan struct{}
+	settled  bool
+	err      error
 }
 
 func (c *cycle) notify() {
@@ -42,6 +44,7 @@ func (c *cycle) notify() {
 // transitions. New users arriving during an idle PATCH wait for the
 // following active PATCH. No provider call holds the registry lock.
 func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
+	defer close(c.done)
 	var protected bool
 	for s.life.Err() == nil {
 		s.mu.RLock()
@@ -51,11 +54,11 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 		case <-c.signal:
 		default:
 		}
-		active, ready := s.leases[id] > 0, c.ready
+		active, ready, draining := s.leases[id] > 0, c.ready, c.draining
 		s.mu.RUnlock()
 		var err error
 		attempted := active || protected
-		if attempted {
+		if attempted && !draining {
 			ctx, cancel := context.WithTimeout(s.life, 80*time.Second)
 			err = s.boat.Maintain(ctx, environment, token, active, boat.IdleSeconds)
 			cancel()
@@ -64,6 +67,15 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 			}
 		}
 		s.mu.Lock()
+		if c.draining {
+			delete(s.cycles, id)
+			c.err = link.ErrUnavailable
+			if !c.settled {
+				close(c.ready)
+			}
+			s.mu.Unlock()
+			return
+		}
 		if ready != c.ready || active != (s.leases[id] > 0) {
 			s.mu.Unlock()
 			continue
@@ -99,6 +111,12 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 	}
 }
 
+func (s *Service) beginCycle(id id.Machine, token, environment string) {
+	c := &cycle{signal: make(chan struct{}, 1), ready: make(chan struct{}), done: make(chan struct{})}
+	s.cycles[id] = c
+	s.workers.Go(func() { s.maintain(id, token, environment, c) })
+}
+
 // holdLocked does no I/O. Recovery can restore all holds while offline.
 func (s *Service) holdLocked(id id.Machine, token, environment string) func() {
 	s.leases[id]++
@@ -107,9 +125,7 @@ func (s *Service) holdLocked(id id.Machine, token, environment string) func() {
 			c.ready, c.settled, c.err = make(chan struct{}), false, nil
 			c.notify()
 		} else {
-			c := &cycle{signal: make(chan struct{}, 1), ready: make(chan struct{})}
-			s.cycles[id] = c
-			s.workers.Go(func() { s.maintain(id, token, environment, c) })
+			s.beginCycle(id, token, environment)
 		}
 	}
 	return sync.OnceFunc(func() { s.release(id) })

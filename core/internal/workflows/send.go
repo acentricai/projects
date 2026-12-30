@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -195,6 +196,58 @@ func unchecked(ctx context.Context, err error) error {
 		return accounts.ErrDenied
 	}
 	return problem.Unavailable.Errorf("the account cannot be used now, check that it is signed in")
+}
+
+// SendAgent sends a message of an agent with files from its Machine. From says who
+// that is, and fails if the agent may not send any more. Reading the files can take
+// long, so afterwards both sender and recipient must still be the same.
+func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject, error), d messages.Draft) (sent messages.Message, err error) {
+	var to team.Recipient
+	if len(d.Attachments) > 0 {
+		replay := false
+		if err := m.DB.Read(ctx, func(tx *store.Tx) (err error) {
+			if d.From, err = from(tx); err != nil {
+				return err
+			}
+			if sent, replay, err = messages.Replay(tx, d); err != nil || replay {
+				return err
+			}
+			to, err = team.Route(tx, d.From, d.To)
+			return err
+		}); err != nil || replay {
+			return sent, err
+		}
+		d.Files = m.Messages.Capture(ctx, d)
+		defer func() {
+			// No reason to doubt a message that was sent. They expire anyway.
+			if err := m.Messages.Discard(ctx, d.Files); err != nil {
+				slog.Warn("unused attachments could not be removed", "error", err)
+			}
+		}()
+	}
+	err = m.DB.Write(ctx, func(tx *store.Tx) error {
+		who, err := from(tx)
+		if err != nil {
+			return err
+		}
+		if len(d.Attachments) > 0 {
+			if who.Agent != d.From.Agent || who.Machine != d.From.Machine {
+				return problem.Denied.Errorf("the sender has changed")
+			}
+			// A name can belong to another subagent by now.
+			now, err := team.Route(tx, who, d.To)
+			if err != nil {
+				return err
+			}
+			if now.Agent != to.Agent || now.Delivery != to.Delivery {
+				return problem.Conflict.Errorf("the recipient has changed")
+			}
+		}
+		d.From = who
+		sent, err = m.Deliver(tx, d)
+		return err
+	})
+	return sent, err
 }
 
 // Deliver appends a message in tx. A direct message to an archived member reopens

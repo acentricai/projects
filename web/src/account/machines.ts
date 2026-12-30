@@ -1,5 +1,5 @@
 import { call } from "../api/client.ts";
-import type { PersonalMachine } from "../api/generated.ts";
+import type { MachineLink, PersonalMachine } from "../api/generated.ts";
 import type { Query } from "../api/live.ts";
 
 /** The owner's own computers. */
@@ -8,6 +8,13 @@ export const personalMachines: Query<PersonalMachine[]> = {
   load: (signal) => call("GET /v1/personal-machines", { signal }),
   // A project that starts or stops using one changes it too.
   changedBy: ({ kind }) => kind === "machine" || kind === "project",
+};
+
+/** The install command that this browser can still use, if any. */
+export const machineLinks: Query<MachineLink[]> = {
+  key: "machine-links",
+  load: (signal) => call("GET /v1/machine-links", { signal }),
+  changedBy: ({ kind }) => kind === "machine",
 };
 
 const systems: Record<string, string> = { darwin: "macOS", linux: "Linux" };
@@ -19,7 +26,6 @@ export function machineDetails(m: PersonalMachine, project?: string) {
     systems[m.os] ?? m.os,
     processors[m.arch] ?? m.arch,
     project ? "Used by " + project : m.project || (m.online && !m.available) ? "In use" : "",
-    !m.online && "Offline",
   ]
     .filter(Boolean)
     .join(" · ");
