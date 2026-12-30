@@ -522,6 +522,29 @@ test("starts a failed setup again, for a member and for the Manager", async () =
       body: { attempt: 2, use_project_setup: latest },
     });
   }
+
+  // The next failure can come before anybody sees that the setup runs.
+  chat.failsAgain = true;
+  const retried = async (times: number) => {
+    const before = chat.retries.size;
+    for (let i = 1; i <= times; i++) {
+      await Promise.all([p.waitForResponse("**/provision"), again.click()]);
+      assert.equal(chat.retries.size, before + i);
+    }
+  };
+  chat.set(chat.manager(), failed);
+  await retried(2);
+  // An answer is lost, and the setup failed once more: that is another request.
+  await intercept(p, "POST", "**/provision", loseAnswer);
+  await again.click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  fake.projects[0]!.setup = { attempt: 3 };
+  await Promise.all([p.waitForResponse((r) => r.url().endsWith("/v1/projects")), fake.changed("project", "pr-one")]);
+  await retried(1);
+  assert.deepEqual([...chat.retries.values()].at(-1)!.body, { attempt: 3, use_project_setup: true });
+  await button(p, "Night shift").click();
+  chat.set(member, failed);
+  await retried(2);
 });
 
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {

@@ -21,15 +21,21 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
   const notify = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const key = useRef("");
-  // A lost answer is asked for again with the same key. The next failure is a new request.
+  const pending = useRef<{ request: string; key: string }>(undefined);
+  // The next failure is a new request, also if the answer to the last one was lost.
   useEffect(() => {
-    key.current = "";
+    pending.current = undefined;
   }, [machine.state, !machine.reason]);
+
+  /** Without an answer, the same request is sent again with the same key. */
+  function keyFor(request: string) {
+    if (pending.current?.request !== request) pending.current = { request, key: crypto.randomUUID() };
+    return pending.current.key;
+  }
 
   function ask(open: boolean) {
     // One question is one restart, however often its request has to be sent.
-    if (open) key.current = crypto.randomUUID();
+    if (open) pending.current = undefined;
     setOpen(open);
   }
 
@@ -37,6 +43,7 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
     setBusy(true);
     try {
       await work();
+      pending.current = undefined;
     } catch (error) {
       notify(explain(error), true);
     } finally {
@@ -48,26 +55,27 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
     send(async () => {
       const params = { project: project.id, member: member.id };
       onChange(
-        await call("POST /v1/projects/{project}/members/{member}/machine/restart", { params, key: (key.current ||= crypto.randomUUID()), body: { confirm: true } }),
+        await call("POST /v1/projects/{project}/members/{member}/machine/restart", { params, key: keyFor("restart"), body: { confirm: true } }),
       );
       setOpen(false);
     });
 
   /** The Manager and its Machine are set up with the project. */
-  async function provision(latest: boolean, key: string) {
+  async function provision(latest: boolean, attempt: number, key: string) {
     const params = { project: project.id, member: member.id };
     if (member.role === "member")
       return call("POST /v1/projects/{project}/members/{member}/provision", { params, key, body: { use_project_setup: latest } });
-    const body = { attempt: project.setup?.attempt ?? 0, use_project_setup: latest };
+    const body = { attempt, use_project_setup: latest };
     await call("POST /v1/projects/{project}/provision", { params: { project: project.id }, key, body });
   }
 
   const retry = () =>
     send(async () => {
-      const first = (key.current ||= crypto.randomUUID());
+      const attempt = project.setup?.attempt ?? 0;
+      const key = keyFor("setup " + attempt);
       // Somebody may have corrected the setup script. Core refuses that if the failure came before any script ran.
-      const machine = await provision(true, first).catch((error) => {
-        if (error instanceof CallError && error.code === "invalid") return provision(false, first + "-same");
+      const machine = await provision(true, attempt, key).catch((error) => {
+        if (error instanceof CallError && error.code === "invalid") return provision(false, attempt, key + "-same");
         throw error;
       });
       onChange(machine || undefined);

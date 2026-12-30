@@ -61,6 +61,8 @@ export function fakeChat(fake: Fake) {
     retries: new Map<string, { member: string; body: unknown }>(),
     /** Whether a setup script ran, or the failure came before it. */
     scriptRan: true,
+    /** A retry fails before anybody sees that it runs. */
+    failsAgain: false,
 
     manager: (project = fake.projects[0]!.id) => list(project)[0]!,
     add(project: string, name: string, more: Partial<Member> = {}) {
@@ -139,10 +141,12 @@ export function fakeChat(fake: Fake) {
 
   function retry(member: Member, { key, body }: Call) {
     if (!key || ((body as RetrySetup).use_project_setup && !chat.scriptRan)) throw new Failure("invalid");
-    const machine: MemberMachine = { state: "starting", restartable: false, retryable: false };
-    if (!chat.retries.has(key)) chat.set(member, { machine });
+    const before = chat.retries.get(key);
+    if (before && JSON.stringify(before.body) !== JSON.stringify(body)) throw new Failure("conflict");
+    if (before) return member.machine;
     chat.retries.set(key, { member: member.id, body });
-    return machine;
+    chat.set(member, { machine: chat.failsAgain ? { ...member.machine } : { state: "starting", restartable: false, retryable: false } });
+    return member.machine;
   }
 
   /** The same key gives the same answer and has no second effect. */
