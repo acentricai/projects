@@ -333,7 +333,7 @@ func TestOnlyBrowserRoutes(t *testing.T) {
 		r := request(s, cookie, method, path, "")
 		for name, value := range map[string]string{
 			"X-Forwarded-For": "1.2.3.4", "Forwarded": "for=1.2.3.4", "Authorization": "secret", "Referer": origin,
-			"Projects-Client": "someone", "X-Anything": "x", api.KeyHeader: "key", "Connection": "Projects-Client",
+			api.ClientHeader: "someone", "X-Anything": "x", api.KeyHeader: "key", "Connection": api.ClientHeader,
 		} {
 			r.Header.Set(name, value)
 		}
@@ -349,7 +349,7 @@ func TestOnlyBrowserRoutes(t *testing.T) {
 			continue
 		}
 		got := <-seen
-		if len(got.Header) != 3 || got.Header.Get("Projects-Client") != device.ID || got.Header.Get(api.KeyHeader) != "key" || got.Header.Get("Content-Type") == "" || got.Host != "core" {
+		if len(got.Header) != 3 || got.Header.Get(api.ClientHeader) != device.ID || got.Header.Get(api.KeyHeader) != "key" || got.Header.Get("Content-Type") == "" || got.Host != "core" {
 			t.Errorf("Core received %v for %s", got.Header, got.Host)
 		}
 		// An encoded slash stays part of the parameter.
@@ -419,7 +419,7 @@ func TestRemovalEndsEverything(t *testing.T) {
 			w.WriteHeader(204)
 			return
 		}
-		who := r.Header.Get("Projects-Client") + r.URL.Path
+		who := r.Header.Get(api.ClientHeader) + r.URL.Path
 		open.Add(1)
 		if r.URL.Path == "/v1/terminal" {
 			_ = echo(w)

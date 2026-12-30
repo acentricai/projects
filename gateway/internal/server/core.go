@@ -15,9 +15,6 @@ import (
 	"github.com/acentricai/projects/gateway/internal/devices"
 )
 
-// clientHeader tells Core which device asks. It gives no rights.
-const clientHeader = "Projects-Client"
-
 // Core sees only these headers of a browser. In particular no cookies, nothing
 // from proxies and no client header that Gateway did not set.
 var passed = []string{
@@ -50,7 +47,7 @@ func newCore(socket string) *core {
 					header[http.CanonicalHeaderKey(name)] = v
 				}
 			}
-			header.Set(clientHeader, r.In.Context().Value(deviceKey{}).(string))
+			header.Set(api.ClientHeader, r.In.Context().Value(deviceKey{}).(string))
 			header["User-Agent"] = nil // Or Go adds its own.
 			r.Out.Header = header
 		},
