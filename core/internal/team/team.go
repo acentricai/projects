@@ -26,6 +26,9 @@ type Service struct{ log *events.Log }
 func New(log *events.Log) *Service { return &Service{log} }
 
 type NewProject struct {
+	ID       id.Project // When a Machine was reserved for this project in the same transaction.
+	Size     string
+	Avatar   Avatar
 	Name     string
 	Timezone string // Empty is UTC.
 	Grants   accounts.Grants
@@ -58,8 +61,15 @@ func (s *Service) CreateProject(tx *store.Tx, n NewProject) (Subject, error) {
 	if !validName(n.Name) {
 		return Subject{}, errName
 	}
-	p := id.New[id.Project]()
-	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, created) VALUES(?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), n.Timezone, now()); err != nil {
+	p := n.ID
+	if p == "" {
+		p = id.New[id.Project]()
+	}
+	if n.Size == "" {
+		n.Size = "small"
+	}
+	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, size, gradient, avatar, picture, created)
+ VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), n.Timezone, n.Size, n.Avatar.Gradient, n.Avatar.Version, n.Avatar.PNG, now()); err != nil {
 		return Subject{}, err
 	}
 	if err := insertGrants(tx, p, n.Grants); err != nil {
