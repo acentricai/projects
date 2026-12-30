@@ -193,6 +193,17 @@ func TestLateLimitAnswer(t *testing.T) {
 		receive(t, p.gone) // The turn does not wait for the answer.
 		finish(w, a, other)
 	})
+	t.Run("switched and back", func(t *testing.T) {
+		w, a, _, p := start(t)
+		w.write(func(tx *store.Tx) error { return w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}) })
+		p.limits <- full(w)
+		quiet(t, "asked again", w.probes)
+		if st := w.status(a); st.Waiting != Ready {
+			t.Fatal(st)
+		}
+		w.resume(a)
+		finish(w, a, w.account)
+	})
 	t.Run("switched without a word", func(t *testing.T) {
 		w, a, other, p := start(t)
 		w.use(a, other, false)
