@@ -1,4 +1,4 @@
-//go:build e2e && live
+//go:build live
 
 package codex
 
@@ -16,19 +16,22 @@ import (
 	"github.com/acentricai/projects/core/internal/provider"
 )
 
-func liveProvider(t *testing.T, ctx context.Context) *Provider {
+// liveProvider uses a real subscription, with synthetic data only. The profile
+// must be a private directory that is signed in and that no Core uses.
+func liveProvider(t *testing.T, ctx context.Context) *testProvider {
 	t.Helper()
-	home := os.Getenv("PROVIDER_CODEX_HOME")
+	home := os.Getenv("CODEX_LIVE_HOME")
 	if home == "" {
-		t.Skip("set PROVIDER_CODEX_HOME to a dedicated signed-in test profile")
+		t.Skip("set CODEX_LIVE_HOME to a signed-in profile, this uses its allowance")
 	}
-	p, err := New(ctx, Options{Profile: provider.Profile{AccountID: "test", Home: home}})
+	p, err := open(ctx, Options{Profile: provider.Profile{AccountID: "test", Home: home}}, "openai")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Close() })
-	return p
+	return managed(p)
 }
+
 func report(t *testing.T, what string, res provider.Result, err error, want string) {
 	t.Helper()
 	if err != nil {
@@ -157,7 +160,7 @@ func TestLiveToolInterrupt(t *testing.T) {
 	if err != nil || evidence.RunID != req.RunID || !evidence.CanRollback {
 		t.Fatal("missing rollback point", err)
 	}
-	if err := p.Rollback(ctx, req.AccountID, req.SessionID); err != nil {
+	if err := p.Rollback(ctx, req.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.Close(); err != nil {

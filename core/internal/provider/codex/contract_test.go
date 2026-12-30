@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 func TestUsageGaps(t *testing.T) {
@@ -53,7 +54,7 @@ func TestRestoreRunScopedIDs(t *testing.T) {
 
 func TestRejectForeignRequests(t *testing.T) {
 	p := &Provider{account: "local"}
-	req := provider.Request{AccountID: "other", SessionID: "s", Model: "model", Input: "test"}
+	req := adapter.Request{AccountID: "other", SessionID: "s", Model: "model", Input: "test"}
 	if _, err := p.Run(t.Context(), req, provider.Handlers{}); err == nil {
 		t.Fatal("accepted wrong account")
 	}

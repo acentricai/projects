@@ -1,5 +1,3 @@
-//go:build e2e
-
 package codex
 
 import (
@@ -18,6 +16,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 )
@@ -45,22 +44,24 @@ type inference struct {
 	Tools []wireTool
 }
 
-func fixture(t *testing.T, answer func(http.ResponseWriter, *http.Request, inference)) *Provider {
+func fixture(t *testing.T, answer func(http.ResponseWriter, *http.Request, inference)) *testProvider {
 	t.Helper()
 	return fixtureAt(t, t.TempDir(), answer)
 }
 
-func fixtureAt(t *testing.T, home string, answer func(http.ResponseWriter, *http.Request, inference)) *Provider {
+func fixtureAt(t *testing.T, home string, answer func(http.ResponseWriter, *http.Request, inference)) *testProvider {
 	t.Helper()
 	return fixtureWithOptions(t, Options{Profile: provider.Profile{Home: home}}, answer)
 }
 
-func fixtureWithOptions(t *testing.T, opts Options, answer func(http.ResponseWriter, *http.Request, inference)) *Provider {
+func fixtureWithOptions(t *testing.T, opts Options, answer func(http.ResponseWriter, *http.Request, inference)) *testProvider {
 	t.Helper()
 	return openFixture(t, opts, fixtureEndpoint(t, answer))
 }
 
 func fixtureEndpoint(t *testing.T, answer func(http.ResponseWriter, *http.Request, inference)) string {
+	t.Helper()
+	needCLI(t)
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/responses" || r.Method != "POST" {
 			http.NotFound(w, r)
@@ -84,7 +85,7 @@ func fixtureEndpoint(t *testing.T, answer func(http.ResponseWriter, *http.Reques
 	return api.URL
 }
 
-func openFixture(t *testing.T, opts Options, url string) *Provider {
+func openFixture(t *testing.T, opts Options, url string) *testProvider {
 	t.Helper()
 	p, err := tryFixture(t, opts, url)
 	if err != nil {
@@ -94,10 +95,46 @@ func openFixture(t *testing.T, opts Options, url string) *Provider {
 	return p
 }
 
-func tryFixture(t *testing.T, opts Options, url string, extra ...string) (*Provider, error) {
+func tryFixture(t *testing.T, opts Options, url string, extra ...string) (*testProvider, error) {
+	t.Helper()
+	needCLI(t)
 	args := []string{"-c", `model_provider="fixture"`, "-c", fmt.Sprintf(`model_providers.fixture={name="fixture",base_url="%s/v1",wire_api="responses",requires_openai_auth=false,supports_websockets=false,request_max_retries=0,stream_max_retries=0}`, url)}
 	opts.AccountID = "test"
-	return open(t.Context(), opts, "fixture", append(args, extra...)...)
+	p, err := open(t.Context(), opts, "fixture", append(args, extra...)...)
+	if err != nil {
+		return nil, err
+	}
+	return managed(p), nil
+}
+
+// needCLI skips a test in make check, where only Go is installed.
+func needCLI(t *testing.T) {
+	t.Helper()
+	if os.Getenv("SYSTEM_TESTS") == "" {
+		t.Skip("needs the installed Codex CLI, run make contract")
+	}
+}
+
+// testProvider creates the session of a request when it first runs.
+type testProvider struct {
+	*Provider
+	managed adaptertest.Managed
+}
+
+func managed(p *Provider) *testProvider {
+	return &testProvider{p, adaptertest.Managed{Provider: p}}
+}
+
+func (p *testProvider) Run(ctx context.Context, r adapter.Request, h provider.Handlers) (provider.Result, error) {
+	return p.managed.Run(ctx, r, h)
+}
+
+func (p *testProvider) PrepareHandoff(r adapter.Request, h provider.History, o provider.HandoffOptions) (*provider.Handoff, error) {
+	return p.managed.PrepareHandoff(r, h, o)
+}
+
+func (p *testProvider) PrepareReturn(ctx context.Context, r adapter.Request, h provider.History, o provider.HandoffOptions) (*provider.Handoff, error) {
+	return p.managed.PrepareReturn(ctx, r, h, o)
 }
 
 func emit(w http.ResponseWriter, input int, items ...obj) {
@@ -118,8 +155,8 @@ func call(n string) obj {
 func message(text string) obj {
 	return obj{"type": "message", "id": "msg", "phase": "final_answer", "role": "assistant", "content": []obj{{"type": "output_text", "text": text}}}
 }
-func request(session string) provider.Request {
-	return provider.Request{AccountID: "test", SessionID: session, Model: "gpt-6.3-astra", Instructions: "Use the lookup tool.", Input: "Look up the label.", Tools: []provider.Tool{{
+func request(session string) adapter.Request {
+	return adapter.Request{AccountID: "test", SessionID: session, Model: "gpt-6.3-astra", Instructions: "Use the lookup tool.", Input: "Look up the label.", Tools: []provider.Tool{{
 		Name: "lookup", Description: "Get a test label", InputSchema: json.RawMessage(`{"type":"object","properties":{"key":{"type":"string"}},"required":["key"],"additionalProperties":false}`)}}}
 }
 func TestNativeTurn(t *testing.T) {
@@ -179,7 +216,7 @@ func TestNativeTurn(t *testing.T) {
 	home := p.profile.home
 	p.Close()
 	p = fixtureAt(t, home, respond)
-	testkit.CheckContext(t, p, req.SessionID, res)
+	adaptertest.CheckContext(t, p, req.SessionID, res)
 	req.Input = "Again"
 	res, err = p.Run(ctx, req, h)
 	if err != nil || res.Text != "again" || len(events) != 6 {
@@ -234,13 +271,13 @@ func TestContextAfterAutoCompact(t *testing.T) {
 	if err != nil || res.Text != "answer" || n.Load() != 3 {
 		t.Fatalf("requests %d: %+v %v", n.Load(), res, err)
 	}
-	if len(updates) != 2 || updates[0].Stage != provider.CompactionStarted || updates[1].Stage != provider.CompactionCompleted || updates[1].Trigger != provider.CompactionAutomatic || res.FinalSequence != 3 {
+	if len(updates) != 2 || updates[0].Stage != provider.CompactionStarted || updates[1].Stage != provider.CompactionCompleted || res.FinalSequence != 3 {
 		t.Fatal(updates, res)
 	}
 	if c := res.Context; c == nil || c.UsedTokens != 265 || c.AutoCompactAt == nil || *c.AutoCompactAt != 12000 {
 		t.Fatal(c)
 	}
-	testkit.CheckContext(t, p, r.SessionID, res)
+	adaptertest.CheckContext(t, p, r.SessionID, res)
 }
 
 func checkUsage(t *testing.T, u *provider.Usage, input, cache, out int64) {
@@ -346,7 +383,7 @@ func TestToolWaitAndSibling(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	other.Instructions = "updated"
+	other.Model = "gpt-6-sol"
 	if _, err := p.Run(ctx, other, provider.Handlers{}); !errors.Is(err, ErrConfigChanged) {
 		t.Fatal(err)
 	}
@@ -388,45 +425,12 @@ func TestWorkerDeathAfterSavingEffect(t *testing.T) {
 		t.Fatal("missing observed history")
 	}
 	p.Close()
-	var attempts atomic.Int32
-	fresh := fixtureAt(t, p.profile.home, func(w http.ResponseWriter, r *http.Request, in inference) {
-		attempts.Add(1)
-		calls, outputs := 0, 0
-		for _, item := range in.Input {
-			switch item.Type {
-			case "function_call":
-				calls++
-				if item.CallID != "recorded" {
-					t.Error("incorrect call")
-				}
-			case "function_call_output":
-				outputs++
-				if item.CallID != "recorded" || item.Output != "saved" {
-					t.Error("incorrect output")
-				}
-			}
-		}
-		if calls != 1 || outputs != 1 {
-			t.Errorf("restored %d calls and %d results", calls, outputs)
-		}
-		emit(w, 300, message("restored"))
-	})
+	fresh := fixtureAt(t, p.profile.home, func(w http.ResponseWriter, r *http.Request, in inference) { t.Error("unexpected inference") })
 	if _, err := fresh.Run(ctx, req, h); !errors.Is(err, ErrSessionLost) {
 		t.Fatal("unsafe resume after worker death", err)
 	}
-	req.Input = ""
-	if err := fresh.Restore(ctx, req, history[:2]); !errors.Is(err, ErrHistory) {
-		t.Fatal("unsettled call accepted", err)
-	}
-	if err := fresh.Restore(ctx, req, history); err != nil {
-		t.Fatal(err)
-	}
-	req.Input = "continue"
-	if res, err := fresh.Run(ctx, req, h); err != nil || res.Text != "restored" {
-		t.Fatal(err, res)
-	}
-	if executed.Load() != 1 || attempts.Load() != 1 {
-		t.Fatal("unexpected replay")
+	if executed.Load() != 1 {
+		t.Fatal("repeated the tool")
 	}
 }
 
@@ -518,9 +522,21 @@ func TestDenialIsAToolResult(t *testing.T) {
 }
 
 func TestEmptyProfile(t *testing.T) {
-	if p, err := New(t.Context(), Options{Profile: provider.Profile{AccountID: "test", Home: t.TempDir()}}); err == nil {
-		p.Close()
-		t.Fatal("accepted unsigned profile")
+	needCLI(t)
+	o := Options{Profile: provider.Profile{AccountID: "test", Home: t.TempDir()}}
+	if p, err := New(t.Context(), o); !errors.Is(err, provider.ErrNotSignedIn) || p != nil {
+		t.Fatal("accepted unsigned profile", err)
+	}
+	a, err := NewAuthenticator(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.Status(t.Context()); !errors.Is(err, provider.ErrNotSignedIn) {
+		t.Fatal(err)
+	}
+	if err := a.SignOut(t.Context()); !errors.Is(err, provider.ErrNotSignedIn) {
+		t.Fatal(err)
 	}
 }
 
@@ -553,6 +569,7 @@ func checkLookupOnly(t *testing.T, in inference) {
 }
 
 func TestExecutionCatalog(t *testing.T) {
+	needCLI(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	home := t.TempDir()
@@ -593,8 +610,9 @@ func TestExecutionCatalog(t *testing.T) {
 }
 
 func TestProfileDriftBlocksRun(t *testing.T) {
+	needCLI(t)
 	ctx := t.Context()
-	for _, file := range []string{"config.toml", ".provider-sdk/models.json"} {
+	for _, file := range []string{"config.toml", ".core/models.json"} {
 		t.Run(file, func(t *testing.T) {
 			home := t.TempDir()
 			p := fixtureAt(t, home, func(w http.ResponseWriter, r *http.Request, in inference) {
@@ -625,6 +643,7 @@ func TestProfileDriftBlocksRun(t *testing.T) {
 }
 
 func TestNativeToolsUnavailable(t *testing.T) {
+	needCLI(t)
 	for _, name := range []string{"exec_command", "view_image", "update_plan", "spawn_agent", "request_user_input", "exec", "apply_patch"} {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -689,6 +708,7 @@ func TestResumeRejectsChangedTools(t *testing.T) {
 }
 
 func TestLifecycle(t *testing.T) {
+	needCLI(t)
 	opts := provider.RuntimeOptions{MaxConcurrentRuns: 1}
 	home := t.TempDir()
 	respond := func(w http.ResponseWriter, r *http.Request, in inference) {
@@ -700,13 +720,14 @@ func TestLifecycle(t *testing.T) {
 		}
 		emit(w, 100, call("wait"))
 	}
-	testkit.Lifecycle(t, func() provider.Provider {
+	adaptertest.Lifecycle(t, func() adaptertest.Provider {
 		return fixtureWithOptions(t, Options{Profile: provider.Profile{Home: home}, Runtime: opts}, respond)
 	}, request("session"))
 }
 
 func TestCrashRecovery(t *testing.T) {
-	testkit.Crash(t, request("crash"), func(t *testing.T, first bool) (string, func() int32) {
+	needCLI(t)
+	adaptertest.Crash(t, request("crash"), func(t *testing.T, first bool) (string, func() int32) {
 		var n atomic.Int32
 		url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
 			n.Add(1)
@@ -718,15 +739,16 @@ func TestCrashRecovery(t *testing.T) {
 			emit(w, 120, message("answer"))
 		})
 		return url, n.Load
-	}, func(t *testing.T, home, url string) provider.Provider {
+	}, func(t *testing.T, home, url string) adaptertest.Provider {
 		return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url)
-	}, "adopt", "restore")
+	}, "adopt")
 }
 
 func TestInspectCompleted(t *testing.T) {
+	needCLI(t)
 	var n atomic.Int32
 	home := t.TempDir()
-	open := func() provider.Provider {
+	open := func() adaptertest.Provider {
 		return fixtureAt(t, home, func(w http.ResponseWriter, r *http.Request, in inference) {
 			if n.Add(1) == 1 {
 				emit(w, 100, call("sample"))
@@ -735,18 +757,21 @@ func TestInspectCompleted(t *testing.T) {
 			emit(w, 120, message("answer"))
 		})
 	}
-	testkit.CompletedInspection(t, open, request("inspect"), filepath.Join(home, ".provider-sdk", "sessions.json"), n.Load)
+	adaptertest.CompletedInspection(t, open, request("inspect"), filepath.Join(home, ".core", "sessions.json"), n.Load)
 }
 
 func TestInspectMissingThread(t *testing.T) {
 	p := fixture(t, func(w http.ResponseWriter, r *http.Request, in inference) { t.Error("unexpected inference") })
+	if _, err := p.CreateSession(t.Context(), provider.SessionConfig{ID: "session", Model: "gpt-6.3-astra"}); err != nil {
+		t.Fatal(err)
+	}
 	b := binding{Thread: checkpoint.UUID(), Config: digest([]byte("test"))}
 	b.Begin("pending", time.Now(), checkpoint.UUID())
 	if err := p.profile.record(digest([]byte("session")), b); err != nil {
 		t.Fatal(err)
 	}
 	report, err := p.InspectRecovery(t.Context(), "session")
-	if err != nil || report.NativeState != provider.NativeRunUnknown || report.CanRollback || !report.CanRestore || report.CanAdopt || len(report.Items) != 0 {
+	if err != nil || report.NativeState != provider.NativeRunUnknown || report.CanRollback || report.CanAdopt || len(report.Items) != 0 {
 		t.Fatalf("%+v %v", report, err)
 	}
 }
@@ -755,7 +780,7 @@ func TestCheckpointCorruption(t *testing.T) {
 	home := t.TempDir()
 	var n atomic.Int32
 	url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, _ inference) { n.Add(1); emit(w, 100, message("answer")) })
-	testkit.Corruption(t, request("corrupt"), filepath.Join(home, ".provider-sdk", "sessions.json"), func() (provider.Provider, error) {
+	adaptertest.Corruption(t, request("corrupt"), filepath.Join(home, ".core", "sessions.json"), true, func() (adaptertest.Provider, error) {
 		return tryFixture(t, Options{Profile: provider.Profile{Home: home}}, url)
 	})
 	if n.Load() != 1 {
@@ -763,39 +788,12 @@ func TestCheckpointCorruption(t *testing.T) {
 	}
 }
 
-func TestDeviceSignedOut(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	o := Options{Profile: provider.Profile{AccountID: "demo", Home: t.TempDir(), Mode: provider.ProfileDevice}}
-	a, err := NewAuthenticator(o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.Close()
-	if _, err = a.StartSignIn(t.Context()); !errors.Is(err, provider.ErrUnsupported) {
-		t.Fatal("device sign-in allowed", err)
-	}
-	if err = a.SignOut(t.Context()); !errors.Is(err, provider.ErrUnsupported) {
-		t.Fatal("device sign-out allowed", err)
-	}
-	if _, err = a.Status(t.Context()); !errors.Is(err, provider.ErrNotSignedIn) {
-		t.Fatal("missing device login", err)
-	}
-	if err = os.Mkdir(filepath.Join(os.Getenv("HOME"), ".codex"), 0700); err != nil && !os.IsExist(err) {
-		t.Fatal(err)
-	}
-	if p, err := New(t.Context(), o); !errors.Is(err, provider.ErrNotSignedIn) {
-		if p != nil {
-			p.Close()
-		}
-		t.Fatal("empty device login", err)
-	}
-}
-
 func TestToolImages(t *testing.T) {
+	needCLI(t)
 	for _, label := range []string{"saved", ""} {
 		t.Run("label="+label, func(t *testing.T) {
 			home := t.TempDir()
-			images := []provider.Image{testkit.Swatches(false), testkit.Swatches(true)}
+			images := []provider.Image{adaptertest.Swatches(false), adaptertest.Swatches(true)}
 			var n atomic.Int32
 			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path != "/v1/responses" {
@@ -853,10 +851,10 @@ func TestToolImages(t *testing.T) {
 				emit(w, 120, message("answer"))
 			}))
 			defer api.Close()
-			open := func() provider.Provider {
+			open := func() adaptertest.Provider {
 				return openFixture(t, Options{Profile: provider.Profile{Home: home}}, api.URL)
 			}
-			testkit.InspectToolResult(t, open, request("inspect"), filepath.Join(home, ".provider-sdk", "sessions.json"), n.Load, provider.ToolResult{Text: label, Images: images})
+			adaptertest.InspectToolResult(t, open, request("inspect"), filepath.Join(home, ".core", "sessions.json"), n.Load, provider.ToolResult{Text: label, Images: images})
 		})
 	}
 }

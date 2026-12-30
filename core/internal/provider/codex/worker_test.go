@@ -1,5 +1,3 @@
-//go:build e2e
-
 package codex
 
 import (
@@ -16,7 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/provider"
 )
 
-func currentServer(p *Provider) *server {
+func currentServer(p *testProvider) *server {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.srv
@@ -261,33 +259,5 @@ func TestFailedTurnsCountTowardWorkerBudget(t *testing.T) {
 	waitStopped(t, first)
 	if currentServer(p) != nil {
 		t.Fatal("failed threads retained")
-	}
-}
-
-func TestRestoreSurvivesWorkerEviction(t *testing.T) {
-	p := fixtureWithOptions(t, Options{Profile: provider.Profile{Home: t.TempDir()}, IdleTimeout: 100 * time.Millisecond}, func(w http.ResponseWriter, r *http.Request, in inference) {
-		var found bool
-		for _, item := range in.Input {
-			for _, block := range item.Content {
-				if block.Text == "settled" {
-					found = true
-				}
-			}
-		}
-		if !found {
-			t.Error("lost restored history")
-		}
-		emit(w, 100, message("ok"))
-	})
-	r := request("restore")
-	r.Input = ""
-	r.Tools = nil
-	if err := p.Restore(t.Context(), r, []provider.Item{provider.UserMessage{Text: "old"}, provider.AssistantMessage{Text: "settled"}}); err != nil {
-		t.Fatal(err)
-	}
-	waitStopped(t, currentServer(p))
-	r.Input = "followup"
-	if _, err := p.Run(t.Context(), r, provider.Handlers{}); err != nil {
-		t.Fatal(err)
 	}
 }

@@ -1,11 +1,11 @@
-//go:build e2e
-
 package codex
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,110 +25,65 @@ func TestInvalidCompactionSettings(t *testing.T) {
 	}
 }
 
-func TestManualCompact(t *testing.T) {
-	var calls atomic.Int32
-	opts := Options{Profile: provider.Profile{Home: t.TempDir()}}
+// Codex compacts before a turn when the new prompt would not fit any more. The
+// summary comes first, the prompt is sent once, and both count for this turn. A
+// rollback returns to the conversation from before the summary.
+func TestCompactBeforePrompt(t *testing.T) {
+	var n atomic.Int32
+	prompt := "next-prompt " + strings.Repeat("Synthetic text. ", 240)
 	url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
-		i := calls.Add(1)
-		switch i {
+		text := fmt.Sprint(in.Input)
+		switch i := n.Add(1); i {
 		case 1:
-			emit(w, 1600, message("first"))
-		case 2:
-			emit(w, 240, message("summary-label"))
-		case 3:
-			checkLookupOnly(t, in)
-			if !strings.Contains(fmt.Sprint(in.Input), "summary-label") {
-				t.Error("missing summary on resume")
+			emit(w, 11900, message("first-answer"))
+		case 2, 4:
+			if !strings.Contains(text, "SUMMARIZE_TAG") || strings.Contains(text, "next-prompt") || !strings.Contains(text, "first-answer") {
+				t.Errorf("request %d is not a summary of the first turn", i)
 			}
-			emit(w, 260, call("read"))
-		case 4:
-			emit(w, 280, message("after"))
+			emit(w, 100, message("summary-label"))
+		case 3, 5:
+			if strings.Count(text, "next-prompt") != 1 || !strings.Contains(text, "summary-label") {
+				t.Errorf("request %d has no summary or not one prompt", i)
+			}
+			emit(w, 100, message("second-answer"))
 		default:
-			t.Error("extra inference")
+			t.Error("unexpected inference")
 			w.WriteHeader(400)
 		}
 	})
-	p := openFixture(t, opts, url)
-	ctx := t.Context()
-	r := request("manual")
-	r.RunID = "one"
-	r.Compaction.CodexAutoCompactAt = 12000
-	first := testkit.Record(t, p, r, testkit.Lookup)
-	r.Input, r.RunID = "", ""
-	req := provider.CompactRequest{Config: r, OperationID: "manual"}
-	result, err := p.Compact(ctx, req)
+	p, err := tryFixture(t, Options{Profile: provider.Profile{Home: t.TempDir()}}, url, "-c", `compact_prompt="SUMMARIZE_TAG"`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkUsage(t, result.Usage, 240, 120, 5)
-	if c := result.Context; c == nil || c.Basis != provider.ContextSessionEstimate || c.UsedTokens == 245 || c.AutoCompactAt == nil || *c.AutoCompactAt != 12000 {
-		t.Fatal("expected a separate post-compaction estimate", c)
-	}
-	p.Close()
-	p = openFixture(t, opts, url)
-	r.Input = "next"
-	if _, err := p.PrepareReturn(ctx, r, provider.History{Turns: []provider.HistoryTurn{first}}, provider.HandoffOptions{}); err != nil {
+	defer p.Close()
+	ctx := t.Context()
+	r := request("near")
+	r.Compaction.CodexAutoCompactAt = 12000
+	h := provider.Handlers{OnToolCall: adaptertest.Lookup}
+	if _, err := p.Run(ctx, r, h); err != nil {
 		t.Fatal(err)
 	}
-	res, err := p.Run(ctx, r, provider.Handlers{OnToolCall: testkit.Lookup})
-	if err != nil || res.Text != "after" {
-		t.Fatal(res, err)
+	r.Input = prompt
+	stop := errors.New("stop")
+	h.OnEvent = func(context.Context, provider.Event) error { return stop }
+	if _, err := p.Run(ctx, r, h); !errors.Is(err, stop) {
+		t.Fatal(err)
 	}
-	checkUsage(t, res.Usage, 540, 270, 10)
-}
-
-func TestCompactRecovery(t *testing.T) {
-	opts := Options{Profile: provider.Profile{Home: t.TempDir()}}
-	url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
-		text := fmt.Sprint(in.Input)
-		switch {
-		case strings.Contains(text, "SUMMARIZE_TAG"):
-			emit(w, 240, message("summary-label"))
-		case strings.Contains(text, "after switch"):
-			checkLookupOnly(t, in)
-			if !strings.Contains(text, "summary-label") || !strings.Contains(text, "previous answer") || strings.Contains(text, "interrupt next turn") {
-				t.Error("invalid summary or suffix")
-			}
-			emit(w, 320, message("after"))
-		case strings.Contains(text, "interrupt next turn"):
-			emit(w, 300, message("interrupted"))
-		default:
-			emit(w, 100, message("first"))
-		}
-	})
-	r := request("recovery")
-	r.RunID = "one"
-	r.Compaction.CodexAutoCompactAt = 12000
-	testkit.CompactRecovery(t, func() provider.Provider {
-		p, err := tryFixture(t, opts, url, "-c", `compact_prompt="SUMMARIZE_TAG"`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { p.Close() })
-		return p
-	}, r)
-}
-
-func TestCompactCrash(t *testing.T) {
-	url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
-		text := fmt.Sprint(in.Input)
-		if strings.Contains(text, "SUMMARIZE_TAG") {
-			emit(w, 120, message("summary-label"))
-			return
-		}
-		if strings.Contains(text, "check-after") != strings.Contains(text, "summary-label") {
-			t.Error("wrong resumed position")
-		}
-		emit(w, 100, message("answer"))
-	})
-	r := request("crash")
-	r.RunID = "one"
-	testkit.CompactCrash(t, r, url, func(home, url string) provider.Provider {
-		p, err := tryFixture(t, Options{Profile: provider.Profile{Home: home}}, url, "-c", `compact_prompt="SUMMARIZE_TAG"`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { p.Close() })
-		return p
-	})
+	if err := p.Rollback(ctx, r.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	h.OnEvent = nil
+	var stages []provider.CompactionStage
+	h.OnCompaction = func(_ context.Context, u provider.CompactionUpdate) error {
+		stages = append(stages, u.Stage)
+		return nil
+	}
+	res, err := p.Run(ctx, r, h)
+	if err != nil || res.Text != "second-answer" || n.Load() != 5 {
+		t.Fatal(res, err, n.Load())
+	}
+	if !slices.Equal(stages, []provider.CompactionStage{provider.CompactionStarted, provider.CompactionCompleted}) {
+		t.Fatal(stages)
+	}
+	checkUsage(t, res.Usage, 200, 100, 10)
 }

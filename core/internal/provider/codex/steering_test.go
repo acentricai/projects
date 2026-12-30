@@ -1,5 +1,3 @@
-//go:build e2e
-
 package codex
 
 import (
@@ -132,8 +130,8 @@ func TestSteerRecovery(t *testing.T) {
 			cancelEarly := mode == "cancel"
 			var initial, edit []provider.Image
 			if mode == "images" || mode == "blocks" {
-				initial = []provider.Image{testkit.Swatches(false), testkit.Swatches(true)}
-				edit = []provider.Image{testkit.Swatches(true)}
+				initial = []provider.Image{adaptertest.Swatches(false), adaptertest.Swatches(true)}
+				edit = []provider.Image{adaptertest.Swatches(true)}
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
@@ -229,7 +227,7 @@ func TestSteerRecovery(t *testing.T) {
 				if report.CanAdopt || report.Steers[0].State != provider.SteerUncertain || calls.Load() != 1 {
 					t.Fatal(report)
 				}
-				if err := p.Rollback(t.Context(), r.AccountID, r.SessionID); err != nil {
+				if err := p.Rollback(t.Context(), r.SessionID); err != nil {
 					t.Fatal(err)
 				}
 				return
@@ -237,7 +235,7 @@ func TestSteerRecovery(t *testing.T) {
 			if !report.CanAdopt || report.Steers[0].State != provider.SteerRecorded || len(report.Items) != 5 || report.Items[0] != r.UserMessage() || report.Items[3] != (provider.SteerMessage{MessageID: "update", Text: text, ImageDigest: provider.DigestImages(edit)}) {
 				t.Fatalf("bad evidence %+v", report)
 			}
-			_, err = p.Adopt(t.Context(), r.AccountID, r.SessionID, provider.Adoption{RunID: r.RunID, EvidenceID: report.EvidenceID, Reconciled: true, FinalSequence: 4})
+			_, err = p.Adopt(t.Context(), r.SessionID, provider.Adoption{RunID: r.RunID, EvidenceID: report.EvidenceID, Reconciled: true, FinalSequence: 4})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -261,7 +259,7 @@ func TestSteerInference(t *testing.T) {
 			ready, release := make(chan struct{}), make(chan struct{})
 			var edit []provider.Image
 			if !late {
-				edit = []provider.Image{testkit.Swatches(true)}
+				edit = []provider.Image{adaptertest.Swatches(true)}
 			}
 			var calls atomic.Int32
 			p := fixture(t, func(w http.ResponseWriter, req *http.Request, in inference) {

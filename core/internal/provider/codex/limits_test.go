@@ -17,7 +17,7 @@ func TestLimitsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer profile.lock.Close()
+	defer profile.unlock()
 	p := &Provider{account: "local", modelProvider: "openai", profile: profile}
 	const a = `{"account":{"type":"chatgpt","email":"test@example.invalid","planType":"pro"},"workspaceRouting":{"chatgptAccountId":"native"}}`
 	const report = `{"accountId":"native","ordinaryUsageAllowed":false,

@@ -117,9 +117,6 @@ func (p *Provider) withPending(ctx context.Context, id string, fn func(context.C
 	defer release()
 	key := digest([]byte(id))
 	b := p.profile.lookup(key)
-	if b.Thread == "" {
-		return provider.ErrSessionNotFound
-	}
 	if !b.Pending {
 		return provider.ErrNoRecoveryRequired
 	}

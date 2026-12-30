@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 func TestProfileOwnership(t *testing.T) {
@@ -19,7 +20,7 @@ func TestProfileOwnership(t *testing.T) {
 	if _, err := acquire(home, "one", "openai"); !errors.Is(err, ErrProfileBusy) {
 		t.Fatalf("concurrent writer: %v", err)
 	}
-	if err := p.lock.Close(); err != nil {
+	if err := p.unlock(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := acquire(home, "two", "openai"); !errors.Is(err, ErrIsolation) {
@@ -55,7 +56,7 @@ func TestUnknownCLIAndModel(t *testing.T) {
 	if err := checkVersion(t.Context(), filepath.Join(t.TempDir(), "absent")); !errors.Is(err, ErrVersion) {
 		t.Fatal(err)
 	}
-	r := provider.Request{AccountID: "label", Model: "unverified", SessionID: "s"}
+	r := adapter.Request{AccountID: "label", Model: "unverified", SessionID: "s"}
 	_, err := (&Provider{account: r.AccountID}).threadParams(r)
 	if !errors.Is(err, ErrUnknownModel) {
 		t.Fatal(err)
@@ -85,14 +86,14 @@ func TestFailedReceiptCannotLeakIntoNextSave(t *testing.T) {
 	if err := p.record(digest([]byte("other")), binding{Config: pending.Config, Thread: "other"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := p.lock.Close(); err != nil {
+	if err := p.unlock(); err != nil {
 		t.Fatal(err)
 	}
 	p, err = acquire(home, "one", "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p.lock.Close()
+	defer p.unlock()
 	b := p.lookup(key)
 	if !b.Pending || b.Interrupted == nil || b.Interrupted.RunID != "interrupted" || b.LastCommitted != nil {
 		t.Fatal("uncommitted run leaked", b)

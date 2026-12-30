@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	shared "github.com/acentricai/projects/core/internal/provider/internal/session"
@@ -30,11 +31,7 @@ var (
 // Execution metadata from models-manager/models.json of openai/codex. Tool selection
 // depends on the release. Repeat the wire tests before you change CodexVersion.
 // This is deliberately separate from subscription entitlement and discovery.
-var executionModels = []struct {
-	name, effort string
-	window       int
-	updates      bool
-}{
+var executionModels = []executionModel{
 	{"gpt-6.3-astra", "low", 272000, true},
 	{"gpt-6.2-sol", "low", 500000, true},
 	{"gpt-6.2-astra", "low", 272000, true},
@@ -44,6 +41,12 @@ var executionModels = []struct {
 	{"gpt-6-sol", "medium", 272000, false},
 	{"gpt-6-luna", "medium", 272000, false},
 	{"gpt-5.6-sol", "low", 272000, false},
+}
+
+type executionModel struct {
+	name, effort string
+	window       int
+	updates      bool
 }
 
 func catalogJSON() ([]byte, error) {
@@ -64,7 +67,8 @@ func catalogJSON() ([]byte, error) {
 	return json.Marshal(obj{"models": models})
 }
 
-const disabledFeatures = "shell_tool view_image sleep_tool deferred_executor code_mode code_mode_only search_tool request_permissions_tool config_tools multi_agent apps tool_search tool_suggest image_generation plugins send_message_to_user_async goals token_budget current_time_reminder"
+// disabledFeatures is a variable only for the test that changes the version.
+var disabledFeatures = "shell_tool view_image sleep_tool deferred_executor code_mode code_mode_only search_tool request_permissions_tool config_tools multi_agent apps tool_search tool_suggest image_generation plugins send_message_to_user_async goals token_budget current_time_reminder"
 
 // configuration must not name the version of Codex. See versions.go.
 func configuration() []byte {
@@ -178,8 +182,10 @@ func (p *profile) prepare(owner string) error {
 
 // install writes the configuration and the catalog of this version. It only
 // replaces what a version of Core has written, never a file that somebody has
-// changed or removed. The index names the old and the new files in between, so it
-// can continue after a stop at any point.
+// changed or removed. It knows them by the digests in the index and not by a list
+// of versions, so that an older Core accepts the files of a newer one. The index
+// names the old and the new files in between, so any version can continue after a
+// stop at any point. The caller holds the lock and has not started Codex yet.
 func (p *profile) install() error {
 	found, err := p.files()
 	if err != nil {
@@ -204,9 +210,11 @@ func (p *profile) install() error {
 		if err := checkpoint.WriteBytes(p.catalog, p.models); err != nil {
 			return err
 		}
+		fault.Point("provider/profile/between-files")
 		if err := checkpoint.WriteBytes(p.config, p.settings); err != nil {
 			return err
 		}
+		fault.Point("provider/profile/after-files")
 	}
 	if p.state.Policy != want || p.state.Previous != nil {
 		p.state.Policy, p.state.Previous = want, nil

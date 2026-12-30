@@ -1,5 +1,3 @@
-//go:build e2e
-
 package codex
 
 import (
@@ -62,7 +60,7 @@ func TestNativeRollback(t *testing.T) {
 					w.WriteHeader(400)
 				}
 			})
-			open := func() *Provider { return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url) }
+			open := func() *testProvider { return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url) }
 			p := open()
 			req := request("session")
 			key := digest([]byte(req.SessionID))
@@ -91,7 +89,7 @@ func TestNativeRollback(t *testing.T) {
 			}
 			before := p.profile.lookup(key)
 			report, err := p.InspectRecovery(ctx, req.SessionID)
-			if err != nil || !report.CanRollback || !report.CanRestore {
+			if err != nil || !report.CanRollback {
 				t.Fatal(report, err)
 			}
 			if mode == "restart" {
@@ -99,7 +97,7 @@ func TestNativeRollback(t *testing.T) {
 				// see the original blocked thread and be able to retry rollback.
 				index := p.profile.index
 				p.profile.index = filepath.Join(home, "missing", "sessions.json")
-				err := p.Rollback(ctx, req.AccountID, req.SessionID)
+				err := p.Rollback(ctx, req.SessionID)
 				p.profile.index = index
 				if err == nil || !reflect.DeepEqual(p.profile.lookup(key), before) {
 					t.Fatal("failure lost the pending marker", err)
@@ -110,14 +108,14 @@ func TestNativeRollback(t *testing.T) {
 					t.Fatal("failed rollback escaped to disk")
 				}
 			}
-			if err := p.Rollback(ctx, req.AccountID, req.SessionID); err != nil {
+			if err := p.Rollback(ctx, req.SessionID); err != nil {
 				t.Fatal(err)
 			}
 			fork := p.profile.lookup(key)
 			if fork.Thread == "" || fork.Thread == committed.Thread {
 				t.Fatal("no new native thread")
 			}
-			committed.Thread = fork.Thread
+			committed.Thread, committed.Attachment = fork.Thread, "" // The next run attaches its settings again.
 			if !reflect.DeepEqual(fork, committed) {
 				t.Fatal("checkpoint or usage changed", fork, committed)
 			}
@@ -134,9 +132,9 @@ func TestNativeRollback(t *testing.T) {
 			}
 			req.Input = "follow"
 			changed := req
-			changed.Instructions = "changed"
+			changed.Model = "gpt-6-sol"
 			if _, err := p.Run(ctx, changed, h); !errors.Is(err, provider.ErrConfigChanged) {
-				t.Fatal("fork accepted changed instructions", err)
+				t.Fatal("fork accepted another model", err)
 			}
 			result, err := p.Run(ctx, req, h)
 			if err != nil || result.Text != "done" || requests.Load() != 6 || tools.Load() != 3 {
@@ -144,41 +142,5 @@ func TestNativeRollback(t *testing.T) {
 			}
 			checkUsage(t, result.Usage, 290, 145, 10)
 		})
-	}
-}
-
-func TestRollbackAfterRestore(t *testing.T) {
-	ctx := t.Context()
-	req := request("seed")
-	req.Input = ""
-	var requests atomic.Int32
-	p := fixture(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
-		requests.Add(1)
-		emit(w, 100, call("stop"))
-	})
-	history := []provider.Item{provider.UserMessage{Text: "old"}, provider.AssistantMessage{Text: "saved"}}
-	if err := p.Restore(ctx, req, history); err != nil {
-		t.Fatal(err)
-	}
-	h := provider.Handlers{OnToolCall: func(context.Context, provider.ToolCall) (provider.ToolResult, error) {
-		return provider.ToolResult{}, errors.New("stop")
-	}}
-	req.Input = "next"
-	if _, err := p.Run(ctx, req, h); !errors.Is(err, ErrSessionLost) {
-		t.Fatal(err)
-	}
-	report, err := p.InspectRecovery(ctx, req.SessionID)
-	if err != nil || report.CanRollback || !report.CanRestore {
-		t.Fatal(report, err)
-	}
-	if err := p.Rollback(ctx, req.AccountID, req.SessionID); !errors.Is(err, ErrSessionLost) {
-		t.Fatal("discarded injected history", err)
-	}
-	if _, err := p.Run(ctx, req, h); !errors.Is(err, ErrSessionLost) {
-		t.Fatal("unsafe retry", err)
-	}
-	req.Input = ""
-	if err := p.Restore(ctx, req, history); err != nil || requests.Load() != 1 {
-		t.Fatal("restore after blocked rollback", err)
 	}
 }

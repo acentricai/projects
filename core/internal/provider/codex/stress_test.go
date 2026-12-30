@@ -1,5 +1,3 @@
-//go:build stress && e2e
-
 package codex
 
 import (
@@ -24,7 +22,7 @@ func TestStressCodex(t *testing.T) {
 		emit(w, 100, call("wait"))
 	})
 	first := currentServer(p)
-	testkit.Stress(t, p, request("stress"))
+	adaptertest.Stress(t, p, request("stress"))
 	waitStopped(t, first)
 	if currentServer(p) != nil || calls.Load() != 21 {
 		t.Fatal("leaked worker or unexpected inference", calls.Load())

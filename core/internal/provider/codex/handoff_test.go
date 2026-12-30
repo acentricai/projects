@@ -1,5 +1,3 @@
-//go:build e2e
-
 package codex
 
 import (
@@ -58,23 +56,27 @@ func TestHandoffInspection(t *testing.T) {
 		}
 		emit(w, 120+int(i), message("answer"))
 	})
-	open := func() provider.Provider { return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url) }
+	open := func() adaptertest.Provider {
+		return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url)
+	}
 	p := open()
 	req := request("inspect")
-	req.Handoff = testkit.Prepare(t, p, req)
+	req.Handoff = adaptertest.Prepare(t, p, req)
 	if n.Load() != 0 || req.Handoff.Report().Format != provider.HandoffNative || !json.Valid([]byte(req.Handoff.Preview())) || !strings.Contains(req.Handoff.Preview(), "earlier summary") {
 		t.Fatal("bad native plan")
 	}
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	testkit.CompletedInspection(t, open, req, filepath.Join(home, ".provider-sdk", "sessions.json"), n.Load)
+	adaptertest.CompletedInspection(t, open, req, filepath.Join(home, ".core", "sessions.json"), n.Load)
 }
 
 func TestHandoffRollback(t *testing.T) {
 	home := t.TempDir()
 	url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, in inference) { emit(w, 100, message("answer")) })
-	testkit.HandoffRollback(t, func() provider.Provider { return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url) }, request("switch"))
+	adaptertest.HandoffRollback(t, func() adaptertest.Provider {
+		return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url)
+	}, request("switch"))
 }
 
 // Stop between native injection and turn/start. No inference can have been
@@ -89,11 +91,12 @@ func TestHandoffInterruptedImport(t *testing.T) {
 	ctx := t.Context()
 	p := openFixture(t, Options{Profile: provider.Profile{Home: home}}, url)
 	r := request("import")
-	r.Handoff = testkit.Prepare(t, p, r)
+	r.Handoff = adaptertest.Prepare(t, p, r)
 	h := provider.Handlers{OnToolCall: func(context.Context, provider.ToolCall) (provider.ToolResult, error) {
 		t.Error("old tool")
 		return provider.ToolResult{}, context.Canceled
 	}}
+	r.ConfigRevision = 1
 	b, err := turn.New(r, h)
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +121,7 @@ func TestHandoffInterruptedImport(t *testing.T) {
 	if err != nil || !report.CanRollback || report.CanAdopt || len(report.Items) > 0 || report.RunID != b.RunID() {
 		t.Fatal(report, err)
 	}
-	if err := p.Rollback(ctx, r.AccountID, r.SessionID); err != nil {
+	if err := p.Rollback(ctx, r.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if requests.Load() != 0 {
@@ -151,5 +154,7 @@ func TestReturn(t *testing.T) {
 		}
 		emit(w, 100+int(i), message("answer"))
 	})
-	testkit.Return(t, func() provider.Provider { return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url) }, request("return"))
+	adaptertest.Return(t, func() adaptertest.Provider {
+		return openFixture(t, Options{Profile: provider.Profile{Home: home}}, url)
+	}, request("return"))
 }

@@ -43,10 +43,10 @@ func TestCatalogPages(t *testing.T) {
 		t.Fatalf("catalog: %v %v", ms, err)
 	}
 	c := ms[0].Capabilities
-	if c.Persistent.Supported == nil || !*c.Persistent.Supported || !slices.Equal(c.Reasoning.Levels, []provider.Reasoning{"high"}) || !slices.Equal(c.Speed.Modes, []provider.Speed{"standard", "fast"}) || c.Speed.Descriptions["fast"] == "" {
+	if c.Persistent.Supported == nil || !*c.Persistent.Supported || !slices.Equal(c.Reasoning.Levels, []provider.Reasoning{"high"}) {
 		t.Fatalf("capabilities: %+v", c)
 	}
-	if ms[1].Capabilities.Reasoning.Levels != nil || ms[1].Capabilities.Speed.Modes != nil {
+	if ms[1].Capabilities.Reasoning.Levels != nil {
 		t.Fatal("invented missing choices")
 	}
 	if _, err = listModels(t.Context(), rpcScript(t, first, first)); !errors.Is(err, ErrProtocol) {
@@ -62,7 +62,7 @@ func TestBrowserLoginBinding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { prof.lock.Close() })
+		t.Cleanup(func() { prof.unlock() })
 		return &Provider{account: "a", profile: prof, modelProvider: "openai"}
 	}
 	p := load()
@@ -85,7 +85,7 @@ func TestBrowserLoginBinding(t *testing.T) {
 		t.Fatal("incorrect account")
 	}
 	c.Cleanup()
-	p.profile.lock.Close()
+	p.profile.unlock()
 	p = load()
 	s = rpcScript(t, account, `{"account":{"type":"chatgpt","email":"fixture@example.invalid"},"userId":"1","workspaceRouting":{"chatgptAccountId":"b"}}`, `{"account":null}`)
 	if _, err = p.readAccount(ctx, s); err != nil {
@@ -112,11 +112,6 @@ func TestManagedSignInOptions(t *testing.T) {
 	o.SignInFlow = provider.SignInCode
 	if _, err := NewAuthenticator(o); !errors.Is(err, provider.ErrInvalidRequest) {
 		t.Fatal("accepted paste-code flow", err)
-	}
-	o.SignInFlow = provider.SignInDeviceCode
-	o.Mode = provider.ProfileDevice
-	if _, err := NewAuthenticator(o); !errors.Is(err, provider.ErrUnsupported) {
-		t.Fatal("accepted managed login on device profile", err)
 	}
 }
 

@@ -55,3 +55,10 @@ func TestSessionSettings(t *testing.T) {
 		t.Fatal(result, err, n.Load())
 	}
 }
+
+func TestSettingsCrash(t *testing.T) {
+	url, _ := fixtureEndpoint(t, func(int, wire) string { return lookup })
+	adaptertest.SettingsCrash(t, example("managed", "run"), url, func(t *testing.T, home, url string) adaptertest.Provider {
+		return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}}, url)
+	})
+}

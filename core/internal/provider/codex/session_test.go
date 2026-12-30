@@ -1,5 +1,3 @@
-//go:build e2e
-
 package codex
 
 import (
@@ -18,6 +16,7 @@ import (
 )
 
 func TestSessionSettings(t *testing.T) {
+	needCLI(t)
 	var calls atomic.Int32
 	ctx := t.Context()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -41,7 +40,7 @@ func TestSessionSettings(t *testing.T) {
 			return
 		}
 		want := []string{"low", "low", "high", "high", "disabled", "low"}[i-1]
-		if m["reasoning"].(map[string]any)["effort"] != want || (m["service_tier"] == "priority") != (i == 3) {
+		if m["reasoning"].(map[string]any)["effort"] != want || m["service_tier"] == "priority" {
 			t.Errorf("step %d: %v %v", i, m["reasoning"], m["service_tier"])
 		}
 		if strings.Contains(raw, "updated rules") != (i >= 4) || (m["text"].(map[string]any)["verbosity"] == "high") != (i >= 4) {
@@ -69,7 +68,7 @@ func TestSessionSettings(t *testing.T) {
 		if err := s.UpdateInstructions(ctx, "bad"); !errors.Is(err, provider.ErrSessionBusy) {
 			return provider.ToolResult{}, fmt.Errorf("busy: %v", err)
 		}
-		if err := s.UpdateSettings(ctx, provider.SettingsPatch{Speed: provider.SpeedFast, Reasoning: provider.ReasoningHigh}); err != nil {
+		if err := s.UpdateSettings(ctx, provider.SettingsPatch{Reasoning: provider.ReasoningHigh}); err != nil {
 			return provider.ToolResult{}, err
 		}
 		status, err := s.Status(ctx)
@@ -93,7 +92,7 @@ func TestSessionSettings(t *testing.T) {
 		if want == "" && !before.Settings.Persistent {
 			want = provider.ReasoningLow
 		}
-		if result.ConfigRevision != before.Revision || result.Settings != before.Settings || e == nil || e.Persistent == nil || *e.Persistent != before.Settings.Persistent || e.Reasoning != want || e.Speed != "" || e.Verbosity != "" {
+		if result.ConfigRevision != before.Revision || result.Settings != before.Settings || e == nil || e.Persistent == nil || *e.Persistent != before.Settings.Persistent || e.Reasoning != want || e.Verbosity != "" {
 			t.Fatalf("revision %d requested %+v, observed %+v", result.ConfigRevision, result.Settings, e)
 		}
 		*e.Persistent = !*e.Persistent
@@ -104,14 +103,14 @@ func TestSessionSettings(t *testing.T) {
 	}
 	run()
 	state, err := s.Status(ctx)
-	if err != nil || state.LastCommitted.ConfigRevision != 1 || state.LastCommitted.Settings.Speed != "" {
+	if err != nil || state.LastCommitted.ConfigRevision != 1 {
 		t.Fatal(state, err)
 	}
 	run()
 	if err := s.UpdateInstructions(ctx, "updated rules"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.UpdateSettings(ctx, provider.SettingsPatch{Verbosity: provider.VerbosityHigh, Speed: provider.SpeedStandard}); err != nil {
+	if err := s.UpdateSettings(ctx, provider.SettingsPatch{Verbosity: provider.VerbosityHigh}); err != nil {
 		t.Fatal(err)
 	}
 	run()
@@ -145,16 +144,11 @@ func TestSessionRecoveryAndReturn(t *testing.T) {
 		case 2:
 			emit(w, 1200, message("discarded"))
 		case 3:
-			if in.ServiceTier == "priority" || in.Reasoning.Effort == "disabled" {
-				t.Errorf("premium settings leaked to compaction: %s %s", in.ServiceTier, in.Reasoning.Effort)
-			}
-			emit(w, 180, message("summary-label"))
-		case 4:
-			if in.ServiceTier != "priority" || in.Reasoning.Effort != "disabled" {
+			if in.ServiceTier == "priority" || in.Reasoning.Effort != "disabled" {
 				t.Errorf("missing saved settings after return: %s %s", in.ServiceTier, in.Reasoning.Effort)
 			}
 			raw := fmt.Sprint(in.Input)
-			if !strings.Contains(raw, "summary-label") || strings.Contains(raw, "discarded") || !strings.Contains(raw, "new instructions") {
+			if strings.Count(raw, "first") != 1 || strings.Contains(raw, "discarded") || !strings.Contains(raw, "new instructions") {
 				t.Error("unexpected context", raw)
 			}
 			emit(w, 120, message("final"))
@@ -205,16 +199,7 @@ func TestSessionRecoveryAndReturn(t *testing.T) {
 	if err := s.UpdateCompaction(ctx, provider.CompactionSettings{CodexAutoCompactAt: 12000}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.UpdateSettings(ctx, provider.SettingsPatch{Speed: provider.SpeedFast, Persistent: new(true)}); err != nil {
-		t.Fatal(err)
-	}
-	_, err = s.Compact(ctx, "test", func(ctx context.Context, u provider.CompactionUpdate) error {
-		if !errors.Is(s.UpdateSettings(ctx, provider.SettingsPatch{Speed: "fast"}), provider.ErrSessionBusy) {
-			return errors.New("edit during compact")
-		}
-		return nil
-	})
-	if err != nil {
+	if err = s.UpdateSettings(ctx, provider.SettingsPatch{Persistent: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	r.Handoff, err = s.PrepareReturn(ctx, r, history, provider.HandoffOptions{})
@@ -232,7 +217,7 @@ func TestSteerKeepsRequestedSettings(t *testing.T) {
 	var n atomic.Int32
 	p := fixture(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
 		i := int(n.Add(1))
-		if i <= 2 && (in.Reasoning.Effort != "high" || in.ServiceTier != "priority") {
+		if i <= 2 && (in.Reasoning.Effort != "high" || in.ServiceTier == "priority") {
 			t.Errorf("settings changed mid-run at %d: %s %s", i, in.Reasoning.Effort, in.ServiceTier)
 		}
 		if i == 3 && (in.Reasoning.Effort != "low" || in.ServiceTier == "priority") {
@@ -245,13 +230,13 @@ func TestSteerKeepsRequestedSettings(t *testing.T) {
 		emit(w, 120, message("done"))
 	})
 	r := request("managed-steer")
-	prefs := provider.Settings{Speed: "fast", Reasoning: "high"}
+	prefs := provider.Settings{Reasoning: "high"}
 	s, err := p.CreateSession(ctx, provider.SessionConfig{ID: r.SessionID, Model: r.Model, Tools: r.Tools, Instructions: r.Instructions, Settings: prefs})
 	if err != nil {
 		t.Fatal(err)
 	}
 	h := provider.Handlers{OnToolCall: func(ctx context.Context, _ provider.ToolCall) (provider.ToolResult, error) {
-		if err := s.UpdateSettings(ctx, provider.SettingsPatch{Speed: provider.SpeedStandard, Reasoning: "low"}); err != nil {
+		if err := s.UpdateSettings(ctx, provider.SettingsPatch{Reasoning: "low"}); err != nil {
 			return provider.ToolResult{}, err
 		}
 		st, err := s.Status(ctx)
@@ -273,7 +258,7 @@ func TestSteerKeepsRequestedSettings(t *testing.T) {
 
 func TestSessionImages(t *testing.T) {
 	ctx := t.Context()
-	req := provider.RunRequest{RunID: "one", Input: "compare", Images: []provider.Image{testkit.Swatches(false), testkit.Swatches(true)}}
+	req := provider.RunRequest{RunID: "one", Input: "compare", Images: []provider.Image{adaptertest.Swatches(false), adaptertest.Swatches(true)}}
 	p := fixture(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
 		// A text-only follow-up retains the original two images exactly once.
 		checkImages(t, in, req.Images)
