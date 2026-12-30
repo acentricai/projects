@@ -3,6 +3,7 @@ import { test, type TestContext } from "node:test";
 import type { WebSocketRoute } from "playwright-core";
 import { button, desktop, journeys, phone, shot } from "../../journeys/browser.ts";
 import { fakeProject } from "../../journeys/fake.ts";
+import { fakeChat } from "../../journeys/chat.ts";
 import type { Terminal, TerminalOpen, TerminalResize } from "../api/generated.ts";
 
 const { fake: start, paired } = journeys();
@@ -33,6 +34,7 @@ function peer(ws: WebSocketRoute) {
 async function workspace(t: TestContext, items: Terminal[] = [], viewport = desktop) {
   const fake = await start();
   fake.projects = [fakeProject("pr-one", "Acorn")];
+  fakeChat(fake);
   fake.routes.set(`GET ${manager}/ports`, () => []);
   fake.routes.set(`GET ${manager}/terminals`, () => items);
   const p = await paired(fake, { viewport });

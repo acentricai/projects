@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { button, desktop, journeys, phone, shot } from "../../journeys/browser.ts";
 import { fakeProject } from "../../journeys/fake.ts";
+import { fakeChat } from "../../journeys/chat.ts";
 
 const { fake: start, paired } = journeys();
 const toggle = "Control+Shift+Backslash";
@@ -9,6 +10,7 @@ const toggle = "Control+Shift+Backslash";
 async function workspace(viewport = desktop) {
   const fake = await start();
   fake.projects = [fakeProject("pr-one", "Acorn"), fakeProject("pr-two", "Willow", 2)];
+  fakeChat(fake).add("pr-two", "Librarian");
   for (const { id } of fake.projects) fake.routes.set(`GET /v1/projects/${id}/manager/ports`, () => []);
   const p = await paired(fake, { viewport });
   await button(p, "Open right pane").waitFor();
@@ -115,10 +117,7 @@ test("only the Manager has a pane; no tab carries over to another screen or proj
   await p.locator("#right").waitFor({ state: "detached" });
   await p.goBack();
   await begin();
-  await p.evaluate(() => {
-    history.pushState(null, "", "/projects/pr-two/members/new");
-    dispatchEvent(new PopStateEvent("popstate"));
-  });
+  await button(p, "Librarian").click();
   await p.locator("#right").waitFor({ state: "detached" });
   await p.goBack();
   await begin();

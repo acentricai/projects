@@ -3,6 +3,7 @@ import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { button, desktop, journeys, phone, shot } from "../../journeys/browser.ts";
 import { fakeProject } from "../../journeys/fake.ts";
+import { fakeChat } from "../../journeys/chat.ts";
 
 const { fake: start, paired } = journeys();
 const manager = "/v1/projects/pr-one/manager";
@@ -13,6 +14,7 @@ const external = "https://docs.example.test";
 async function open(viewport = desktop, replies: number[] = []) {
   const fake = await start();
   fake.projects = [fakeProject("pr-one", "Design")];
+  fakeChat(fake);
   fake.previews = "https://*.preview.example.test";
   fake.routes.set(`GET ${manager}/ports`, () => [{ port: 5173, process: "vite" }, { port: 8080 }]);
   let issued = 0;
