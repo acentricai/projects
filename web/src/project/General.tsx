@@ -43,6 +43,7 @@ function DeleteProject({ project, last, settled }: GeneralProps & {
   settled: () => Promise<void>;
 }) {
   const live = useLiveStore();
+  const count = project.member_count;
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
@@ -72,6 +73,7 @@ function DeleteProject({ project, last, settled }: GeneralProps & {
       open={open}
       onOpenChange={(next) => {
         if (busy) return;
+        if (next) live.refresh(projectList);
         setName("");
         setProblem("");
         setOpen(next);
@@ -84,10 +86,24 @@ function DeleteProject({ project, last, settled }: GeneralProps & {
         <Dialog.Overlay className="ade-scrim">
           <Dialog.Content className="ade-dialog delete-dialog">
             <Dialog.Title>Delete project?</Dialog.Title>
-            <Dialog.Description>
-              This permanently deletes the project and its conversations. Any
-              Boat sandboxes and template it owns will also be deleted.
-              {last && " This is your last project."}
+            <Dialog.Description asChild>
+              <div>
+                <p>
+                  {count === 0 ? (
+                    "This permanently deletes the project and its Manager. There are no other members."
+                  ) : (
+                    <>
+                      This permanently deletes the project, its Manager and {count} {count === 1 ? "member" : "members"}.
+                      The count includes archived members.
+                    </>
+                  )}
+                </p>
+                <p>
+                  All conversations, Boat sandboxes and the project template will be deleted.
+                  Attached computers will be released, not deleted.
+                  {last && " This is your last project."}
+                </p>
+              </div>
             </Dialog.Description>
             <form
               onSubmit={(e) => {
@@ -189,7 +205,7 @@ export function General(props: GeneralProps) {
         <div className="settings-card">
           <SettingRow
             name="Delete project"
-            description="Permanently deletes this project and its conversations. This can’t be undone."
+            description="Permanently deletes this project, its members and their conversations. This can’t be undone."
           >
             <DeleteProject {...props} settled={settled} />
           </SettingRow>

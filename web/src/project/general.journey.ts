@@ -52,19 +52,24 @@ test("a name blur and avatar save are ordered; timezone and image survive reload
 
 test("deletion checks the exact name, refreshes on failure and selects the next project", async () => {
   const server = await fake();
-  const first = fakeProject("pr-orbit", "Orbit");
-  server.projects = [first, fakeProject("pr-studio", "Studio")];
+  const first = { ...fakeProject("pr-orbit", "Orbit"), member_count: 2 };
+  server.projects = [first, { ...fakeProject("pr-studio", "Studio"), member_count: 3 }];
   const p = await paired(server, { path: "/settings" });
+  await button(p, "Delete project").waitFor();
+  first.member_count = 0; // Opening the dialog must refresh the count.
   await button(p, "Delete project").click();
   const dialog = p.getByRole("dialog");
+  await dialog.getByText(/no other members/).waitFor();
   const confirm = dialog.getByRole("button", { name: "Delete project" });
   await dialog.getByRole("textbox").fill("orbit");
   assert.ok(await confirm.isDisabled());
   await dialog.getByRole("textbox").fill("Orbit");
   first.name = "Design";
+  first.member_count = 1;
   await confirm.click(); // Missing handler → 404; the list must be read again.
   await dialog.getByRole("alert").waitFor();
   await dialog.getByText("Design", { exact: true }).waitFor();
+  await dialog.getByText(/Manager and 1 member\./).waitFor();
   assert.ok(await confirm.isDisabled());
   server.routes.set("DELETE /v1/projects/pr-orbit", ({ body }) => {
     assert.deepEqual(body, { name: "Design" });
@@ -77,5 +82,9 @@ test("deletion checks the exact name, refreshes on failure and selects the next 
   await p.goto(server.origin + "/settings");
   await button(p, "Delete project").click();
   await dialog.getByText(/last project/).waitFor();
+  await dialog.getByText(/Manager and 3 members\. The count includes archived members/).waitFor();
+  await dialog.getByText(/Attached computers will be released, not deleted/).waitFor();
   await shot(p, "delete");
+  await p.setViewportSize(phone);
+  await shot(p, "delete-phone");
 });
