@@ -21,6 +21,9 @@ export interface AccountCode {
 
 export type AccountFlow = "browser" | "device_code" | "code";
 
+/** AccountGrants maps model IDs to their allowed settings on one account. */
+export type AccountGrants = Record<string, ModelGrant>;
+
 /** AccountLogin disappears on success or cancellation. Only code flow takes input. */
 export interface AccountLogin {
   id: string;
@@ -266,6 +269,13 @@ export interface EditBoat {
   revision: string;
 }
 
+export interface EditMachineDefaults {
+  revision: number;
+  size?: string;
+  /** Up to 1 MiB. Empty clears the script. */
+  script?: string;
+}
+
 /**
  * EditOwner changes what is set. Revision is the one that the person saw. If it is
  * not the current one, nothing changes, and Error.Current is the Owner.
@@ -288,6 +298,17 @@ export interface EditProject {
   name?: string;
   timezone?: string;
   avatar?: NewAvatar;
+}
+
+/**
+ * EditProjectGrants replaces one account's rules. Pass both maps, even when
+ * empty. On conflict read Error.Current. If it asks for confirmation, the
+ * owner may repeat the edit with Confirmed set to that Manager choice.
+ */
+export interface EditProjectGrants {
+  before: AccountGrants;
+  grants: AccountGrants;
+  confirmed?: Choice;
 }
 
 /**
@@ -469,6 +490,15 @@ export interface Limits {
   zero_spend_cap?: boolean;
   pools?: LimitPool[];
   windows: LimitWindow[];
+}
+
+/** MachineDefaults apply only to new sandboxes, not existing reservations. */
+export interface MachineDefaults {
+  revision: number;
+  /** small, default, large or xlarge. */
+  size: string;
+  /** Bash. Empty means no project setup. */
+  script: string;
 }
 
 /**
@@ -712,6 +742,36 @@ export interface Project {
   manager: string;
   /** Goes up with every edit. */
   revision: number;
+  /** Left out once the Manager's Machine is ready. */
+  setup?: ProjectSetup;
+  /** Markdown, only on GET of one project. */
+  description?: string;
+}
+
+/**
+ * ProjectGrants are the saved rules, independent of provider availability.
+ * Restoring a model must restore its inactive rule, if any.
+ */
+export interface ProjectGrants {
+  manager: Choice;
+  grants: Grants;
+  inactive: Grants;
+  /** Only in Error.Current: the Manager would lose access. */
+  confirm?: boolean;
+}
+
+/**
+ * ProjectSetup describes initial provisioning, not whether an existing Machine
+ * is online. If there is a problem, POST to provision with the attempt seen
+ * here (zero before the first script). Only a failed setup script can be
+ * replaced with the latest project script on retry.
+ */
+export interface ProjectSetup {
+  /** The step that failed. Left out while work continues. */
+  problem?: string;
+  attempt: number;
+  /** Why the script failed, when known. */
+  reason?: string;
 }
 
 /**
@@ -816,6 +876,11 @@ export interface RestartMachine {
 export interface RetryMachineSetup {
   attempt: number;
   use_project_setup: boolean;
+}
+
+/** SavedMachineDefaults never echoes the script, even on a conflict. */
+export interface SavedMachineDefaults {
+  revision: number;
 }
 
 /**
@@ -1000,10 +1065,14 @@ export interface Routes {
   "GET /v1/personal-machines": { key: false; response: PersonalMachine[] };
   "GET /v1/projects/{project}/accounts/{account}/models/{model}": { key: false; response: Model };
   "GET /v1/projects/{project}/accounts/{account}/models": { key: false; response: Model[] };
+  "PUT /v1/projects/{project}/accounts/{account}": { key: false; request: EditProjectGrants; response: ProjectGrants };
   "GET /v1/projects/{project}/accounts": { key: false; response: Account[] };
   "GET /v1/projects/{project}/attachments/{attachment}": { key: false };
   "POST /v1/projects/{project}/attachments": { key: false; request: Upload; response: Attachment };
   "GET /v1/projects/{project}/avatar/{version}": { key: false };
+  "GET /v1/projects/{project}/grants": { key: false; response: ProjectGrants };
+  "GET /v1/projects/{project}/machines": { key: false; response: MachineDefaults };
+  "PATCH /v1/projects/{project}/machines": { key: false; request: EditMachineDefaults; response: SavedMachineDefaults };
   "GET /v1/projects/{project}/manager/ports": { key: false; response: Port[] };
   "GET /v1/projects/{project}/manager/terminal": { key: false };
   "DELETE /v1/projects/{project}/manager/terminals/{terminal}": { key: false };
@@ -1015,6 +1084,7 @@ export interface Routes {
   "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
   "GET /v1/projects/{project}/members": { key: false; response: Member[] };
   "POST /v1/projects/{project}/members": { key: true; request: CreateMember; response: Member };
+  "POST /v1/projects/{project}/provision": { key: true; request: RetryMachineSetup; response: Project };
   "POST /v1/projects/{project}/resources/{resource}/refresh": { key: false; request: ResourceRevision; response: Resource };
   "GET /v1/projects/{project}/resources/{resource}/tools": { key: false; response: ResourceTool[] };
   "DELETE /v1/projects/{project}/resources/{resource}": { key: false; request: ResourceRevision };
@@ -1024,6 +1094,7 @@ export interface Routes {
   "GET /v1/projects/{project}/template": { key: false; response: ProjectTemplate };
   "POST /v1/projects/{project}/template": { key: true; request: EditTemplate; response: ProjectTemplate };
   "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
+  "GET /v1/projects/{project}": { key: false; response: Project };
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };
   "POST /v1/projects": { key: true; request: CreateProject; response: Project };
