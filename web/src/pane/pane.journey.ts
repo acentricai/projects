@@ -17,6 +17,22 @@ async function workspace(viewport = desktop) {
   return p;
 }
 
+test("takes no room from the chat while the page loads", async () => {
+  const p = await workspace();
+  await p.addInitScript(() => {
+    const seen: number[] = ((window as unknown as { seen: number[] }).seen = []);
+    const look = () => {
+      const pane = document.querySelector("#right");
+      if (pane) seen.push(pane.getBoundingClientRect().width);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await p.reload();
+  await p.waitForFunction(() => (window as unknown as { seen: number[] }).seen.length > 20);
+  assert.equal(await p.evaluate(() => Math.max(...(window as unknown as { seen: number[] }).seen)), 0);
+});
+
 test("starts closed; new Browser tabs, neighbor selection and closing the last one", async () => {
   const p = await workspace();
   const tab = (name: string) => p.getByRole("tab", { name, exact: true });
