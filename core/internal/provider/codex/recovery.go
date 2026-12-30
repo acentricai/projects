@@ -148,10 +148,11 @@ func (srv *server) recentTurns(ctx context.Context, thread, view string) ([]save
 }
 
 // ended says whether the attempt is certainly over. All turns share one server, and
-// it may go on with a turn whose interruption nobody confirmed. If the attempt is not
-// there at all, its request may still be on the way.
+// it may go on with a turn whose interruption nobody confirmed. If the newest turn is
+// not the attempt, its request may still be on the way.
 func (b binding) ended(turns []savedTurn) bool {
-	if len(turns) == 0 || turns[0].ID == "" || turns[0].ID == b.LastTurn {
+	if b.PromptID == "" || len(turns) == 0 || turns[0].ID == b.LastTurn ||
+		!slices.ContainsFunc(turns[0].Items, func(i savedItem) bool { return i.Type == "userMessage" && i.ClientID == b.PromptID }) {
 		return false
 	}
 	switch turns[0].Status {

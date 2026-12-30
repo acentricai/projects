@@ -79,7 +79,7 @@ func TestCrashPointsAreCovered(t *testing.T) {
 				late        bool
 			}) bool {
 				return c.point == m[1]
-			}) && !slices.Contains(transferPoints, m[1]) {
+			}) && !slices.Contains(transferPoints, m[1]) && !slices.Contains(abandonPoints, m[1]) {
 				t.Errorf("no test stops at %s", m[1])
 			}
 		}

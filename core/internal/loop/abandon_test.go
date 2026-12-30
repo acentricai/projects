@@ -1,0 +1,261 @@
+package loop
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+// lose ends a turn in a way that Core cannot settle.
+func (w *world) lose(a team.Subject, x *scripted.Turn) id.Run {
+	w.t.Helper()
+	x.Lose(provider.NativeRunUnknown, "")
+	st := w.wait(a, "stuck", func(st Status) bool { return st.Stuck })
+	if st.Problem != ReconciliationRequired || string(st.Run) != x.Request.RunID {
+		w.t.Fatal(st)
+	}
+	return st.Run
+}
+
+func (w *world) abandon(run id.Run) error {
+	return w.loop.Abandon(w.t.Context(), run, func(*store.Tx, team.Subject) error { return nil })
+}
+
+// The conversation continues without the turn, in a new session. The model hears what
+// the turn did, and gets its messages again.
+func TestAbandon(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	x := w.ask(a, "one")
+	w.finish(a, x, "first answer")
+	y := w.ask(a, "two")
+	close(called(t, w, y, "deploy").done)
+	y.Say("lost words")
+	run := w.lose(a, y)
+	quiet(t, "a turn after one that is not settled", w.turns)
+	check(t, w.abandon(run))
+	z := receive(t, w.turns)
+	if z.Config.ID == x.Config.ID {
+		t.Fatal("used the session of the lost turn again")
+	}
+	contains(t, "the new session", z.Request.Handoff.Preview(), true, "input one", "first answer")
+	contains(t, "the new session", z.Request.Handoff.Preview(), false, "input two", "lost words")
+	contains(t, "the prompt", z.Request.Input, true, "input two", "interrupted", "test", "completed")
+	if st := w.status(a); st.Problem != "" || st.Stuck {
+		t.Fatal(st)
+	}
+	check(t, w.abandon(run)) // Settled by now, so it does not touch the next turn.
+	w.finish(a, z, "second answer")
+	equal(t, "states", states(w.inputs(a)), Delivered, Delivered)
+	if v := w.ask(a, "three"); v.Config.ID != z.Config.ID {
+		t.Fatal("did not stay in the new session")
+	}
+}
+
+// The first turn has nothing before it.
+func TestAbandonFirstTurn(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	x := w.ask(a, "one")
+	check(t, w.abandon(w.lose(a, x)))
+	y := receive(t, w.turns)
+	if y.Config.ID == x.Config.ID || y.Request.Handoff != nil {
+		t.Fatal(y.Config.ID, x.Config.ID, y.Request.Handoff)
+	}
+	contains(t, "the prompt", y.Request.Input, true, "input one")
+}
+
+// A pause stays, so that somebody can choose another account first. When the agent
+// returns to the first account, it does not return to the session of the lost turn.
+func TestAbandonAndSwitch(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	x := w.ask(a, "one")
+	w.finish(a, x, "first answer")
+	run := w.lose(a, w.ask(a, "two"))
+	w.pause(a)
+	check(t, w.abandon(run))
+	quiet(t, "a turn of a paused agent", w.turns)
+	w.move(a, w.second)
+	w.resume(a)
+	y := receive(t, w.turns)
+	contains(t, "the second account", y.Request.Handoff.Preview(), true, "first answer")
+	w.finish(a, y, "second answer")
+	w.move(a, w.account)
+	z := w.ask(a, "three")
+	if z.Config.ID == x.Config.ID {
+		t.Fatal("returned to the session of the lost turn")
+	}
+	contains(t, "the first account", z.Request.Handoff.Preview(), true, "first answer", "second answer")
+}
+
+func TestAbandonIsRefused(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	x := w.ask(a, "one")
+	run := id.Run(x.Request.RunID)
+	want(t, w.abandon(run), problem.Busy) // It runs.
+	run = w.lose(a, x)
+	want(t, w.abandon("other"), problem.NotFound)
+	denied := func(_ *store.Tx, who team.Subject) error {
+		if who.Agent != a.Agent {
+			t.Error("asked about another agent", who)
+		}
+		return problem.Denied
+	}
+	want(t, w.loop.Abandon(t.Context(), run, denied), problem.Denied)
+	w.leftover.Store(true)
+	want(t, w.abandon(run), problem.Busy)
+	w.leftover.Store(false)
+	if st := w.status(a); !st.Stuck || st.Run != run {
+		t.Fatal("changed something", st)
+	}
+	check(t, w.abandon(run))
+	want(t, w.loop.Abandon(t.Context(), run, denied), problem.Denied) // Also when it is settled.
+}
+
+// Core tries for a while on its own, unless it finds out at once that this is no use.
+func TestAbandonNeedsTries(t *testing.T) {
+	w, x, _ := cut(t)
+	try := func(n int) {
+		t.Helper()
+		w.write(func(tx *store.Tx) error {
+			res, err := tx.Exec(`UPDATE repairs SET attempts=? WHERE run=?`, n, x.run)
+			if err != nil {
+				return err
+			}
+			if n, err := res.RowsAffected(); err != nil || n != 1 {
+				return errors.Join(err, errors.New("the turn has no repair"))
+			}
+			return nil
+		})
+	}
+	try(triesBeforeStuck - 1)
+	want(t, w.abandon(x.run), problem.Busy)
+	if w.status(x.Subject).Stuck {
+		t.Fatal("offered too early")
+	}
+	try(triesBeforeStuck)
+	if !w.status(x.Subject).Stuck {
+		t.Fatal("not offered")
+	}
+	if !w.loop.take(x) {
+		t.Fatal("the agent is not free")
+	}
+	want(t, w.abandon(x.run), problem.Busy) // Core is looking at it.
+	if w.status(x.Subject).Stuck {
+		t.Fatal("offered during a repair")
+	}
+	w.loop.leave(x)
+	check(t, w.abandon(x.run))
+	if got := w.outcome(x); got != "rolled_back" {
+		t.Fatal(got)
+	}
+	// A repair that was already planned finds nothing to do.
+	w.loop.accounts = unexpectedRepair{w.process, t}
+	check(t, w.loop.recover(t.Context(), x.run, &slot{}))
+}
+
+func TestAbandonBeforeRun(t *testing.T) {
+	w, x, _ := cut(t)
+	w.write(func(tx *store.Tx) error { return w.loop.halt(tx, x.Subject, ReconciliationRequired) })
+	w.loop.tools = nil
+	want(t, w.abandon(x.run), problem.Busy)
+}
+
+// While a turn is given up, nothing else happens with the agent.
+func TestAbandonAlone(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	run := w.lose(a, w.ask(a, "one"))
+	reached, release := faulttest.Block(t, "loop/abandon/before-save")
+	done := make(chan error, 1)
+	go func() { done <- w.abandon(run) }()
+	receive(t, reached)
+	want(t, w.abandon(run), problem.Busy)
+	w.resume(a)
+	w.send(a, "two", team.Direct)
+	quiet(t, "a turn started meanwhile", w.turns)
+	release()
+	check(t, receive(t, done))
+	contains(t, "the prompt", receive(t, w.turns).Request.Input, true, "input one", "input two")
+}
+
+// Screens hear that a subagent is stuck, and that it continues.
+func TestAbandonSubagent(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	b := w.helper(a)
+	w.start()
+	h := w.loop.log.Hints()
+	defer h.Close()
+	listed := func(want ...id.Run) bool {
+		var got []id.Run
+		w.read(func(tx *store.Tx) error {
+			all, err := w.loop.StuckTurns(tx)
+			for _, x := range all {
+				if x.Agent != b.Agent {
+					t.Error("another agent", x)
+				}
+				got = append(got, x.Run)
+			}
+			return err
+		})
+		return len(got) == len(want) && (len(got) == 0 || got[0] == want[0])
+	}
+	x := w.ask(b, "one")
+	if !listed() {
+		t.Fatal("a turn that runs is not stuck")
+	}
+	x.Lose(provider.NativeRunUnknown, "")
+	run := id.Run(x.Request.RunID)
+	w.told(h, b, "stuck", func(Status) bool { return listed(run) })
+	check(t, w.abandon(run))
+	w.told(h, b, "free", func(Status) bool { return listed() })
+	w.finish(b, receive(t, w.turns), "done")
+}
+
+var abandonPoints = []string{"loop/abandon/before-save", "loop/abandon/after-save"}
+
+// If Core stops meanwhile, the turn is either given up, or it can still be.
+func TestCrashDuringAbandon(t *testing.T) {
+	for _, point := range abandonPoints {
+		t.Run(point, func(t *testing.T) {
+			w := newWorld(t, nil)
+			a := w.member()
+			w.start()
+			w.finish(a, w.ask(a, "one"), "first answer")
+			x := w.ask(a, "two")
+			run := w.lose(a, x)
+			reached, release := faulttest.Block(t, point)
+			done := make(chan error, 1)
+			go func() { done <- w.abandon(run) }()
+			receive(t, reached)
+			w.crash(release)
+			receive(t, done)
+			if point == abandonPoints[0] {
+				w.wait(a, "stuck", func(st Status) bool { return st.Stuck && st.Run == run })
+				check(t, w.abandon(run))
+			}
+			y := receive(t, w.turns)
+			if y.Config.ID == x.Config.ID {
+				t.Fatal("used the session of the lost turn again")
+			}
+			contains(t, "the new session", y.Request.Handoff.Preview(), true, "first answer")
+			w.finish(a, y, "second answer")
+			equal(t, "states", states(w.inputs(a)), Delivered, Delivered)
+		})
+	}
+}
