@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -111,7 +110,7 @@ func (s *Service) deliver(a id.Agent) error {
 		}
 	}
 	for i, image := range n.Images {
-		n.Paths = append(n.Paths, fmt.Sprintf("show:%s/image-%d.%s", n.Ref, i+1, strings.TrimPrefix(image.MIMEType, "image/")))
+		n.Paths = append(n.Paths, fmt.Sprintf("show:%s/image-%d.%s", n.Ref, i+1, image.Extension()))
 	}
 	fault.Point("commands/deliver/before-commit")
 	err = s.db.Write(s.ctx, func(tx *store.Tx) error {
