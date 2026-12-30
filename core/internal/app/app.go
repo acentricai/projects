@@ -101,6 +101,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	mail := messages.New(log, engine)
+	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
 	callbacks := commands.Handlers{
 		// Setup already belongs to a project, even before a member can use it.
@@ -142,6 +143,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
+		handlers.ProjectDeletion(db, group, provision),
 		handlers.ProjectGrants(db, ac, group, engine),
 		handlers.Setup(db, ac, ms),
 		handlers.Messages(db, log, engine, mail),
@@ -194,7 +196,6 @@ func Run(ctx context.Context, c Config) (err error) {
 		releases = filepath.Join(filepath.Dir(exe), "hosts")
 	}
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
-	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	if err := ms.Start(ctx, machines.Handlers{
 		Commands: jobs, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,

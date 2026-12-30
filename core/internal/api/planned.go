@@ -33,7 +33,6 @@ var planned = []string{
 	"GET /v1/owner",
 	"PATCH /v1/owner",
 	"GET /v1/owner/avatar/{version}",
-	"DELETE /v1/projects/{project}",
 	"GET /v1/projects/{project}/members",
 	"POST /v1/projects/{project}/members",
 	"PUT /v1/projects/{project}/members/{member}/read",
