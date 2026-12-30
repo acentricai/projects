@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { withAccounts } from "../../journeys/accounts.ts";
 import { button, heading, journeys, phone, shot } from "../../journeys/browser.ts";
-import { fakeProject, LostReply, Refusal } from "../../journeys/fake.ts";
+import { fakeProject, LostReply, Failure } from "../../journeys/fake.ts";
 
 const { fake: start, paired } = journeys();
 
@@ -109,7 +109,7 @@ test("creates a project with chosen models and a personal Machine or a sandbox",
   // Someone else takes the computer first.
   core.before = () => {
     core.machines[0]!.available = false;
-    throw new Refusal("busy");
+    throw new Failure("busy");
   };
   await button(p, "Create project").click();
   await p.getByText("This machine is in use.").waitFor();
@@ -186,7 +186,7 @@ test("returns to the models when they have changed, and allows nothing new", asy
   core.before = () => {
     const [, , astra] = core.models.codex.splice(0);
     core.models.codex.push(astra!, { ...astra!, id: "gpt-new", name: "New" });
-    throw new Refusal("denied");
+    throw new Failure("denied");
   };
   await button(p, "Create project").click();
   await p.getByText("The available models changed.").waitFor();
@@ -199,7 +199,7 @@ test("one account that cannot be read does not stop the others", async () => {
   const path = "GET /v1/accounts/ac-codex/models";
   const works = core.fake.routes.get(path)!;
   core.fake.routes.set(path, () => {
-    throw new Refusal("unavailable");
+    throw new Failure("unavailable");
   });
   await button(p, "Cancel").click();
   await button(p, "Project, Default").click();

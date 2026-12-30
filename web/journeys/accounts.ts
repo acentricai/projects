@@ -11,7 +11,7 @@ import type {
   Model,
   PersonalMachine,
 } from "../src/api/generated.ts";
-import { fakeProject, Refusal, type Fake } from "./fake.ts";
+import { fakeProject, Failure, type Fake } from "./fake.ts";
 
 const model = (id: string, name: string, more: Partial<Model> = {}): Model => ({
   id,
@@ -101,9 +101,9 @@ export function withAccounts(fake: Fake) {
     for (const m of models[provider]) routes.set(path + "/" + m.id, () => ({ ...m, reasoning: m.reasoning ?? ["low", "high"] }));
   }
 
-  routes.set("POST /v1/account-logins", (_, body) => {
+  routes.set("POST /v1/account-logins", ({ body }) => {
     const { provider } = body as AccountSignIn;
-    if (accounts.login) throw new Refusal("conflict", "a sign-in is already in progress");
+    if (accounts.login) throw new Failure("conflict");
     const id = "login-" + ++logins;
     accounts.login =
       provider === "codex"
@@ -113,7 +113,7 @@ export function withAccounts(fake: Fake) {
       delete accounts.login;
       changed("account");
     });
-    routes.set("POST /v1/account-logins/" + id, (_, body) => {
+    routes.set("POST /v1/account-logins/" + id, ({ body }) => {
       if ((body as { code: string }).code === "approved") return core.signedIn();
       accounts.login!.problem = "invalid_code";
       changed("account");
@@ -121,7 +121,7 @@ export function withAccounts(fake: Fake) {
     changed("account");
   });
   routes.set("POST /v1/github/sign-in", () => {
-    if (github.login) throw new Refusal("conflict", "a GitHub sign-in is already in progress");
+    if (github.login) throw new Failure("conflict");
     const id = "login-" + ++logins;
     github.login = { id, status: "waiting", url: fake.origin + "/pair", user_code: "HUB-CODE" };
     routes.set("DELETE /v1/github/sign-in/" + id, () => {
@@ -131,16 +131,16 @@ export function withAccounts(fake: Fake) {
     changed("github");
   });
   routes.set("GET /v1/boat", () => ({ name: "", state: "disconnected", managed: false, revision: "r1" }));
-  routes.set("PUT /v1/boat", (_, body) => {
+  routes.set("PUT /v1/boat", ({ body }) => {
     const { key, revision } = body as EditBoat;
-    if (revision !== "r1") throw new Refusal("conflict");
-    if (key !== "boat_testonly") throw new Refusal("denied", "Boat rejected this key");
+    if (revision !== "r1") throw new Failure("conflict");
+    if (key !== "boat_testonly") throw new Failure("denied");
     fake.setup.boat = true;
     return { name: "Test", state: "connected", managed: false, revision: "r2" };
   });
-  routes.set("PATCH /v1/owner", (_, body) => {
+  routes.set("PATCH /v1/owner", ({ body }) => {
     const { revision, name = fake.owner.name, timezone = "UTC" } = body as EditOwner;
-    if (revision !== fake.owner.revision) throw new Refusal("conflict");
+    if (revision !== fake.owner.revision) throw new Failure("conflict");
     Object.assign(fake.owner, { name, timezone, revision: revision + 1 });
     fake.setup.owner = !!name;
     fake.changed("owner", "owner");
@@ -149,14 +149,13 @@ export function withAccounts(fake: Fake) {
 
   // As Core does it: the same key and request give the first result, others a conflict.
   const receipts = new Map<string, { body: string; id: string }>();
-  routes.set("POST /v1/projects", (_, input, headers) => {
+  routes.set("POST /v1/projects", ({ body: input, key = "" }) => {
     const body = input as CreateProject;
-    const key = String(headers["idempotency-key"]);
     const { before, after } = core;
     core.before = core.after = undefined;
     before?.();
     let receipt = receipts.get(key);
-    if (receipt && receipt.body !== JSON.stringify(body)) throw new Refusal("conflict");
+    if (receipt && receipt.body !== JSON.stringify(body)) throw new Failure("conflict");
     if (!receipt) {
       const id = "pr-new" + core.created.push({ key, body });
       const picture = body.avatar?.picture;
@@ -169,7 +168,7 @@ export function withAccounts(fake: Fake) {
     }
     after?.();
     const project = fake.projects.find(({ id }) => id === receipt.id);
-    if (!project) throw new Refusal("not_found", "this project was deleted");
+    if (!project) throw new Failure("not_found");
     return project;
   });
   return core;

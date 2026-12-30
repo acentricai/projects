@@ -26,21 +26,26 @@ const policy =
   "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
-type Handler = (url: URL, body: unknown, headers: IncomingMessage["headers"]) => unknown;
-
-/** Thrown by a handler, it is what Core answers. */
-export class Refusal extends Error {
-  readonly code: ErrorCode;
-  constructor(code: ErrorCode, message: string = code) {
-    super(message);
-    this.code = code;
-  }
-}
-/** Thrown by a handler, it cuts the connection: the request had its effect, and the reply is lost. */
-export class LostReply extends Error {}
+export type Call = { params: Record<string, string>; query: URLSearchParams; body: unknown; key?: string };
+type Handler = (call: Call) => unknown;
 
 const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const failed = (status: number, code: string, message?: string): Answer => ({ status, body: { code, message } });
+const statuses: Partial<Record<ErrorCode, number>> = { invalid: 400, denied: 403, not_found: 404, conflict: 409, unavailable: 503 };
+
+/** What a handler throws to answer with an error of Core. */
+export class Failure extends Error {
+  readonly code: ErrorCode;
+  readonly current?: unknown;
+  constructor(code: ErrorCode, current?: unknown) {
+    super("the fake says " + code);
+    this.code = code;
+    this.current = current;
+  }
+}
+
+/** What a handler throws to lose the reply. What it did before stays. */
+export class LostReply extends Error {}
 
 export const fakeProject = (id: string, name: string, look = 0): Project => ({
   id,
@@ -50,6 +55,14 @@ export const fakeProject = (id: string, name: string, look = 0): Project => ({
   manager: id.replace("pr-", "mb-manager"),
   revision: 1,
 });
+
+/** An answer that is not JSON, such as a file. */
+export class Raw {
+  readonly answer: Answer;
+  constructor(body: string, headers: Record<string, string>) {
+    this.answer = { status: 200, body, headers };
+  }
+}
 
 export async function startFake(port = 0) {
   const keys = new Set<string>();
@@ -67,7 +80,7 @@ export async function startFake(port = 0) {
     owner: { name: "Test User", avatar: { gradient: 2 }, revision: 1 } as Owner,
     /** A finished installation, whose first project may be gone by now. */
     setup: { accounts: true, boat: true, github: true, owner: true, first_project: "pr-first" } as Setup,
-    /** What later pieces need: "GET /v1/…" and what it answers. */
+    /** What a piece needs: "GET /v1/things/{thing}" and what it answers. Raw goes out as it is. */
     routes: new Map<string, Handler>(),
     /** Nothing answers, as when Gateway is down. */
     offline: false,
@@ -176,16 +189,21 @@ export async function startFake(port = 0) {
       case "GET /v1/setup":
         return { status: 200, body: fake.setup };
     }
-    const handler = fake.routes.get(route);
-    if (!handler) return failed(404, "not_found", "no such route");
-    try {
-      const result = await handler(url, body, request.headers);
-      return result === undefined ? { status: 204 } : { status: 200, body: result };
-    } catch (error) {
-      if (error instanceof LostReply) return void request.socket.destroy();
-      if (error instanceof Refusal) return failed(409, error.code, error.message);
-      throw error;
+    for (const [pattern, handler] of fake.routes) {
+      const match = new RegExp("^" + pattern.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)") + "$").exec(route);
+      if (!match) continue;
+      const params = Object.fromEntries(Object.entries(match.groups ?? {}).map(([name, value]) => [name, decodeURIComponent(value)]));
+      try {
+        const result = await handler({ params, query: url.searchParams, body, key: request.headers["idempotency-key"] as string });
+        return result instanceof Raw ? result.answer : { status: result === undefined ? 204 : 200, body: result };
+      } catch (error) {
+        if (error instanceof LostReply) return void request.socket.destroy();
+        if (!(error instanceof Failure)) throw error;
+        const { code, message, current } = error;
+        return { status: statuses[code] ?? 500, body: { code, message, current } };
+      }
     }
+    return failed(404, "not_found", "no such route");
   }
 
   async function file(path: string, response: ServerResponse): Promise<Answer | undefined> {
@@ -203,7 +221,7 @@ export async function startFake(port = 0) {
     const result = await answer(request, response);
     if (!result) return;
     response.writeHead(result.status, { "Content-Type": "application/json", ...result.headers });
-    response.end(result.body === undefined ? undefined : JSON.stringify(result.body));
+    response.end(result.headers?.["Content-Type"] ? result.body : result.body === undefined ? undefined : JSON.stringify(result.body));
   });
   await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
   origin = fake.origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -220,8 +238,8 @@ async function read(request: IncomingMessage): Promise<unknown> {
 export type Fake = Awaited<ReturnType<typeof startFake>>;
 
 if (import.meta.main) {
-  const { withAccounts } = await import("./accounts.ts");
-  const fake = withAccounts(await startFake(8788)).fake;
+  const fake = await startFake(8788);
+  (await import("./accounts.ts")).withAccounts(fake);
   fake.projects = [
     fakeProject("pr-one", "Default"),
     fakeProject("pr-two", "Second", 1),
