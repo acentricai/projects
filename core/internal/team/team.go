@@ -101,6 +101,9 @@ func (s *Service) insertMember(tx *store.Tx, p id.Project, role, by Role, n NewM
 	if n.Machine == "" || n.Choice.Account == "" {
 		return Subject{}, problem.Invalid.Errorf("a member needs a Machine and an account")
 	}
+	if _, err := accounts.Get(tx, n.Choice.Account); err != nil {
+		return Subject{}, err
+	}
 	m := id.New[id.Member]()
 	if _, err := tx.Exec(`INSERT INTO members(id, project, role, name, creator, machine, account, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
 		m, p, role, strings.TrimSpace(n.Name), by, n.Machine, n.Choice.Account, now()); err != nil {

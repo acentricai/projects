@@ -267,6 +267,7 @@ func (s *Service) commit(tx *store.Tx, t turn, c provider.RunCheckpoint) error {
 			return err
 		}
 	}
+	s.end(tx, t)
 	return s.work(tx, t.Subject, false)
 }
 
@@ -404,5 +405,16 @@ func (s *Service) rollback(tx *store.Tx, t turn, found map[string]Evidence) erro
 	if err := accounts.DiscardUsage(tx, t.operation()); err != nil {
 		return err
 	}
+	s.end(tx, t)
 	return s.touch(tx, t.Member)
+}
+
+func (s *Service) end(tx *store.Tx, t turn) {
+	tx.AfterCommit(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if slot := s.slots[t.Agent]; slot != nil {
+			s.ended[t.Agent] = ended{t.run, slot.phase, slot.since}
+		}
+	})
 }

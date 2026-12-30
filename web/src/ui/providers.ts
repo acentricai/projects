@@ -36,3 +36,9 @@ export const effortNames: Record<string, string> = {
   max: "Max",
   persistent: "Persistent",
 };
+
+/** How screens call one of several accounts. */
+export function accountLabel({ provider, name }: { provider: ProviderId; name: string }) {
+  const brand = providers[provider].name;
+  return name === brand ? brand : brand + " · " + name;
+}
