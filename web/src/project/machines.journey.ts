@@ -138,7 +138,7 @@ test("only build a saved draft, show progress and logs, rebuild and confirm rese
   await button(p, "Cancel").click();
   await button(p, "Reset").click();
   await button(p, "Reset template").click();
-  await p.getByText("Template reset").waitFor();
+  await p.getByText("Template reset", { exact: true }).waitFor();
   assert.equal(await draft.inputValue(), "");
   assert.deepEqual(edits.map((e) => e.action), ["update", "update", "build", "build", "clear"]);
 });
