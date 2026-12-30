@@ -3,7 +3,8 @@ package api
 import "time"
 
 // The terminals of the Manager's Machine. "busy" means that the project is still
-// being set up. Allow 90 seconds, because the Machine may have to wake up.
+// being set up or that the Machine restarts, and "offline" that it cannot be used.
+// Allow 90 seconds, because the Machine may have to wake up.
 //
 // GET …/manager/terminal is a WebSocket. The client first sends a TerminalOpen as
 // text. The first answer is a TerminalMessage "ready". From then on, binary
@@ -63,6 +64,7 @@ const (
 	TerminalDetached     TerminalEnd = "detached"     // Someone else took it over, or the client read too slowly.
 	TerminalReassigned   TerminalEnd = "reassigned"   // The Manager has another Machine now.
 	TerminalDisconnected TerminalEnd = "disconnected" // The connection to the Machine was lost.
+	TerminalBusy         TerminalEnd = "busy"         // The project is being set up, or its Machine restarts. Try again shortly.
 	TerminalUnavailable  TerminalEnd = "unavailable"  // It could not be opened, for example because the Machine is offline.
 	TerminalInvalid      TerminalEnd = "invalid"      // The client sent something else than described.
 )

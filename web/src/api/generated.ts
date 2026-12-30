@@ -979,7 +979,7 @@ export interface Terminal {
 }
 
 /** TerminalEnd says why the connection to a terminal was closed. */
-export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "unavailable" | "invalid";
+export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "busy" | "unavailable" | "invalid";
 
 export interface TerminalMessage {
   type: TerminalMessageType;
