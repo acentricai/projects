@@ -1,7 +1,7 @@
 package loop
 
 import (
-	"errors"
+	"strings"
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
@@ -131,14 +131,8 @@ func TestAbandonNeedsTries(t *testing.T) {
 	try := func(n int) {
 		t.Helper()
 		w.write(func(tx *store.Tx) error {
-			res, err := tx.Exec(`UPDATE repairs SET attempts=? WHERE run=?`, n, x.run)
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil || n != 1 {
-				return errors.Join(err, errors.New("the turn has no repair"))
-			}
-			return nil
+			_, err := tx.Exec(`INSERT INTO repairs(run, due, attempts) VALUES(?1, 0, ?2) ON CONFLICT(run) DO UPDATE SET attempts=?2`, x.run, n)
+			return err
 		})
 	}
 	try(triesBeforeStuck - 1)
@@ -224,7 +218,13 @@ func TestAbandonSubagent(t *testing.T) {
 	w.told(h, b, "stuck", func(Status) bool { return listed(run) })
 	check(t, w.abandon(run))
 	w.told(h, b, "free", func(Status) bool { return listed() })
-	w.finish(b, receive(t, w.turns), "done")
+	y := receive(t, w.turns)
+	if !strings.Contains(y.Request.Input, "input one") { // Its parent has heard of it.
+		w.finish(a, y, "seen")
+		y = receive(t, w.turns)
+	}
+	contains(t, "the prompt", y.Request.Input, true, "input one")
+	w.finish(b, y, "done")
 }
 
 var abandonPoints = []string{"loop/abandon/before-save", "loop/abandon/after-save"}

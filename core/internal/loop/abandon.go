@@ -72,7 +72,9 @@ func (s *Service) Abandon(ctx context.Context, run id.Run, allowed func(*store.T
 		ended = true
 		fault.Point("loop/abandon/before-save")
 		err := s.db.Write(ctx, func(tx *store.Tx) error {
-			if err := look(tx); err != nil || !open {
+			// A message or a resume may have cleared the problem meanwhile. That changes
+			// nothing: the turn is over, and the caller has decided.
+			if err := look(tx); err != nil && !errors.Is(err, errStillOpen) || !open {
 				return err
 			}
 			if err := s.rollback(tx, t, found); err != nil {
@@ -95,8 +97,8 @@ func (s *Service) Abandon(ctx context.Context, run id.Run, allowed func(*store.T
 	return err
 }
 
-// abandonable says whether a turn is still open. It is an error if it is, but not
-// stuck.
+// abandonable says whether a turn is still open. If it is but not stuck, that is also
+// the error errStillOpen.
 func abandonable(tx *store.Tx, run id.Run) (open bool, err error) {
 	var state string
 	var p Problem
