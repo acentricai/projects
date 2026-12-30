@@ -5,7 +5,16 @@ root=/opt/projects
 [[ $EUID = 0 && ! -e $root && ! -e /var/lib/projects-core && ! -e /var/lib/projects-gateway ]]
 fail() { echo "$*" >&2; exit 1; }
 
+# Only the first installation needs a copy of the large runtime archives.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$1" "$work/projects.run"
+mkdir "$work/providers"
+echo damaged > "$work/providers/agy.tar.gz"
+if bash "$work/projects.run"; then fail 'Installed a corrupted runtime'; fi
+[[ ! -e $root/current ]]
 bash "$1"
+bash "$work/projects.run"
 release=$(readlink "$root/current")
 assert_running() {
     [[ $(readlink "$root/current") = "$release" ]]

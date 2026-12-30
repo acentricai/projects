@@ -81,6 +81,24 @@ stage=$(dirname "$(realpath "$0")")
 rev=$(cat "$stage/commit")
 [[ $rev =~ ^[a-f0-9]{40}$ ]]
 release=$root/releases/$rev
+# Publish only complete, verified runtimes under the deployment lock. No copy
+# into later releases (or their backups), and no download on the server.
+mkdir -p "$root/runtimes"
+while read -r digest file; do
+    runtime=$root/runtimes/$digest
+    if [[ ! -d $runtime ]]; then
+        [[ -f providers/$file ]] || { echo "Copy providers/$file next to projects.run" >&2; exit 1; }
+        cp "providers/$file" "$stage/archive"
+        echo "$digest  $stage/archive" | sha256sum --check --quiet
+        mkdir "$stage/runtime"
+        tar --no-same-owner -C "$stage/runtime" -xzf "$stage/archive"
+        rm "$stage/archive"
+        mv "$stage/runtime" "$runtime"
+    fi
+    target=${file%.tar.gz}
+    if [[ $target == claude ]]; then target=claude/node_modules; fi
+    ln -sfn "$runtime" "$stage/providers/$target"
+done < "$stage/providers.sha256"
 if [[ ! -d $release ]]; then
     mv "$stage" "$release"
 fi
