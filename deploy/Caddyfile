@@ -1,5 +1,14 @@
 {
+	https_port {$PROJECTS_PORT}
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+	cert_issuer acme {
+		disable_http_challenge
+	}
 	admin off
+	grace_period 5s
 	on_demand_tls {
 		ask http://127.0.0.1:8788/preview-allowed
 	}
