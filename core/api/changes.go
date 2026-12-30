@@ -27,7 +27,9 @@ type ObjectKind string
 
 const (
 	ObjectAccount ObjectKind = "account"
+	ObjectGitHub  ObjectKind = "github" // There is one, with the ID "settings".
 	ObjectMachine ObjectKind = "machine"
 	ObjectMember  ObjectKind = "member"
+	ObjectOwner   ObjectKind = "owner" // There is one, with the ID "owner".
 	ObjectProject ObjectKind = "project"
 )

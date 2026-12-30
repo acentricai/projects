@@ -114,7 +114,7 @@ Routes for browsers name a project and Core resolves its Manager and Machine its
 
 Core turns this into a `team.Caller`. Its zero value is refused everywhere, and it is never read from JSON.
 
-**Client label.** Gateway adds an opaque label for the browser session. It gives no rights. Core stores it with pending sign-ins and unused install links, so only that browser sees them and a reload finds them again. When a device is removed, Gateway blocks it at once and then calls Core to drop everything pending under that label. It repeats the call until Core confirms.
+**Client label.** Gateway adds the ID of the paired device as an opaque label, in the header `Projects-Client`, and removes such a header from what the browser sent. The label is never used again and gives no rights. Core stores it with pending sign-ins and unused install links, so only that browser sees them and a reload finds them again. When a device is removed, Gateway blocks it at once, ends its requests, and then calls `DELETE /v1/clients/{client}`, which drops everything pending under that label. It repeats the call until Core confirms.
 
 ### Retries
 
@@ -166,12 +166,12 @@ A module gets what it **calls** when it is constructed, and the functions that c
 | `store` | Database, single writer, process lock, receipts | `receipts` | – |
 | `events` | Project journal and the change numbers for screens | `journal`, `work`, `outages`, `changes` | store |
 | `provider` + `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in | Native checkpoint and profile files | – |
-| `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. | `accounts`, `usage` | store, events, provider |
+| `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. | `accounts`, `sessions`, `usage` | store, events, provider |
 | `hosts` | Enrolled Hosts, their keys, live sessions, packages, install links | `hosts`, `install_links` | store, events, link |
 | `machines` + `boat` | Reserving, setting up, waking and removing Machines; templates | `machines`, `machine_defaults`, `templates` | store, events, link, hosts |
 | `commands` + `bash` | Running a command at most once and delivering its result | `commands` | store, events, link, hosts, machines |
 | `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants, archive | `owner`, `projects`, `members`, `agents`, `grants` | store, events, accounts |
-| `loop` | An agent's inputs, turns, waits and transcript | `inputs`, `turns`, `transcript`, `waits`, `repairs`, `boundaries` | store, events, team, accounts, provider |
+| `loop` | An agent's inputs, turns, waits and transcript | `loops`, `inputs`, `turns`, `transcript`, `waits`, `repairs`, `boundaries` | store, events, team, accounts, provider |
 | `messages` | Conversations, attachments, read marks | `messages`, `attachments`, `deliveries`, `reads` | store, events, link, team, loop, machines |
 | `resources` | External tools and who may use them | `resources`, `resource_grants`, `revocations` | store, events, team |
 | `network` | Private networking between Machines | `exposures` | store, events, link, team, machines, commands |
@@ -318,7 +318,9 @@ docs/                 this file, pieces/, inventory.md, provider-versions.md
 ```
 
 - **One Go module, one version.** The programs are released together. Go's `internal` rule keeps Gateway and Host out of Core.
-- **Schema files** are numbered per module, `schema/001.sql`. We edit them freely until the first real installation, then only add.
+- **Schema files** are numbered per module, `schema/001.sql`. We edit them freely until the first real installation. After that, two rules apply, also to Gateway's database, because a failed upgrade returns to the previous release but **keeps the live databases**. Restoring those could repeat commands or paid turns.
+  - Never edit a released file. Add the next number.
+  - The previous release must be able to read and write what the new one leaves behind. New tables, new indexes, and new columns that are nullable or have a default are fine. Anything else needs two releases: removing, renaming, a stricter constraint, or a new kind of value in a column that the previous release reads. The first release handles both forms, the second makes the change.
 - **Host versions.** The connection carries a protocol number. Core upgrades sandboxes through Boat's own command channel, which works even if the Host does not. On personal Machines, Core reports an outdated Host and the owner runs the install command again. A Host cannot safely replace itself over the connection it depends on.
 - **Versions are pinned in one place each:** the provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, and npm packages in the lock files.
 - **Commands:** `make dev` runs everything without accounts, `make check` is the PR check, `make fmt` formats.
