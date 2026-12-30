@@ -12,7 +12,7 @@ var templateRoutes = []Route{
 type ProjectTemplate struct {
 	Revision  int64     `json:"revision"`
 	Script    string    `json:"script"`
-	State     string    `json:"state"` // idle, queued, building, saving, ready, failed or clearing
+	State     string    `json:"state"` // idle, queued, building, saving, cleaning, ready, failed or clearing
 	Busy      bool      `json:"busy"`
 	Active    bool      `json:"active"`
 	Changed   bool      `json:"changed"` // The draft differs from the active script.
