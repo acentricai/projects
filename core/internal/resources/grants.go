@@ -108,6 +108,7 @@ func (a Access) SetMember(ctx context.Context, m id.Member, rid id.Resource, gra
 		return changeGrant(tx, rid, m, grant)
 	})
 }
+
 func (a Access) SetManager(ctx context.Context, rid id.Resource, rights Rights) error {
 	return a.s.db.Write(ctx, func(tx *store.Tx) error {
 		who, err := a.check(tx)

@@ -67,6 +67,7 @@ func (a Access) admit(tx *store.Tx, ref Ref) (team.Subject, error) {
 	}
 	return who, nil
 }
+
 func (a Access) prepare(tx *store.Tx, ref Ref, in Input) (prepared, error) {
 	who, err := a.admit(tx, ref)
 	if err != nil {
@@ -103,6 +104,7 @@ func (a Access) prepare(tx *store.Tx, ref Ref, in Input) (prepared, error) {
 	}
 	return p, nil
 }
+
 func (a Access) dispatch(ctx context.Context, p prepared) (Result, error) {
 	confirm := func(ctx context.Context) error {
 		return a.s.db.Read(ctx, func(tx *store.Tx) error {
@@ -137,7 +139,10 @@ func (a Access) Invoke(ctx context.Context, ref Ref, in Input) (Result, error) {
 		return Result{}, ErrInvalid
 	}
 	var p prepared
-	err := a.s.db.Read(ctx, func(tx *store.Tx) error { var err error; p, err = a.prepare(tx, ref, in); return err })
+	err := a.s.db.Read(ctx, func(tx *store.Tx) (err error) {
+		p, err = a.prepare(tx, ref, in)
+		return err
+	})
 	if err != nil {
 		return Result{}, err
 	}

@@ -31,6 +31,7 @@ type Result struct {
 	ExitCode       int
 	Stdout, Stderr []byte
 }
+
 type Tool struct {
 	Name    string `json:"name"`
 	Summary string `json:"summary"`

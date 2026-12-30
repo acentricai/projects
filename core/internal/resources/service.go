@@ -45,6 +45,7 @@ type Access struct {
 func (s *Service) Owner(p id.Project) Access {
 	return Access{s, func(tx *store.Tx) (team.Subject, error) { return team.Resolve(tx, team.Owner(p)) }}
 }
+
 func (s *Service) Agent(resolve func(*store.Tx) (team.Subject, error)) Access {
 	return Access{s, func(tx *store.Tx) (team.Subject, error) {
 		who, err := resolve(tx)
@@ -79,10 +80,12 @@ type Ref struct {
 	agent     id.Agent
 	grant     string
 }
+
 type Spec struct {
 	Name, Description string
 	Endpoint          Endpoint
 }
+
 type Rights struct{ Use, Delegate bool }
 type Policy struct {
 	ManagedBy team.Role
@@ -90,6 +93,7 @@ type Policy struct {
 	Members   []id.Member
 	Pending   int
 }
+
 type Resource struct {
 	Ref
 	Spec
@@ -99,6 +103,7 @@ type Resource struct {
 	CanUse         bool
 	Policy         *Policy
 }
+
 type Page struct {
 	Ready  bool
 	Change int64
@@ -144,18 +149,21 @@ func (a Access) List(ctx context.Context, member id.Member) (page Page, err erro
 	})
 	return
 }
+
 func (a Access) Get(ctx context.Context, rid id.Resource) (Resource, error) {
 	if rid == "" {
 		return Resource{}, ErrMissing
 	}
 	return a.get(ctx, rid, "")
 }
+
 func (a Access) Lookup(ctx context.Context, name string) (Resource, error) {
 	if name == "" {
 		return Resource{}, ErrMissing
 	}
 	return a.get(ctx, "", name)
 }
+
 func (a Access) get(ctx context.Context, rid id.Resource, name string) (v Resource, err error) {
 	err = a.s.db.Read(ctx, func(tx *store.Tx) error {
 		who, err := a.check(tx)
@@ -167,6 +175,7 @@ func (a Access) get(ctx context.Context, rid id.Resource, name string) (v Resour
 	})
 	return
 }
+
 func detail(tx *store.Tx, who team.Subject, rid id.Resource, name string) (Resource, error) {
 	rows, err := views(tx, who, "", rid, name)
 	if err != nil {
@@ -177,6 +186,7 @@ func detail(tx *store.Tx, who team.Subject, rid id.Resource, name string) (Resou
 	}
 	return rows[0], nil
 }
+
 func views(tx *store.Tx, who team.Subject, member id.Member, rid id.Resource, name string) ([]Resource, error) {
 	mgr, err := team.Primary(tx, who.Project, "")
 	if err != nil {
@@ -242,6 +252,7 @@ func views(tx *store.Tx, who team.Subject, member id.Member, rid id.Resource, na
 	}
 	return out, nil
 }
+
 func (s *Service) discover(ctx context.Context, r *Resource, auth requestAuth) error {
 	token := auth.token
 	var c catalog

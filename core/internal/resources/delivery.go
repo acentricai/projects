@@ -2,9 +2,10 @@ package resources
 
 import (
 	"context"
-	"github.com/acentricai/projects/core/internal/store"
 	"sync"
 	"time"
+
+	"github.com/acentricai/projects/core/internal/store"
 )
 
 // WakeDelivery is a hint after a committed grant change. Rows, not

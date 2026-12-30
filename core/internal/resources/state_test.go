@@ -276,3 +276,61 @@ func TestCallCrash(t *testing.T) {
 		})
 	}
 }
+
+func TestAdmissionAndReplay(t *testing.T) {
+	ctx := t.Context()
+	s := registry(t)
+	var ready atomic.Bool
+	s.ready = func(*store.Tx, id.Project) (bool, error) { return ready.Load(), nil }
+	var reads, calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tools" {
+			if reads.Add(1) == 1 {
+				ready.Store(false)
+			}
+			io.WriteString(w, tools)
+			return
+		}
+		var msg call
+		if json.NewDecoder(r.Body).Decode(&msg) != nil || msg.Caller != (caller{Role: team.Human, ProjectID: s.root.Project}) || msg.GrantID != "" {
+			t.Error("unexpected human identity")
+		}
+		calls.Add(1)
+		io.WriteString(w, `{"exit_code":3,"stderr":"saved"}`)
+	}))
+	defer server.Close()
+	spec := Spec{Name: "one", Endpoint: Endpoint{URL: server.URL}}
+	register := func() (Resource, error) { return s.owner.Register(ctx, "reg", spec, "", nil) }
+	_, err := register()
+	require(t, err, problem.Busy)
+	if reads.Load() != 0 {
+		t.Fatal("discovery before readiness")
+	}
+	ready.Store(true)
+	_, err = register()
+	require(t, err, problem.Busy)
+	ready.Store(true)
+	r, err := register()
+	require(t, err, nil)
+	again, err := register()
+	require(t, err, nil)
+	_, err = s.owner.Register(ctx, "different-key", spec, "", nil)
+	require(t, err, ErrConflict)
+	if again.ID != r.ID || reads.Load() != 2 {
+		t.Fatal("discovered twice")
+	}
+	in := Input{Tool: "probe"}
+	for range 2 {
+		out, err := s.owner.Call(ctx, "once", r.ID, in)
+		require(t, err, nil)
+		if out.ExitCode != 3 || string(out.Stderr) != "saved" {
+			t.Fatal("wrong receipt")
+		}
+	}
+	in.Stdin = []byte{}
+	_, err = s.owner.Call(ctx, "once", r.ID, in)
+	require(t, err, store.ErrConflict)
+	if calls.Load() != 1 {
+		t.Fatal("repeated effect")
+	}
+}

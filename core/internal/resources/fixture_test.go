@@ -64,6 +64,7 @@ func registryAt(t *testing.T, dir string) *family {
 	f.child = agent(f.helper.Agent)
 	return f
 }
+
 func invoke(ctx context.Context, a Access, r Resource, in Input) (Result, error) {
 	v, err := a.Get(ctx, r.ID)
 	if err != nil {

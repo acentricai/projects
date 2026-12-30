@@ -40,7 +40,7 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 	}
 	var who team.Subject
 	var req store.Request
-	var old Resource
+	var result Resource
 	var replay bool
 	var initial Rights
 	r := Resource{Spec: spec, Ref: Ref{ID: id.New[id.Resource](), Revision: 1}}
@@ -74,7 +74,7 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 			}
 			if found {
 				replay = true
-				old, err = detail(tx, who, id.Resource(saved), "")
+				result, err = detail(tx, who, id.Resource(saved), "")
 				return err
 			}
 		case team.Manager:
@@ -88,7 +88,7 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 		return free(tx, r)
 	}
 	if err := a.s.db.Read(ctx, prepare); err != nil || replay {
-		return old, err
+		return result, err
 	}
 	if err := a.s.discover(ctx, &r, requestAuth{token, who.Role == team.Human}); err != nil {
 		return Resource{}, err
@@ -118,13 +118,13 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 				return err
 			}
 		}
-		old, err = detail(tx, who, r.ID, "")
+		result, err = detail(tx, who, r.ID, "")
 		if err != nil {
 			return err
 		}
 		return a.s.log.Touch(tx, events.Project, string(who.Project))
 	})
-	return old, err
+	return result, err
 }
 
 type Edits struct{ Name, Description, URL, BearerToken *string }
@@ -151,15 +151,18 @@ func (a Access) checkEdit(tx *store.Tx, ref Ref) (team.Subject, requestAuth, err
 	}
 	return who, auth, nil
 }
+
 func (a Access) Update(ctx context.Context, ref Ref, edits Edits) (Resource, error) {
 	if edits == (Edits{}) {
 		return Resource{}, ErrInvalid
 	}
 	return a.replace(ctx, ref, edits, false)
 }
+
 func (a Access) Refresh(ctx context.Context, ref Ref) (Resource, error) {
 	return a.replace(ctx, ref, Edits{}, true)
 }
+
 func (a Access) replace(ctx context.Context, ref Ref, e Edits, refresh bool) (Resource, error) {
 	var who team.Subject
 	var auth requestAuth
@@ -235,6 +238,7 @@ func (a Access) replace(ctx context.Context, ref Ref, e Edits, refresh bool) (Re
 	})
 	return next, err
 }
+
 func (a Access) Delete(ctx context.Context, ref Ref) error {
 	return a.s.db.Write(ctx, func(tx *store.Tx) error {
 		if _, _, err := a.checkEdit(tx, ref); err != nil {
