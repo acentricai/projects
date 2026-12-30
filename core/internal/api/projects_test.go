@@ -237,6 +237,11 @@ func TestProjectSettings(t *testing.T) {
 	if latest.Size != "xlarge" || latest.Script != script || latest.Revision != ack.Revision {
 		t.Fatal("wrong future settings")
 	}
+	var reset api.Project
+	s.request(t, "PATCH", path, "", api.EditProject{Revision: latest.Revision, Timezone: new("")}, 200, &reset)
+	if reset.Timezone != "UTC" || reset.Name != saved.Name {
+		t.Fatal("clearing the timezone should take the current owner default")
+	}
 	reservations, err := s.ms.List(t.Context())
 	check(t, err)
 	if len(reservations) != 1 || reservations[0].Size != "large" {

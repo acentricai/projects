@@ -2,7 +2,6 @@ package team
 
 import (
 	"strings"
-	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
@@ -19,21 +18,12 @@ type ProjectEdit struct {
 	Avatar         *Avatar
 }
 
-func (e ProjectEdit) Validate() error {
+func (e ProjectEdit) validate() error {
 	if e == (ProjectEdit{}) {
 		return problem.Invalid.Errorf("choose a setting to change")
 	}
 	if e.Name != nil && !validName(*e.Name) {
 		return errName
-	}
-	if e.Timezone != nil {
-		zone := *e.Timezone
-		if zone == "" || len(zone) > 100 || zone == "Local" {
-			return problem.Invalid.Errorf("choose a timezone")
-		}
-		if _, err := time.LoadLocation(zone); err != nil {
-			return problem.Invalid.Errorf("unknown timezone")
-		}
 	}
 	if e.Size != nil {
 		switch *e.Size {
@@ -54,11 +44,18 @@ func (e ProjectEdit) Validate() error {
 // EditProject compares the revision the caller saw. A stale write returns the
 // current summary and false, without touching the project or emitting a change.
 func (s *Service) EditProject(tx *store.Tx, key id.Project, revision int64, e ProjectEdit) (Project, bool, error) {
-	if err := e.Validate(); err != nil {
+	if err := e.validate(); err != nil {
 		return Project{}, false, err
 	}
 	if e.Name != nil {
 		e.Name = new(strings.TrimSpace(*e.Name))
+	}
+	if e.Timezone != nil {
+		zone, err := projectZone(tx, *e.Timezone)
+		if err != nil {
+			return Project{}, false, err
+		}
+		e.Timezone = &zone
 	}
 	var a Avatar
 	if e.Avatar != nil {
