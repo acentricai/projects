@@ -47,6 +47,14 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 
 	ms := machines.New(db, log, links)
+	// The key belongs only to Core. Do not pass it on to provider processes.
+	key := os.Getenv("BOAT_API_KEY")
+	if err := os.Unsetenv("BOAT_API_KEY"); err != nil {
+		return err
+	}
+	if err := ms.LoadBoat(ctx, key); err != nil {
+		return err
+	}
 	jobs := commands.New(db, ms)
 	registry := tools.New()
 	server, err := handlers.New(
@@ -55,6 +63,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Clients(),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
+		handlers.Boat(ms),
 		handlers.Commands(jobs),
 	)
 	if err != nil {
