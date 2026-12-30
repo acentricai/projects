@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "../ui/index.ts";
 import { General } from "./General.tsx";
 import { GitHub } from "./GitHub.tsx";
@@ -13,6 +13,8 @@ import "./account.css";
 
 type Props = {
   open: boolean;
+  /** The page it opens with. */
+  first: Page;
   onOpenChange: (open: boolean) => void;
   /** Moves the focus back to where the dialog was opened. */
   onCloseFocus: () => void;
@@ -25,11 +27,15 @@ const contents = { accounts: ProviderAccounts, sandboxes: Sandboxes, machines: M
 const inToast = (target: EventTarget | null) => !!(target as Element | null)?.closest(".ade-toasts");
 
 /** The owner's settings, in a window above the current screen. */
-export function AccountSettings({ open, onOpenChange, onCloseFocus, signingOut, signOut }: Props) {
-  const [page, setPage] = useState<Page>("general");
+export function AccountSettings({ open, first, onOpenChange, onCloseFocus, signingOut, signOut }: Props) {
+  const [page, setPage] = useState(first);
   /** After a click, a focus ring on the profile would only distract. */
   const pointerClose = useRef(false);
   const Content = page === "general" ? undefined : contents[page];
+
+  useLayoutEffect(() => {
+    if (open) setPage(first);
+  }, [open, first]);
 
   function change(next: boolean) {
     // Closing saves the field that is being edited.
@@ -52,7 +58,6 @@ export function AccountSettings({ open, onOpenChange, onCloseFocus, signingOut, 
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
-            setPage("general");
             if (!pointerClose.current) onCloseFocus();
           }}
           onPointerDownOutside={(event) => {
