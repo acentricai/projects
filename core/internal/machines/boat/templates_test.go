@@ -61,7 +61,8 @@ func TestNamedSnapshot(t *testing.T) {
 		case "GET /saved-snapshots/draft":
 			fmt.Fprint(w, `{"ok":true,"snapshot":{"name":"draft","status":"ready","sourceSandboxId":"builder","snapshotId":"saved"}}`)
 		case "DELETE /saved-snapshots/draft":
-			http.NotFound(w, r)
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"ok":false}`)
 		default:
 			t.Error("unexpected request", r.Method, r.URL.Path)
 			w.WriteHeader(500)
