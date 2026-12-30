@@ -3,11 +3,10 @@ package api
 import "github.com/acentricai/projects/core/internal/id"
 
 var projectRoutes = []Route{
-	{Method: "GET", Path: "/v1/projects", For: Browser, Response: []Project{}}, // The oldest first.
+	{Method: "GET", Path: "/v1/projects", For: Browser, Response: []Project{}}, // The oldest first, with ChangeHeader.
 	{Method: "POST", Path: "/v1/projects", For: Browser, Key: true, Request: CreateProject{}, Response: Project{}},
 	{Method: "PATCH", Path: "/v1/projects/{project}", For: Browser, Request: EditProject{}, Response: Project{}},
 	{Method: "DELETE", Path: "/v1/projects/{project}", For: Browser, Request: DeleteProject{}},
-	{Method: "PUT", Path: "/v1/projects/{project}/avatar", For: Browser, Request: NewAvatar{}, Response: Project{}},
 	{Method: "GET", Path: "/v1/projects/{project}/avatar/{version}", For: Browser}, // Avatar.Picture leads here.
 }
 
@@ -16,6 +15,7 @@ type Project struct {
 	Name     string     `json:"name"`
 	Timezone string     `json:"timezone"` // Such as "Europe/Berlin". Never empty.
 	Avatar   Avatar     `json:"avatar"`
+	Revision int64      `json:"revision"` // Goes up with every edit.
 }
 
 // CreateProject makes a project with its Manager. The answer comes before the
@@ -36,10 +36,13 @@ type CreateProject struct {
 	Machine id.Machine `json:"machine,omitempty"`
 }
 
-// EditProject changes what is set.
+// EditProject changes what is set. Revision is the one that the person saw. If it is
+// not the current one, nothing changes, and Error.Current is the Project.
 type EditProject struct {
-	Name     *string `json:"name,omitzero"`
-	Timezone *string `json:"timezone,omitzero"`
+	Revision int64      `json:"revision"`
+	Name     *string    `json:"name,omitzero"`
+	Timezone *string    `json:"timezone,omitzero"`
+	Avatar   *NewAvatar `json:"avatar,omitzero"`
 }
 
 // DeleteProject repeats the current name, so that nobody deletes the wrong one.

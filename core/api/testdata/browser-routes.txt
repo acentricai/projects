@@ -8,5 +8,3 @@ GET /v1/status
 PATCH /v1/owner
 PATCH /v1/projects/{project}
 POST /v1/projects
-PUT /v1/owner/avatar
-PUT /v1/projects/{project}/avatar

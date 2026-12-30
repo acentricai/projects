@@ -3,16 +3,20 @@ package api
 var ownerRoutes = []Route{
 	{Method: "GET", Path: "/v1/owner", For: Browser, Response: Owner{}},
 	{Method: "PATCH", Path: "/v1/owner", For: Browser, Request: EditOwner{}, Response: Owner{}},
-	{Method: "PUT", Path: "/v1/owner/avatar", For: Browser, Request: NewAvatar{}, Response: Owner{}},
 	{Method: "GET", Path: "/v1/owner/avatar/{version}", For: Browser}, // Avatar.Picture leads here.
 }
 
 // Owner is the person this Core belongs to.
 type Owner struct {
-	Name   string `json:"name"` // Empty until setup is finished.
-	Avatar Avatar `json:"avatar"`
+	Name     string `json:"name"` // Empty until setup is finished.
+	Avatar   Avatar `json:"avatar"`
+	Revision int64  `json:"revision"` // Goes up with every edit.
 }
 
+// EditOwner changes what is set. Revision is the one that the person saw. If it is
+// not the current one, nothing changes, and Error.Current is the Owner.
 type EditOwner struct {
-	Name string `json:"name"` // Up to 100 characters.
+	Revision int64      `json:"revision"`
+	Name     *string    `json:"name,omitzero"` // Up to 100 characters.
+	Avatar   *NewAvatar `json:"avatar,omitzero"`
 }

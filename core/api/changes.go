@@ -7,6 +7,11 @@ var changesRoutes = []Route{
 	{Method: "GET", Path: "/v1/changes", For: Browser, Events: Change{}},
 }
 
+// ChangeHeader carries the number of the latest change at the moment that a list for
+// a screen was read, taken in the same transaction. A client that opens the stream
+// after that number misses nothing. Every route with such a list sends it.
+const ChangeHeader = "Projects-Change"
+
 // ChangesStart is the number from which the stream continues. If it is not the
 // number the client asked for, the client must read everything on screen again.
 type ChangesStart struct {

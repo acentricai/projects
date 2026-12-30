@@ -124,7 +124,7 @@ Core turns this into a `team.Caller`. Its zero value is refused everywhere, and 
 | Send a message | A request key on the message row. The digest covers recipient, text, reply, attachments and any model change. Core looks for the key **before** it checks uploads or the current model, so consumed uploads or a later change cannot turn a retry into an error or a second wake. |
 | An agent's `bash` or `send_message` | The key is the agent, turn and tool call |
 | Upload a file | No key needed. An unused upload has no effect and expires after 24 hours. A message claims its uploads in its own transaction. |
-| Edit settings | The revision being edited. A stale one is refused with the current object. |
+| Edit settings | The revision being edited, in the request. A stale one is refused as a `conflict`, with the current object in `current`. |
 | Pause, resume, archive, remove, mark as read | Repeating it gives the same state. Clients never repeat these automatically. |
 | Webhook | The sender's delivery ID |
 
@@ -148,7 +148,7 @@ Creating it can start a paid Machine, so this first creation uses one fixed key 
 
 - Modules write to it in the same transaction as the change.
 - After a disconnect the client continues from its last number and gets every object that has changed since. The table keeps only the latest change per object, so it stays small and nothing expires.
-- The client then reads the object. Lists carry the number they were read at, so nothing falls between a list and the stream.
+- The client then reads the object. Lists carry the number they were read at, in the header `Projects-Change`, so nothing falls between a list and the stream.
 - A Host going online or offline is known only in memory. Those objects are read again on reconnect, and every 60 seconds while visible.
 
 This is separate from the **project journal** in section 5, which agents and automations see.

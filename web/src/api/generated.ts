@@ -94,15 +94,26 @@ export interface DeleteProject {
   name: string;
 }
 
+/**
+ * EditOwner changes what is set. Revision is the one that the person saw. If it is
+ * not the current one, nothing changes, and Error.Current is the Owner.
+ */
 export interface EditOwner {
+  revision: number;
   /** Up to 100 characters. */
-  name: string;
+  name?: string;
+  avatar?: NewAvatar;
 }
 
-/** EditProject changes what is set. */
+/**
+ * EditProject changes what is set. Revision is the one that the person saw. If it is
+ * not the current one, nothing changes, and Error.Current is the Project.
+ */
 export interface EditProject {
+  revision: number;
   name?: string;
   timezone?: string;
+  avatar?: NewAvatar;
 }
 
 /** Error is the body of every response that is not a success. */
@@ -110,6 +121,11 @@ export interface Error {
   code: ErrorCode;
   /** For people. Decide by the code. */
   message: string;
+  /**
+   * Only with "conflict", when an edit named an old revision: the object as it is
+   * now, in the form that the route answers with after a success.
+   */
+  current?: unknown;
 }
 
 export type ErrorCode = "invalid" | "denied" | "not_found" | "conflict" | "too_large" | "busy" | "offline" | "unavailable" | "timeout" | "internal";
@@ -142,6 +158,8 @@ export interface Owner {
   /** Empty until setup is finished. */
   name: string;
   avatar: Avatar;
+  /** Goes up with every edit. */
+  revision: number;
 }
 
 export interface Project {
@@ -150,6 +168,8 @@ export interface Project {
   /** Such as "Europe/Berlin". Never empty. */
   timezone: string;
   avatar: Avatar;
+  /** Goes up with every edit. */
+  revision: number;
 }
 
 /**
@@ -177,11 +197,9 @@ export interface Status {
 export interface Routes {
   "GET /v1/changes": { key: false; events: Change };
   "GET /v1/owner/avatar/{version}": { key: false };
-  "PUT /v1/owner/avatar": { key: false; request: NewAvatar; response: Owner };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
   "GET /v1/projects/{project}/avatar/{version}": { key: false };
-  "PUT /v1/projects/{project}/avatar": { key: false; request: NewAvatar; response: Project };
   "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };

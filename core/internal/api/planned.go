@@ -12,13 +12,11 @@ import (
 var planned = []string{
 	"GET /v1/owner",
 	"PATCH /v1/owner",
-	"PUT /v1/owner/avatar",
 	"GET /v1/owner/avatar/{version}",
 	"GET /v1/projects",
 	"POST /v1/projects",
 	"PATCH /v1/projects/{project}",
 	"DELETE /v1/projects/{project}",
-	"PUT /v1/projects/{project}/avatar",
 	"GET /v1/projects/{project}/avatar/{version}",
 }
 
