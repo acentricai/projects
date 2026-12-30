@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/acentricai/projects/core/internal/id"
 )
 
 // hintPause is the least time between two hints about the same object.
@@ -54,7 +56,19 @@ func (h *Hints) Take() []Change {
 // Hint says that an object shows something else now, although nothing was stored. Call
 // it after the change. Several hints within a second become one at its end.
 func (l *Log) Hint(kind Kind, id string) {
-	h, c := &l.hints, Change{Kind: kind, ID: id}
+	l.hint(Change{Kind: kind, ID: id})
+}
+
+// HintMember announces an unstored change to a member, naming its project.
+func (l *Log) HintMember(project id.Project, member id.Member) {
+	if member == "" {
+		return
+	}
+	l.hint(Change{Kind: Member, ID: string(member), Project: project})
+}
+
+func (l *Log) hint(c Change) {
+	h := &l.hints
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if _, soon := h.recent[c]; soon {

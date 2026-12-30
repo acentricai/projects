@@ -27,5 +27,5 @@ func (s *Service) EditChild(tx *store.Tx, child Subject, name, cwd *string) erro
 	} else if n == 0 {
 		return problem.Conflict.Errorf("the member already has a subagent of that name")
 	}
-	return s.touch(tx, child.Member)
+	return s.touch(tx, child.Project, child.Member)
 }

@@ -63,7 +63,7 @@ func (s Provisioning) changed(tx *store.Tx, m id.Machine, reason string) error {
 
 func (s Provisioning) touch(tx *store.Tx, who team.Subject) error {
 	return errors.Join(
-		s.Log.Touch(tx, events.Member, string(who.Member)),
+		s.Log.TouchMember(tx, who.Project, who.Member),
 		s.Log.Touch(tx, events.Project, string(who.Project)),
 	)
 }

@@ -106,7 +106,7 @@ func (l *Log) ObserveMachines(ctx context.Context, db *store.DB, sample func(*st
 				next[key] = s
 				prior, seen := previous[key]
 				if !seen || prior != s {
-					if err := l.Touch(tx, Member, string(s.Member)); err != nil {
+					if err := l.TouchMember(tx, s.Project, s.Member); err != nil {
 						return err
 					}
 				}

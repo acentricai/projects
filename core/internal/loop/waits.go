@@ -99,7 +99,7 @@ func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, li
 			return err
 		}
 	}
-	return s.touch(tx, who.Member)
+	return s.touch(tx, who.Project, who.Member)
 }
 
 func moment(ms int64) time.Time {
@@ -157,7 +157,7 @@ func (s *Service) check(ctx context.Context, a id.Agent, slot *slot) error {
 		if _, err := tx.Exec(`UPDATE waits SET due=?, reset=?, attempts=? WHERE agent=?`, next.due, next.reset, next.attempts, a); err != nil {
 			return err
 		}
-		return s.touch(tx, who.Member)
+		return s.touch(tx, who.Project, who.Member)
 	})
 }
 

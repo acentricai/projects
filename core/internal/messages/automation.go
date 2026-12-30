@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -33,5 +32,5 @@ func (s *Service) Wake(tx *store.Tx, to team.Subject, automation id.Automation, 
 	if err = s.loop.Enqueue(tx, to.Agent, in); err != nil {
 		return Message{}, err
 	}
-	return m, s.log.Touch(tx, events.Member, string(m.Member))
+	return m, s.log.TouchMember(tx, m.Project, m.Member)
 }

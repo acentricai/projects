@@ -124,7 +124,7 @@ func (l *Log) Follow(ctx context.Context, db *store.DB, authorize func(*store.Tx
 	}
 	end := time.Now().Add(wait)
 	for {
-		next := l.Next()
+		next := l.NextJournal()
 		var p Page
 		err := db.Read(ctx, func(tx *store.Tx) error {
 			scope, err := authorize(tx)

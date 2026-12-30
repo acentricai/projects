@@ -1,6 +1,7 @@
 package team
 
 import (
+	"database/sql"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -120,7 +121,7 @@ func (s *Service) insertMember(tx *store.Tx, p id.Project, role, by Role, n NewM
 	err = errors.Join(
 		s.log.Record(tx, events.Event{Project: p, Member: m, Type: events.MemberCreated, Data: data}),
 		s.log.Touch(tx, events.Project, string(p)),
-		s.touch(tx, m),
+		s.touch(tx, p, m),
 	)
 	if err != nil {
 		return Subject{}, err
@@ -149,17 +150,22 @@ func (s *Service) CreateSubagent(tx *store.Tx, parent Subject, n NewSubagent) (S
 	if n.Cwd == "" {
 		n.Cwd = parent.Cwd
 	}
-	if err := s.touch(tx, parent.Member); err != nil {
+	if err := s.touch(tx, parent.Project, parent.Member); err != nil {
 		return Subject{}, err
 	}
 	return insertAgent(tx, parent.Member, parent.Agent, n.Name, n.Choice, n.Instructions, n.Cwd)
 }
 
-func (s *Service) touch(tx *store.Tx, m id.Member) error {
-	if _, err := tx.Exec(`UPDATE members SET updated=? WHERE id=?`, now(), m); err != nil {
+func (s *Service) touch(tx *store.Tx, p id.Project, m id.Member) error {
+	if p == "" {
+		err := tx.QueryRow(`UPDATE members SET updated=? WHERE id=? RETURNING project`, now(), m).Scan(&p)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	} else if _, err := tx.Exec(`UPDATE members SET updated=? WHERE id=?`, now(), m); err != nil {
 		return err
 	}
-	return s.log.Touch(tx, events.Member, string(m))
+	return s.log.TouchMember(tx, p, m)
 }
 
 var errSubagentName = problem.Invalid.Errorf("use a unique name starting with a letter, up to 64 letters, digits, - and _; not ag-…, parent, human, manager or self")

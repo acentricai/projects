@@ -141,7 +141,7 @@ func (l *Log) Record(tx *store.Tx, e Event) error {
 			return err
 		}
 	}
-	tx.AfterCommit(l.wake)
+	tx.AfterCommit(l.wakeJournal)
 	return nil
 }
 

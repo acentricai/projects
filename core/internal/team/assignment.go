@@ -152,5 +152,5 @@ func (s *Service) SetArchived(tx *store.Tx, a id.Agent, archived bool) error {
 	if err != nil {
 		return err
 	}
-	return s.touch(tx, who.Member)
+	return s.touch(tx, who.Project, who.Member)
 }

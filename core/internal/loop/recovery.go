@@ -50,7 +50,7 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 	if err != nil {
 		return err
 	}
-	s.show(slot, t.Member) // Also for a subagent, because it may be stuck afterwards.
+	s.show(slot, t.Project, t.Member) // Also for a subagent, because it may be stuck afterwards.
 	probe, cancel := context.WithTimeout(ctx, probeTime)
 	defer cancel()
 	failure := s.accounts.WithRecovery(probe, t.choice.Account, t.session, func(ctx context.Context, session accounts.Repair) error {
@@ -77,7 +77,7 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 		}
 		_, err := tx.Exec(`INSERT INTO repairs(run, due, attempts) VALUES(?, ?, ?) ON CONFLICT(run) DO UPDATE SET due=excluded.due, attempts=excluded.attempts`,
 			run, time.Now().Add(backoff(failureDelay, attempts)).UnixMilli(), attempts+1)
-		return errors.Join(err, s.touch(tx, t.Member))
+		return errors.Join(err, s.touch(tx, t.Project, t.Member))
 	})
 }
 

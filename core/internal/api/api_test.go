@@ -316,15 +316,22 @@ func TestChanges(t *testing.T) {
 	touch("later")
 	read(b, "later")
 
+	// Member changes and hints carry their project.
+	check(t, db.Write(t.Context(), func(tx *store.Tx) error { return log.TouchMember(tx, "pr-1", "mb-1") }))
+	var scoped api.Change
+	if name := b.next(t, &scoped); name != "" || scoped != (api.Change{Number: 10, Kind: api.ObjectMember, ID: "mb-1", Project: "pr-1"}) {
+		t.Fatalf("got %q %+v", name, scoped)
+	}
+
 	// What is not stored comes without a new number, and the next change still has one.
-	log.Hint(events.Member, "phase")
+	log.HintMember("pr-1", "phase")
 	var hint api.Change
-	if name := b.next(t, &hint); name != "" || hint != (api.Change{Number: 9, Kind: api.ObjectMember, ID: "phase"}) {
+	if name := b.next(t, &hint); name != "" || hint != (api.Change{Number: 10, Kind: api.ObjectMember, ID: "phase", Project: "pr-1"}) {
 		t.Fatalf("got %q %+v", name, hint)
 	}
 
 	// A client that knows a number this database never gave must start over.
-	if c := connect(t, client, "1000"); c.start != 9 {
+	if c := connect(t, client, "1000"); c.start != 10 {
 		t.Fatal("started at", c.start)
 	}
 	if code, _ := get(t, client, "GET", "/v1/changes?after=x"); code != 400 {
@@ -337,5 +344,5 @@ func TestChanges(t *testing.T) {
 		many = append(many, fmt.Sprintf("m%d", i))
 	}
 	touch(many...)
-	read(connect(t, client, "9"), many...)
+	read(connect(t, client, "10"), many...)
 }

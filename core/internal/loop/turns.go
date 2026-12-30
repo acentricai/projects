@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
-	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
@@ -31,15 +30,15 @@ func (t turn) operation() accounts.Operation {
 	return accounts.Operation{Choice: t.choice, Session: t.session, Run: t.run}
 }
 
-func (s *Service) touch(tx *store.Tx, m id.Member) error {
+func (s *Service) touch(tx *store.Tx, p id.Project, m id.Member) error {
 	tx.AfterCommit(s.signal)
-	return s.log.Touch(tx, events.Member, string(m))
+	return s.log.TouchMember(tx, p, m)
 }
 
 // work records that an agent is busy, which is while its turn is active. A turn
 // that is being recovered is not work, because it can wait for a person.
 func (s *Service) work(tx *store.Tx, who team.Subject, busy bool) error {
-	return errors.Join(s.log.SetWork(tx, who.Project, who.Member, "loop:"+string(who.Agent), busy), s.touch(tx, who.Member))
+	return errors.Join(s.log.SetWork(tx, who.Project, who.Member, "loop:"+string(who.Agent), busy), s.touch(tx, who.Project, who.Member))
 }
 
 // begin stores a turn with its first message before the provider is called. Every
@@ -415,7 +414,7 @@ func (s *Service) rollback(tx *store.Tx, t turn, found map[string]Evidence) erro
 		return err
 	}
 	s.end(tx, t)
-	return s.touch(tx, t.Member)
+	return s.touch(tx, t.Project, t.Member)
 }
 
 func (s *Service) end(tx *store.Tx, t turn) {

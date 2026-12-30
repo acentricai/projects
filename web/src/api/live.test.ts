@@ -240,3 +240,67 @@ test("does not read what nobody sees", async () => {
   assert.equal(reads.length, 2);
   live.close();
 });
+
+test("coalesces bursts of signals, but reads immediately on subscribe, edit and refresh", async () => {
+  const live = new Live();
+  const { reads, query } = slow();
+  const batched: Query<string> = {
+    ...query,
+    changedBy: ({ kind, project }) => kind === "member" && (!project || project === "pr-1"),
+    coalesce: 200,
+  };
+
+  // Initial subscribe reads immediately.
+  const leave = live.subscribe(batched, () => {});
+  assert.equal(reads.length, 1);
+  reads[0]!.resolve("v1");
+  await settle();
+
+  // Signals for another project are ignored.
+  live.signal({ kind: "member", id: "mb-2", project: "pr-2" });
+  await pass(500);
+  assert.equal(reads.length, 1);
+
+  // A burst for this project (or without a project) becomes one read after the coalesce window.
+  live.signal({ kind: "member", id: "mb-1", project: "pr-1" });
+  await pass(100);
+  live.signal({ kind: "member", id: "mb-3", project: "pr-1" });
+  live.signal({ kind: "member", id: "mb-4" });
+  assert.equal(reads.length, 1);
+  await pass(100);
+  assert.equal(reads.length, 2);
+
+  // Signals arriving during an in-flight read coalesce before starting the follow-up read.
+  live.signal({ kind: "member", id: "mb-1", project: "pr-1" });
+  reads[1]!.resolve("v2");
+  await settle();
+  assert.equal(reads.length, 2);
+  await pass(199);
+  assert.equal(reads.length, 2);
+  await pass(1);
+  assert.equal(reads.length, 3);
+  reads[2]!.resolve("v3");
+  await settle();
+
+  // Explicit refresh and edit bypass a pending coalesce timer.
+  live.signal({ kind: "member", id: "mb-1", project: "pr-1" });
+  live.refresh(batched);
+  assert.equal(reads.length, 4);
+  live.edit(batched, () => "edited");
+  reads[3]!.resolve("stale");
+  await settle();
+  // Edit happened during an in-flight read, so the follow-up read is immediate.
+  assert.equal(reads.length, 5);
+  reads[4]!.resolve("saved");
+  await settle();
+  assert.equal(live.snapshot(batched).value, "saved");
+
+  // Unsubscribing cancels a pending coalesced read; returning reads immediately.
+  live.signal({ kind: "member", id: "mb-1", project: "pr-1" });
+  leave();
+  await pass(500);
+  assert.equal(reads.length, 5);
+  live.subscribe(batched, () => {});
+  assert.equal(reads.length, 6);
+  live.close();
+});

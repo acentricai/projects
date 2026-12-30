@@ -22,7 +22,7 @@ func open(t *testing.T) (*store.DB, *Log) {
 
 func TestJournal(t *testing.T) {
 	db, log := open(t)
-	next := log.Next()
+	next, changes := log.NextJournal(), log.Next()
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
 		return errors.Join(
 			log.Record(tx, Event{Project: "pr-1", Member: "mb-1", Type: MemberCreated, Data: []byte(`{"name":"A"}`)}),
@@ -31,6 +31,11 @@ func TestJournal(t *testing.T) {
 		)
 	}))
 	<-next
+	select {
+	case <-changes:
+		t.Fatal("journal write woke change waiters")
+	default:
+	}
 	var got []Event
 	read := func(after int64) {
 		check(t, db.Read(t.Context(), func(tx *store.Tx) (err error) { got, err = log.Journal(tx, "pr-1", after, 10); return err }))
@@ -96,5 +101,24 @@ func TestChanges(t *testing.T) {
 	}
 	if ids := read(head, 10); ids != "" {
 		t.Fatal(got)
+	}
+
+	// TouchMember records the project, keeps it across bare Touch, and does not wake journal waiters.
+	journal, next := log.NextJournal(), log.Next()
+	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
+		return log.TouchMember(tx, "pr-1", "mb-1")
+	}))
+	<-next
+	select {
+	case <-journal:
+		t.Fatal("change write woke journal waiters")
+	default:
+	}
+	if ids := read(head, 10); ids != "mb-1" || got[0].Project != "pr-1" {
+		t.Fatal(got)
+	}
+	check(t, touch("mb-1"))
+	if ids := read(head-1, 10); ids != "mb-1" || got[0].Project != "pr-1" {
+		t.Fatal("bare touch cleared project:", got)
 	}
 }

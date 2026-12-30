@@ -13,5 +13,5 @@ func (s *Service) DeleteProject(tx *store.Tx, p Project) error {
 	if _, err := tx.Exec(`DELETE FROM projects WHERE id=?`, p.ID); err != nil {
 		return err
 	}
-	return errors.Join(s.touch(tx, p.Manager), s.log.Touch(tx, events.Project, string(p.ID)))
+	return errors.Join(s.log.TouchMember(tx, p.ID, p.Manager), s.log.Touch(tx, events.Project, string(p.ID)))
 }

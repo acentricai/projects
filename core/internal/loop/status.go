@@ -73,7 +73,7 @@ func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem) error {
 			return err
 		}
 	}
-	return s.touch(tx, who.Member)
+	return s.touch(tx, who.Project, who.Member)
 }
 
 // tellParent says that a subagent has stopped. An uncertain turn can lead to the
@@ -112,7 +112,7 @@ func (s *Service) Pause(tx *store.Tx, a id.Agent) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(s.Interrupt(tx, runs), s.touch(tx, who.Member))
+	return errors.Join(s.Interrupt(tx, runs), s.touch(tx, who.Project, who.Member))
 }
 
 // Resume continues an agent at once, whatever stopped it. An uncertain turn is
@@ -122,7 +122,7 @@ func (s *Service) Resume(tx *store.Tx, a id.Agent) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(release(tx, a, true), s.touch(tx, who.Member))
+	return errors.Join(release(tx, a, true), s.touch(tx, who.Project, who.Member))
 }
 
 // release ends a pause and a problem. Only force ends a delay that is still running.
@@ -245,28 +245,28 @@ const (
 
 func (s *Service) setPhase(slot *slot, p Phase) {
 	s.mu.Lock()
-	changed, member := slot.phase != p, slot.member
+	changed, project, member := slot.phase != p, slot.project, slot.member
 	if changed {
 		slot.phase, slot.since = p, time.Now()
 	}
 	s.mu.Unlock()
 	if changed {
-		s.hint(member)
+		s.hint(project, member)
 	}
 }
 
 // show makes the screens of a member follow what is done for an agent.
-func (s *Service) show(slot *slot, m id.Member) {
+func (s *Service) show(slot *slot, p id.Project, m id.Member) {
 	s.mu.Lock()
-	slot.member = m
+	slot.project, slot.member = p, m
 	s.mu.Unlock()
-	s.hint(m)
+	s.hint(p, m)
 }
 
 // hint announces a phase. Phases are only in memory, and change too often to store.
-func (s *Service) hint(m id.Member) {
+func (s *Service) hint(p id.Project, m id.Member) {
 	if m != "" {
-		s.log.Hint(events.Member, string(m))
+		s.log.HintMember(p, m)
 	}
 }
 
