@@ -11,8 +11,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
@@ -88,8 +86,8 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 	if s.providers[kind] == nil {
 		return Account{}, problem.Invalid.Errorf("unknown provider %q", kind)
 	}
-	if name == "" || len(name) > 160 || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
-		return Account{}, problem.Invalid.Errorf("an account needs a name of up to 160 bytes")
+	if err := validName(name); err != nil {
+		return Account{}, err
 	}
 	if !filepath.IsAbs(home) {
 		return Account{}, errProfile

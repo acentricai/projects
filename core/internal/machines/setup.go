@@ -113,6 +113,14 @@ func (s *Service) runSetup(r record) {
 	if s.life.Err() != nil {
 		return
 	}
+	if err != nil {
+		// A failed observation is not a failed script. If dispatch committed,
+		// the next pass must rejoin that command, not authorize a fresh retry.
+		current, readErr := s.read(s.life, r.ID)
+		if readErr != nil || current.Setup.Command != "" {
+			return
+		}
+	}
 	if cmd.Result != nil {
 		r.Setup.ExitCode = cmd.Result.ExitCode
 	}
