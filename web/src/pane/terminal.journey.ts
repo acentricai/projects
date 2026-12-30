@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { WebSocketRoute } from "playwright-core";
-import { button, desktop, journeys, phone, shot } from "../../journeys/browser.ts";
+import { button, desktop, intercept, journeys, phone, shot } from "../../journeys/browser.ts";
 import { fakeProject } from "../../journeys/fake.ts";
 import { fakeChat } from "../../journeys/chat.ts";
 import type { Terminal, TerminalOpen, TerminalResize } from "../api/generated.ts";
@@ -170,9 +170,9 @@ test("prefers previous, then free; never takes over or reconnects automatically"
 test("a sleeping Machine can take longer than 30s to open; a gone shell closes its tab", async (t) => {
   const { p, opened, peers, focused } = await workspace(t);
   await p.clock.install();
-  await p.route(`**${manager}/terminals`, (r) => r.fulfill({
+  await intercept(p, "GET", `**${manager}/terminals`, (r) => r.fulfill({
     status: 503, json: { code: "busy", message: "The project is still starting." },
-  }), { times: 1 });
+  }));
   await p.keyboard.press("Control+j");
   await p.getByText("The project is still starting.").waitFor();
   assert.equal(peers.length, 0);
@@ -186,7 +186,7 @@ test("a sleeping Machine can take longer than 30s to open; a gone shell closes i
   const timedOut = await opened(1);
   await p.clock.fastForward(91_000);
   await button(p, "Reconnect").click();
-  assert.ok(timedOut.closed);
+  await t.waitFor(() => assert.ok(timedOut.closed));
   const awake = await opened(2);
   awake.ready("awake");
   await focused();

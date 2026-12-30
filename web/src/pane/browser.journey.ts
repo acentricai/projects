@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { button, desktop, journeys, phone, shot } from "../../journeys/browser.ts";
+import { button, desktop, intercept, journeys, phone, shot } from "../../journeys/browser.ts";
 import { fakeProject } from "../../journeys/fake.ts";
 import { fakeChat } from "../../journeys/chat.ts";
 
@@ -131,9 +131,9 @@ test("phone: refuses unsafe input and loads the requested path only after a succ
   await visit(page, "https://127.0.0.1:8080");
   await page.getByText("Enter a localhost port or HTTPS address.").first().waitFor();
   await button(page, "Dismiss").click();
-  await page.route("**" + manager + "/previews", (route) => route.fulfill({
+  await intercept(page, "POST", "**" + manager + "/previews", (route) => route.fulfill({
     status: 503, json: { code: "unavailable" },
-  }), { times: 1 });
+  }));
   const path = "//other.example/path%2Fname?x=3#part";
   await visit(page, "8080" + path);
   await page.getByText(/^Previews are unavailable/).waitFor();
