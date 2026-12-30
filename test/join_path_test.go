@@ -88,7 +88,7 @@ func TestSmoke(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
 	l.script(t, fmt.Sprintf(`[{"when":"begin","steps":[
- {"calls":[{"id":"shell","name":"bash","arguments":{"cwd":%q,"timeout":12,"wait":10,"command":"set -e; tools message send human --idempotency-key ready running; until test -f release; do sleep .02; done; echo completed"}}]},
+ {"calls":[{"id":"shell","name":"bash","arguments":{"cwd":%q,"timeout":12,"wait":10,"command":"set -e; tools message send human --idempotency-key ready running; until test -f release; do sleep .02; done; printf 'completed-%%s' on-host"}}]},
  {"steer":true},
  {"calls":[{"id":"reply","name":"send_message","arguments":{"to":"human","content":"sent after steer"}}]},
  {"finish":"Done"}]}]`, l.dir))
@@ -108,7 +108,7 @@ func TestSmoke(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if !strings.Contains(string(raw), `"kind":"steer_message"`) || !strings.Contains(string(raw), "completed") || all[len(all)-1].Outcome != "committed" {
+		if !strings.Contains(string(raw), `"kind":"steer_message"`) || !strings.Contains(string(raw), "completed-on-host") || all[len(all)-1].Outcome != "committed" {
 			return errors.New("steer, completion or commit missing from transcript")
 		}
 		return nil

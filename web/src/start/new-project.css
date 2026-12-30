@@ -1,0 +1,117 @@
+.new-project .ade-welcome {
+  position: relative;
+  padding-top: 68px;
+}
+.new-project .welcome-mark .avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  animation: none;
+}
+.new-project .ade-welcome h1 {
+  max-width: min(100%, 620px);
+  overflow-wrap: anywhere;
+  margin-top: 24px;
+}
+.new-project .welcome-form {
+  margin-top: 32px;
+}
+.new-project .avatar-picker {
+  margin-top: 20px;
+  width: 100%;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.new-project .avatar-options {
+  gap: 9px;
+}
+.new-project .avatar-picker .ade-btn {
+  height: 32px;
+}
+.new-project:not([data-step="1"]) .welcome-form {
+  max-width: 520px;
+}
+.setup-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  container-type: inline-size;
+}
+.setup-fields .settings-field {
+  width: min(57%, 294px);
+}
+.setup-accounts,
+.setup-models {
+  overflow: clip;
+}
+.setup-account + .setup-account {
+  border-top: var(--stroke);
+}
+.setup-account > button.grow {
+  padding: 12px 16px;
+  text-align: left;
+  gap: 12px;
+  outline-offset: -2px;
+}
+.setup-account > button.grow:hover {
+  background: var(--active);
+}
+.setup-account > .ade-btn {
+  margin-right: 12px;
+}
+.setup-account svg,
+.setup-account img {
+  flex: none;
+}
+.setup-identity {
+  padding: 14px 16px;
+  overflow-wrap: anywhere;
+}
+.setup-note {
+  font-size: 13px;
+  line-height: 20px;
+  align-items: flex-start;
+  padding-inline: 2px;
+}
+.setup-note svg.lucide {
+  margin-top: 2px;
+  color: var(--muted);
+  width: 15px;
+}
+.new-project [role="alert"] {
+  margin-top: 14px;
+}
+.setup-progress {
+  position: absolute;
+  top: 32px;
+  gap: 5px;
+}
+.setup-progress span {
+  width: 28px;
+  height: 3px;
+  border-radius: 3px;
+  background: var(--key);
+}
+.setup-progress span[data-active] {
+  background: var(--secondary);
+}
+@container (width < 490px) {
+  .setup-fields .settings-field {
+    width: 100%;
+  }
+  .setup-account > button.grow {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+  .setup-account .account-count {
+    font-size: 12px;
+  }
+}
+.setup-models[data-controls] .model-static {
+  padding-left: 0;
+}
+.setup-models[data-controls] .model-controls {
+  padding-top: 12px;
+}

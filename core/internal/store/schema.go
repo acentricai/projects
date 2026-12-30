@@ -17,7 +17,8 @@ var files embed.FS
 var own = Schema{Module: "store", Files: files}
 
 // Schema holds the tables of one module as schema/001.sql, schema/002.sql and so
-// on. Each file is applied once.
+// on. Each file is applied once. Don't use deferred constraints: they fail at the
+// commit, which other writes share.
 type Schema struct {
 	Module string
 	Files  fs.FS
