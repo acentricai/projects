@@ -217,3 +217,12 @@ func Lifecycle(t *testing.T, open func() Provider, r adapter.Request) {
 		})
 	}
 }
+
+// CheckWorkerLoss checks the scope reported by an adapter's process-death
+// fixture. The adapter still owns how to stop its worker, and how to recover.
+func CheckWorkerLoss(t *testing.T, err error, runtimeLost bool) {
+	t.Helper()
+	if !errors.Is(err, provider.ErrWorkerLost) || errors.Is(err, provider.ErrRuntimeLost) != runtimeLost {
+		t.Fatalf("want worker loss with runtime lost = %t, got %v", runtimeLost, err)
+	}
+}

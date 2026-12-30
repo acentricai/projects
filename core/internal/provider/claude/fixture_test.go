@@ -456,7 +456,9 @@ func TestWorkerCrash(t *testing.T) {
 		<-ctx.Done()
 		return provider.ToolResult{}, ctx.Err()
 	}}
-	if _, err := p.Run(t.Context(), req, h); !errors.Is(err, ErrWorkerLost) {
+	_, err := p.Run(t.Context(), req, h)
+	adaptertest.CheckWorkerLoss(t, err, false)
+	if !errors.Is(err, ErrWorkerLost) {
 		t.Fatal(err)
 	}
 	p.Close()

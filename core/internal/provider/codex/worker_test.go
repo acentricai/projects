@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 )
 
 func currentServer(p *testProvider) *server {
@@ -210,7 +211,9 @@ func TestWorkerReplacement(t *testing.T) {
 		t.Fatal(p.Stats())
 	}
 	resume()
-	if err := <-done; !errors.Is(err, provider.ErrWorkerLost) || !errors.Is(err, provider.ErrSessionLost) {
+	err := <-done
+	adaptertest.CheckWorkerLoss(t, err, false)
+	if !errors.Is(err, provider.ErrSessionLost) {
 		t.Fatal(err)
 	}
 	if _, err := p.Run(ctx, req, h); !errors.Is(err, provider.ErrSessionLost) {
