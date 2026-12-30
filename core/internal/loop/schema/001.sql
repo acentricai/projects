@@ -19,11 +19,13 @@ CREATE TABLE turns (
  reasoning TEXT NOT NULL,
  persistent INTEGER NOT NULL,
  state TEXT NOT NULL CHECK (state IN ('active', 'uncertain', 'committed', 'adopted', 'rolled_back')),
- final INTEGER -- The sequence of the last message of a finished turn.
+ final INTEGER, -- The sequence of the last message of a finished turn.
+ abandoned INTEGER NOT NULL DEFAULT 0 -- Rolled back only here. Its session may contain it, and is not used again.
 ) STRICT;
 -- A query uses this index only if it has the same words: state IN (…).
 CREATE UNIQUE INDEX turns_unfinished ON turns (agent) WHERE state IN ('active', 'uncertain');
 CREATE INDEX turns_agent ON turns (agent, number);
+CREATE INDEX turns_abandoned ON turns (session) WHERE abandoned=1;
 
 -- What was delivered to an agent, in the order of arrival. Several inputs can go
 -- to the provider as one message, which has the key of the first one: the head.
