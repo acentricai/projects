@@ -17,7 +17,8 @@ import (
 func (l *lab) stopped(t *testing.T) {
 	t.Helper()
 	// The stop must be the one inside Core, not a timeout or a startup error.
-	expired := time.AfterFunc(15*time.Second, func() { _ = l.core.Process.Signal(syscall.SIGTERM) })
+	proc := l.core.Process
+	expired := time.AfterFunc(15*time.Second, func() { _ = proc.Signal(syscall.SIGTERM) })
 	defer expired.Stop()
 	err := l.core.Wait()
 	if l.core.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
@@ -194,17 +195,17 @@ func TestNativeLostAck(t *testing.T) {
 		{"commands/start/before-claim", "", "action may already have run"},
 		{"commands/start/after-claim", "lost", "Outcome unknown"},
 		{"commands/dispatch/before-send", "lost", "Outcome unknown"},
-		{"commands/dispatch/after-send", "exited", "completed-on-host"},
-		{"commands/observe/before-wait", "exited", "completed-on-host"},
-		{"commands/observe/after-wait", "exited", "completed-on-host"},
-		{"commands/deliver/before-commit", "exited", "completed-on-host"},
-		{"commands/deliver/after-commit", "exited", "completed-on-host"},
+		{"commands/dispatch/after-send", "exited", "completed-�on-host"},
+		{"commands/observe/before-wait", "exited", "completed-�on-host"},
+		{"commands/observe/after-wait", "exited", "completed-�on-host"},
+		{"commands/deliver/before-commit", "exited", "completed-�on-host"},
+		{"commands/deliver/after-commit", "exited", "completed-�on-host"},
 	} {
 		t.Run(tc.point, func(t *testing.T) {
 			t.Parallel()
 			l := newLab(t)
-			// The key phrase cannot occur verbatim in prior tool arguments.
-			l.script(t, fmt.Sprintf(`[{"steps":[{"calls":[{"id":"work","name":"bash","arguments":{"command":"echo launch >> marker; until test -f release; do sleep .02; done; echo completed-\"on-host\"","cwd":%q,"wait":0,"timeout":25}}]}]}]`, l.dir), "-stop-at", tc.point)
+			// NUL is legal on stdout but must not poison the input queue.
+			l.script(t, fmt.Sprintf(`[{"steps":[{"calls":[{"id":"work","name":"bash","arguments":{"command":"echo launch >> marker; until test -f release; do sleep .02; done; printf 'completed-\\000on-host\\n' ","cwd":%q,"wait":0,"timeout":25}}]}]}]`, l.dir), "-stop-at", tc.point)
 			m := l.attach(t, l.install(t))
 			path := l.create(t, m)
 			_ = l.request(t, "POST", path+"/messages", "initial", api.SendMessage{Content: "start"}, nil)
