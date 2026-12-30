@@ -11,13 +11,6 @@ import (
 // with both. The list must be empty before the first real installation.
 var planned = []string{
 	"DELETE /v1/accounts/{account}",
-	"GET /v1/accounts/{account}/models",
-	"GET /v1/accounts/{account}/models/{model}",
-	"GET /v1/projects/{project}/accounts",
-	"GET /v1/projects/{project}/accounts/{account}/models",
-	"GET /v1/projects/{project}/accounts/{account}/models/{model}",
-	"POST /v1/accounts/{account}/models/preview",
-	"POST /v1/accounts/{account}/models/validate",
 	"GET /v1/accounts/{account}/limits",
 	"POST /v1/accounts/{account}/limits/preview",
 	"GET /v1/accounts/{account}/usage",
