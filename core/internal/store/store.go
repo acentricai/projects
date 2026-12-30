@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -39,7 +40,7 @@ var (
 type DB struct {
 	write, read *sql.DB
 	lock        *os.File
-	turn        chan struct{} // Holds one value while a write runs. Waiting is first come, first served.
+	turn        chan *batch // Whoever takes its one value may write. Waiting is first come, first served.
 	waiting     atomic.Int32
 	closed      chan struct{}
 	close       func() error
@@ -55,7 +56,8 @@ func Open(ctx context.Context, dir string, schemas ...Schema) (_ *DB, err error)
 	if info, err := os.Lstat(dir); err != nil || !info.IsDir() || !private(info) {
 		return nil, errors.New("the state directory must exist and be private to its owner")
 	}
-	d := &DB{turn: make(chan struct{}, 1), closed: make(chan struct{})}
+	d := &DB{turn: make(chan *batch, 1), closed: make(chan struct{})}
+	d.turn <- nil
 	d.close = sync.OnceValue(d.shut)
 	defer func() {
 		if err != nil {
@@ -120,7 +122,10 @@ func (d *DB) Close() error { return d.close() }
 
 func (d *DB) shut() error {
 	close(d.closed)
-	d.turn <- struct{}{} // Never given back.
+	for b := <-d.turn; b != nil; b = <-d.turn {
+		d.commit(b)
+	}
+	// The turn is never given back.
 	var errs []error
 	for _, db := range []*sql.DB{d.read, d.write} {
 		if db != nil {
@@ -139,18 +144,22 @@ func (d *DB) shut() error {
 // the waiting. Once fn has started it finishes, and when Write returns, fn has
 // finished or will never run. Inside fn, use only tx. Calling Write again, or
 // anything slow, holds up all of Core.
+//
+// Writes that wait at the same moment share one commit, because the disk needs
+// longer for a commit than most writes for everything else. Each still succeeds or
+// fails alone, and Write returns only after the commit.
 func (d *DB) Write(ctx context.Context, fn func(*Tx) error) error {
 	if d.waiting.Add(1) > maxWaiting {
 		d.waiting.Add(-1)
 		return errBusy
 	}
-	err := d.acquire(ctx)
+	b, err := d.acquire(ctx)
 	d.waiting.Add(-1)
 	if err != nil {
 		return err
 	}
 	tx := &Tx{ctx: context.WithoutCancel(ctx), write: true}
-	if err := d.transact(tx, fn); err != nil {
+	if err := d.transact(b, tx, fn); err != nil {
 		return err
 	}
 	for _, wake := range tx.wakes {
@@ -159,46 +168,115 @@ func (d *DB) Write(ctx context.Context, fn func(*Tx) error) error {
 	return nil
 }
 
-func (d *DB) acquire(ctx context.Context) error {
+func (d *DB) acquire(ctx context.Context) (*batch, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	select {
 	case <-d.closed:
-		return ErrClosed
+		return nil, ErrClosed
 	default:
 	}
 	select {
-	case d.turn <- struct{}{}:
-		return nil
+	case b := <-d.turn:
+		return b, nil
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	case <-d.closed:
-		return ErrClosed
+		return nil, ErrClosed
 	}
 }
 
-func (d *DB) transact(tx *Tx, fn func(*Tx) error) (err error) {
-	defer func() { <-d.turn }()
+// batch is a transaction that several writes share. Only whoever has the turn may
+// use it. The others wait for done.
+type batch struct {
+	tx   *sql.Tx
+	keep bool          // At least one write succeeded.
+	err  error         // Nothing of the batch was saved.
+	done chan struct{} // Closed when it is known how the batch ended.
+}
+
+// transact runs fn in the batch that came with the turn, or in a new one, and
+// returns when that batch has ended.
+func (d *DB) transact(b *batch, tx *Tx, fn func(*Tx) error) (err error) {
+	if b == nil {
+		b = &batch{done: make(chan struct{})}
+		if b.tx, err = d.write.BeginTx(context.Background(), nil); err != nil {
+			d.turn <- nil
+			return err
+		}
+	}
+	defer func() { // Also when fn panics.
+		d.end(b)
+		err = cmp.Or(b.err, err)
+	}()
+	tx.tx = b.tx
+	return b.run(tx, fn)
+}
+
+// run undoes what fn did unless it succeeds, without touching the other writes.
+func (b *batch) run(tx *Tx, fn func(*Tx) error) (err error) {
 	defer logSlow(time.Now())
-	if tx.tx, err = d.write.BeginTx(tx.ctx, nil); err != nil {
+	if _, err := b.tx.Exec(`SAVEPOINT write`); err != nil {
+		b.err = err
 		return err
 	}
-	defer tx.tx.Rollback() // Also when fn panics. Does nothing after a commit.
+	finish := `ROLLBACK TO write; RELEASE write`
+	defer func() {
+		// This fails if SQLite has given up the whole transaction, for example because
+		// the disk is full.
+		if _, failed := b.tx.Exec(finish); failed != nil {
+			b.err = errors.Join(err, failed)
+		}
+	}()
 	if err := watched(tx, fn); err != nil {
 		return err
 	}
-	fault.Point("store/write/before-commit")
-	if err := tx.tx.Commit(); err != nil {
-		return err
-	}
-	fault.Point("store/write/after-commit")
+	finish = `RELEASE write`
+	b.keep = true
 	return nil
+}
+
+// end passes the turn on and waits for the end of the batch. Everyone who is
+// already waiting for the turn goes first and joins the batch. Then the turn comes
+// back to one of its writers, who commits for all.
+func (d *DB) end(b *batch) {
+	if b.err != nil {
+		d.commit(b)
+		return
+	}
+	d.turn <- b
+	select {
+	case <-b.done:
+	case next := <-d.turn:
+		if next == b {
+			d.commit(b)
+		} else {
+			d.turn <- next // Somebody else has committed b meanwhile.
+		}
+	}
+}
+
+// commit ends a batch and passes the turn on. Only whoever has the turn calls it.
+func (d *DB) commit(b *batch) {
+	start := time.Now()
+	if b.err == nil && b.keep {
+		fault.Point("store/write/before-commit")
+		if b.err = b.tx.Commit(); b.err == nil {
+			fault.Point("store/write/after-commit")
+		}
+	}
+	_ = b.tx.Rollback() // Does nothing after a commit.
+	if took := time.Since(start); took > slowWrite {
+		slog.Warn("slow database commit", "took", took.Round(time.Millisecond))
+	}
+	close(b.done)
+	d.turn <- nil
 }
 
 func logSlow(start time.Time) {
 	if took := time.Since(start); took > slowWrite {
-		_, file, line, _ := runtime.Caller(3) // Whoever called Write.
+		_, file, line, _ := runtime.Caller(4) // Whoever called Write.
 		slog.Warn("slow database write", "took", took.Round(time.Millisecond), "from", fmt.Sprintf("%s:%d", file, line))
 	}
 }
