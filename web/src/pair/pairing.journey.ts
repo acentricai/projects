@@ -161,6 +161,23 @@ test("logs out only this browser", async () => {
   assert.deepEqual(fake.devices().map((d) => d.name), ["Other"]);
 });
 
+test("signs out only this browser from the account settings", async () => {
+  const fake = await start();
+  const p = await paired(fake);
+  const other = await paired(fake, { name: "Other" });
+  await button(p, "Profile, Test User").click();
+  await p.getByRole("menuitem", { name: "Settings" }).click();
+  const settings = p.getByRole("dialog", { name: "Account settings" });
+  await settings.waitFor();
+  await shot(p, "account-settings");
+  assert.ok(await settings.evaluate((el) => el === document.activeElement));
+  await settings.getByRole("button", { name: "Sign out", exact: true }).click();
+  await heading(p, "Welcome back");
+  assert.equal(new URL(p.url()).pathname, "/pair");
+  await shown(other);
+  assert.deepEqual(fake.devices().map((d) => d.name), ["Other"]);
+});
+
 test("says so when logging out fails", async () => {
   const fake = await start();
   const p = await paired(fake);

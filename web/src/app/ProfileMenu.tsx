@@ -1,32 +1,16 @@
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import { ChevronsUpDown, LogOut, Settings } from "lucide-react";
-import { useState, type Ref } from "react";
-import { CallError } from "../api/client.ts";
-import { logout } from "../api/session.ts";
+import type { Ref } from "react";
 import { useLive } from "../api/useLive.ts";
 import { owner } from "../data/owner.ts";
-import { Avatar, useToast } from "../ui/index.ts";
+import { Avatar } from "../ui/index.ts";
 
-type Props = { ref: Ref<HTMLButtonElement>; openSettings: () => void; onExit: () => void };
+type Props = { ref: Ref<HTMLButtonElement>; openSettings: () => void; leaving: boolean; leave: () => void };
 
 /** The owner, their settings and Logout, at the bottom of the sidebar. */
-export function ProfileMenu({ ref, openSettings, onExit }: Props) {
+export function ProfileMenu({ ref, openSettings, leaving, leave }: Props) {
   const { value } = useLive(owner);
   const name = value?.name ?? "Profile";
-  const notify = useToast();
-  const [leaving, setLeaving] = useState(false);
-
-  async function leave() {
-    setLeaving(true);
-    try {
-      await logout();
-      onExit();
-    } catch (error) {
-      if (error instanceof CallError && error.code === "signed_out") return;
-      setLeaving(false);
-      notify("Couldn’t log out. Try again.", true);
-    }
-  }
 
   return (
     <div className="sidebar-footer">
@@ -44,7 +28,7 @@ export function ProfileMenu({ ref, openSettings, onExit }: Props) {
                 <Settings aria-hidden="true" />
                 Settings
               </Menu.Item>
-              <Menu.Item className="sidebar-item" onSelect={() => void leave()}>
+              <Menu.Item className="sidebar-item" onSelect={leave}>
                 <LogOut aria-hidden="true" />
                 Logout
               </Menu.Item>

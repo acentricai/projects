@@ -14,6 +14,7 @@ import { ProjectMenu } from "./ProjectMenu.tsx";
 import { navigate, parseRoute, replaceRoute, usePath, type Route } from "./route.ts";
 import { currentProject, rememberProject, useRememberedProject } from "./selection.ts";
 import { SettingsTabs } from "./SettingsTabs.tsx";
+import { useLogout } from "./useLogout.ts";
 
 const narrow = window.matchMedia("(max-width: 700px)");
 
@@ -36,6 +37,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
   const [desktopOpen, setDesktopOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const { leaving, leave } = useLogout(onExit);
   const sidebarOpen = mobile ? drawerOpen : desktopOpen;
   const toggle = useRef<HTMLButtonElement>(null);
   const profile = useRef<HTMLButtonElement>(null);
@@ -86,7 +88,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
           <Sidebar key={current.id} project={current} route={route} visible={sidebarOpen} open={open} />
         )}
         {settings && <SettingsTabs page={current && route.page} open={open} />}
-        <ProfileMenu ref={profile} openSettings={() => setAccountOpen(true)} onExit={onExit} />
+        <ProfileMenu ref={profile} openSettings={() => setAccountOpen(true)} leaving={leaving} leave={leave} />
       </aside>
       <main aria-label={settings ? "Project Settings" : "Workspace"}>
         <div className="workspace-center">
@@ -117,7 +119,8 @@ export function Frame({ onExit }: { onExit: () => void }) {
         open={accountOpen}
         onOpenChange={setAccountOpen}
         onCloseFocus={() => (profile.current ?? toggle.current)?.focus({ preventScroll: true })}
-        onExit={onExit}
+        signingOut={leaving}
+        signOut={leave}
       />
     </div>
   );
