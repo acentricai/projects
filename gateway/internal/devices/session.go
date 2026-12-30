@@ -28,12 +28,22 @@ type Session struct {
 
 // Enter checks the token of a request. Call Leave when the request has ended.
 func (d *Devices) Enter(ctx context.Context, token string) (*Session, error) {
+	return d.enter(ctx, true, `token=?`, digest(token))
+}
+
+// EnterDevice is for a request that was let in otherwise, on behalf of a device. It
+// does not count as a use of the device.
+func (d *Devices) EnterDevice(ctx context.Context, id string) (*Session, error) {
+	return d.enter(ctx, false, `id=?`, id)
+}
+
+func (d *Devices) enter(ctx context.Context, use bool, which string, arg any) (*Session, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
 	s := &Session{devices: d}
 	v := &s.Device
-	err := d.db.QueryRow(`SELECT id, name, created, last_used FROM devices WHERE token=? AND last_used>?`, digest(token), idleSince(now)).
+	err := d.db.QueryRow(`SELECT id, name, created, last_used FROM devices WHERE `+which+` AND last_used>?`, arg, idleSince(now)).
 		Scan(&v.ID, &v.Name, &v.Created, &v.LastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSignedOut
@@ -41,7 +51,7 @@ func (d *Devices) Enter(ctx context.Context, token string) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v.LastUsed <= now.Add(-touchEvery).UnixMilli() {
+	if use && v.LastUsed <= now.Add(-touchEvery).UnixMilli() {
 		v.LastUsed = now.UnixMilli()
 		if _, err := d.db.Exec(`UPDATE devices SET last_used=? WHERE id=?`, v.LastUsed, v.ID); err != nil {
 			return nil, err

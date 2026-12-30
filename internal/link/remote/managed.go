@@ -12,12 +12,13 @@ import (
 // Read Status again after it closes. Generation increases when a different
 // session becomes active, including after reconnecting on the same route.
 type Status struct {
-	Info         m.Info
-	Generation   uint64
-	PendingStops int
-	StorageError error
-	LastError    error // Most recent connection failure while offline.
-	Changed      <-chan struct{}
+	Info                     m.Info
+	TimedOut, ProcessBlocked bool
+	Generation               uint64
+	PendingStops             int
+	StorageError             error
+	LastError                error // Most recent connection failure while offline.
+	Changed                  <-chan struct{}
 }
 
 // ManagedMachine implements Machine across session changes. Operations stay
@@ -163,16 +164,19 @@ func (h *ManagedMachine) install(c *Client) bool {
 	h.selected = c
 	h.status.Info = c.Info()
 	h.status.LastError = nil
+	h.status.TimedOut, h.status.ProcessBlocked = false, false
 	h.status.Generation++
 	h.notifyLocked()
 	h.workers.Go(func() {
-		h.monitor(c)
-		c.Close()
+		timeout := h.monitor(c)
 		h.mu.Lock()
-		defer h.mu.Unlock()
 		if h.selected == c {
+			h.status.TimedOut = timeout
+			h.status.ProcessBlocked = false
 			h.offlineLocked(m.ErrOffline)
 		}
+		h.mu.Unlock()
+		c.Close()
 	})
 	return true
 }

@@ -7,11 +7,15 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
@@ -187,5 +191,71 @@ func TestDeliveryRollbackAndOrdering(t *testing.T) {
 	}
 	if attempts.Load() != 3 {
 		t.Fatal("lost or repeated notice")
+	}
+}
+
+type machinePair map[id.Host]*linktest.Machine
+
+func (r machinePair) Ready(h id.Host) (int64, bool)           { return 1, r[h].Info().Online }
+func (r machinePair) Machine(h id.Host) (link.Machine, error) { return r[h], nil }
+
+func TestUnansweredDispatchIsolated(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	stalled := &linktest.Machine{}
+	stalled.AfterStart = func(ctx context.Context, _ link.CommandID) error {
+		close(entered)
+		select {
+		case <-ctx.Done():
+		case <-release:
+		}
+		stalled.SetOnline(false)
+		return context.DeadlineExceeded
+	}
+	normal := &linktest.Machine{}
+	db := storetest.Open(t, events.Schema, machines.Schema, Schema)
+	ms := machines.New(db, events.New(), machinePair{"stalled": stalled, "normal": normal})
+	var a, b id.Machine
+	ctx, cancel := context.WithCancel(t.Context())
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		var err error
+		if a, err = ms.Attach(tx, "stalled"); err != nil {
+			return err
+		}
+		b, err = ms.Attach(tx, "normal")
+		return err
+	}))
+	s := New(db, ms)
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx, Handlers{}) }()
+	defer func() { cancel(); receive(t, done) }()
+	receive(t, s.ready)
+	q := Spec{Machine: a, Kind: Owner, Script: "first", Key: "a"}
+	first := make(chan Status, 1)
+	go func() { st, _ := s.Start(ctx, q, nil); first <- st }()
+	receive(t, entered)
+	other := make(chan Status, 1)
+	go func() {
+		st, _ := s.Start(ctx, Spec{Machine: b, Kind: Owner, Script: "second", Key: "b"}, nil)
+		other <- st
+	}()
+	if st := receive(t, other); st.ID == "" || normal.Starts() != 1 {
+		t.Fatal(st)
+	}
+	close(release)
+	st := receive(t, first)
+	if st.Problem != OutcomeUnknown || !strings.Contains(s.Running(ctx, st).Result.Text, "Do not repeat") {
+		t.Fatal(st)
+	}
+	replay, err := s.Start(ctx, q, nil)
+	check(t, err)
+	if replay.ID != st.ID || stalled.Starts() != 1 {
+		t.Fatal(replay)
+	}
+	stalled.SetOnline(true)
+	stalled.Finish(st.Command.ID, 0, "done")
+	final, err := s.Wait(ctx, st.ID, 5*time.Second)
+	check(t, err)
+	if final.Command.State != link.Exited || final.Problem != "" || stalled.Starts() != 1 {
+		t.Fatal(final)
 	}
 }
