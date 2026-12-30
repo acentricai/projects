@@ -8,7 +8,7 @@ import (
 
 	m "github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/identity"
-	"github.com/acentricai/projects/internal/link/internal/forward"
+	"github.com/acentricai/projects/internal/link/netstream"
 	"github.com/acentricai/projects/internal/link/transport"
 )
 
@@ -181,7 +181,7 @@ func (s *server) dispatch(ctx context.Context, st transport.Stream, q request) e
 		if err := writeValue(st, struct{}{}); err != nil {
 			return err
 		}
-		forward.Bridge(ctx, st, conn)
+		netstream.Bridge(ctx, st, conn)
 		return nil
 	default:
 		return invalid("unknown operation")

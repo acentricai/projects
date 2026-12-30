@@ -47,7 +47,7 @@ func Remove() {}
 		"internal/link/linktest/fake.go":    "package linktest\nimport _ \"github.com/acentricai/projects/internal/link\"",
 		"web/node_modules/x/broken/file.go": "not Go",
 	}
-	for _, m := range []string{"team", "loop", "workflows", "api"} {
+	for _, m := range []string{"team", "loop", "workflows", "api", "provider"} {
 		all["core/internal/"+m+"/doc.go"] = "// Package " + m + "\n//\n// Does: a\n// Owns: b\n// Not here: c\npackage " + m
 	}
 	for name, text := range files {
@@ -87,6 +87,10 @@ func TestRules(t *testing.T) {
 		{"link not allowed", "core/internal/team/x.go", imports("team", "internal/link/remote"), "team may not import"},
 		{"link fake", "core/internal/api/x.go", imports("api", "internal/link/linktest"), "only for tests"},
 		{"test helper in Core", "core/internal/app/x.go", imports("app", "core/internal/fault/faulttest"), "only for tests"},
+		{"crash points in the contract suite", contractSuite + "/x.go", imports("adaptertest", "core/internal/fault/faulttest"), ""},
+		{"crash points in an adapter", "core/internal/provider/claude/x.go", imports("claude", "core/internal/fault/faulttest"), "only for tests"},
+		{"crash points in another helper", "core/internal/provider/othertest/x.go", imports("othertest", "core/internal/fault/faulttest"), "provider may not import"},
+		{"another module in the contract suite", contractSuite + "/x.go", imports("adaptertest", "core/internal/team"), "provider may not import"},
 		{"scripted provider in Core", "core/internal/app/x.go", imports("app", "core/internal/provider/scripted"), "only for tests"},
 		{"second database", "core/internal/team/x.go", "package team\nimport _ \"modernc.org/sqlite\"", "only store opens the database"},
 		{"unknown part", "helpers/x.go", imports("helpers", "core/api"), "not a known part"},

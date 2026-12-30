@@ -5,8 +5,21 @@ root=/opt/projects
 [[ $EUID = 0 && ! -e $root && ! -e /var/lib/projects-core && ! -e /var/lib/projects-gateway ]]
 fail() { echo "$*" >&2; exit 1; }
 
+# Only the first installation needs a copy of the large runtime archives.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$1" "$work/projects.run"
+mkdir "$work/providers"
+echo damaged > "$work/providers/agy.tar.gz"
+if bash "$work/projects.run"; then fail 'Installed a corrupted runtime'; fi
+[[ ! -e $root/current ]]
 bash "$1"
+bash "$work/projects.run"
 release=$(readlink "$root/current")
+(
+    cd "$release/providers/claude"
+    ../node/bin/node --input-type=module -e 'await import("@modelcontextprotocol/sdk/server/index.js"); await import("@anthropic-ai/claude-agent-sdk")'
+)
 assert_running() {
     [[ $(readlink "$root/current") = "$release" ]]
     [[ $(readlink "$root/accepted") = "$release" ]]
@@ -18,6 +31,8 @@ assert_running() {
     bash "$release/manage.sh" healthy
 }
 assert_running
+link=(curl -qsS --unix-socket /var/lib/projects-core/operator.sock -X POST -H 'Projects-Client: deploy-test' -H 'Idempotency-Key: test-link' http://localhost/v1/machine-links)
+[[ $("${link[@]}" -o /dev/null -w '%{http_code}') = 503 ]]
 if runuser -u projects-gateway -g projects-core -- test -w /var/lib/projects-core/operator.sock; then
     fail 'Gateway can open the operator socket'
 fi
@@ -53,3 +68,5 @@ bash "$stage/manage.sh" install --tls-port 18443 projects.example.test
 probe=(curl -ksS --noproxy '*' --max-time 5 --connect-to projects.example.test:443:127.0.0.1:18443 -o /dev/null -w '%{http_code}')
 [[ $("${probe[@]}" https://projects.example.test/pair) = 200 ]]
 [[ $("${probe[@]}" https://projects.example.test/machine/connect) = 403 ]]
+# Check that a Host release resolves and uses the public address. Never print the link.
+"${link[@]}" -f | grep -qF https://projects.example.test/machine/install

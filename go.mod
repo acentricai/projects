@@ -7,6 +7,7 @@ require (
 	github.com/creack/pty v1.1.24
 	github.com/fxamacker/cbor/v2 v2.9.0
 	github.com/libp2p/go-yamux/v5 v5.1.0
+	github.com/robfig/cron/v3 v3.0.1
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	modernc.org/sqlite v1.64.0

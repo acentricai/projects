@@ -33,6 +33,7 @@ go run -mod=readonly ./deploy/host -version "$version" -out "$out/hosts"
     npm run build
 )
 cp -R web/dist "$out/web"
+bash deploy/providers.sh "$work"
 cp deploy/{projects-*.service,Caddyfile,manage.sh} "$out/"
 
 # Caddy is also used on development servers without root or a package manager.
@@ -45,5 +46,6 @@ tar -C "$out" -czf "$work/payload" .
 # The installer checks the compressed payload before it changes any services.
 sed "s/@DIGEST@/$(sha256sum "$work/payload" | cut -d' ' -f1)/" deploy/install.sh > "$work/projects.run"
 cat "$work/payload" >> "$work/projects.run"
-mv "$work/projects.run" dist/
+rm -rf dist/providers
+mv "$work/projects.run" "$work/providers" dist/
 (cd dist && sha256sum projects.run | tee SHA256SUMS)

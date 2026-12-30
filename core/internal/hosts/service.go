@@ -66,6 +66,15 @@ func (s *Service) Start(ctx context.Context, e Endpoints) error {
 	}
 	s.ctx, s.cancel = context.WithCancel(ctx)
 	s.endpoints = e
+	// A lost initial installer cannot be resumed after a Core crash. The
+	// client rolls back locally. Never keep its temporary callback pin.
+	if err := s.db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM hosts WHERE installing IS NOT NULL`)
+		return err
+	}); err != nil {
+		s.cancel()
+		return err
+	}
 	if err := s.sync(); err != nil {
 		s.Close()
 		return err
@@ -161,8 +170,7 @@ func (s *Service) Close() {
 // RevokeMachine operation). There is no separate route or pin to clean up.
 func (s *Service) Revoke(ctx context.Context, host id.Host) error {
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM hosts WHERE id=?`, host)
-		return err
+		return s.Disconnect(tx, host)
 	})
 	if err != nil {
 		return err

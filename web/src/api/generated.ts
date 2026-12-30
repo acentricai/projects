@@ -31,7 +31,7 @@ export interface AccountLogin {
   url?: string;
   user_code?: string;
   expires_at?: string;
-  /** invalid_code (try again), expired or sign_in_failed. */
+  /** invalid_code (try again), expired, runtime_unavailable or sign_in_failed. */
   problem?: string;
 }
 
@@ -49,7 +49,7 @@ export interface AccountSettings {
   login?: AccountLogin;
 }
 
-/** AccountSignIn starts an attempt. Poll GET /v1/accounts for progress. */
+/** AccountSignIn starts an attempt. Read GET /v1/accounts on account changes for progress. */
 export interface AccountSignIn {
   provider: AccountProvider;
   /** Reconnect a signed-out account instead of creating one. */
@@ -277,6 +277,30 @@ export interface EditProject {
   avatar?: NewAvatar;
 }
 
+/**
+ * EditTemplate always uses the revision last seen. An update saves only
+ * the draft. Build and clear return before the remote work is complete.
+ */
+export interface EditTemplate {
+  revision: number;
+  /** update, build or clear */
+  action: string;
+  /** Required only for update. Up to 1 MiB; empty is valid. */
+  script?: string;
+}
+
+/**
+ * Entry belongs to one turn, including turns that rolled back. Use its
+ * position as ?after= to read the next page.
+ */
+export interface Entry {
+  position: number;
+  at: string;
+  run: string;
+  outcome: string;
+  event: unknown;
+}
+
 /** Error is the body of every response that is not a success. */
 export interface Error {
   code: ErrorCode;
@@ -457,6 +481,15 @@ export interface MachineStatus {
   problem?: string;
 }
 
+export interface MachineTerminal {
+  id: string;
+  attached: boolean;
+  cwd: string;
+  cols: number;
+  rows: number;
+  started_at: string;
+}
+
 /**
  * MarkRead says that the owner has seen the messages up to one from the member. It
  * is the same for all devices and never goes back. Any other number is "invalid".
@@ -547,6 +580,20 @@ export interface NewAvatar {
 /** ObjectKind is the kind of an object that screens show. */
 export type ObjectKind = "account" | "github" | "machine" | "member" | "owner" | "project";
 
+/**
+ * OpenMachineTerminal starts a terminal, or connects to one that is running. With an
+ * ID, nothing else may be set. Without a size, a new one has 80 by 24.
+ */
+export interface OpenMachineTerminal {
+  id?: string;
+  /** Runs with bash -c. Left out is the login shell. */
+  command?: string;
+  cwd?: string;
+  env?: Record<string, string>;
+  cols?: number;
+  rows?: number;
+}
+
 /** Owner is the person this Core belongs to. */
 export interface Owner {
   /** Empty until setup is finished. */
@@ -608,6 +655,25 @@ export interface Project {
   manager: string;
   /** Goes up with every edit. */
   revision: number;
+}
+
+/**
+ * ProjectTemplate shows the draft and latest build. Active means future
+ * sandboxes use the last successful snapshot, even after a failed rebuild.
+ */
+export interface ProjectTemplate {
+  revision: number;
+  script: string;
+  /** idle, queued, building, saving, cleaning, ready, failed or clearing */
+  state: string;
+  busy: boolean;
+  active: boolean;
+  /** The draft differs from the active script. */
+  changed: boolean;
+  built_at?: string;
+  started_at?: string;
+  logs?: string;
+  error?: string;
 }
 
 export interface RenameAccount {
@@ -823,6 +889,8 @@ export interface Routes {
   "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
   "GET /v1/projects/{project}/members": { key: false; response: Member[] };
   "POST /v1/projects/{project}/members": { key: true; request: CreateMember; response: Member };
+  "GET /v1/projects/{project}/template": { key: false; response: ProjectTemplate };
+  "POST /v1/projects/{project}/template": { key: true; request: EditTemplate; response: ProjectTemplate };
   "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };

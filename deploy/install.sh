@@ -25,6 +25,7 @@ if ! command -v curl >/dev/null; then
     apt-get update
     apt-get install -y --no-install-recommends curl
 fi
+cd "$(dirname "$0")" # providers/ is next to projects.run
 bash "$stage/manage.sh" install "$@"
 exit 0
 # PAYLOAD
