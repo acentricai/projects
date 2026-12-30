@@ -1,10 +1,12 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -29,7 +31,11 @@ func Projects(db *store.DB, log *events.Log, ac *accounts.Service, ms *machines.
 					return err
 				}
 				for _, p := range rows {
-					list = append(list, projectView(p))
+					out, err := projectView(tx, p)
+					if err != nil {
+						return err
+					}
+					list = append(list, out)
 				}
 				head, err = log.Head(tx)
 				return err
@@ -40,68 +46,193 @@ func Projects(db *store.DB, log *events.Log, ac *accounts.Service, ms *machines.
 			}
 			replyAt(w, r, head, list)
 		},
-		"POST /v1/projects": func(w http.ResponseWriter, r *http.Request) {
-			var in api.CreateProject
-			if err := decodeUpTo(w, r, &in, 1<<20); err != nil {
-				fail(w, r, err)
-				return
-			}
-			raw, err := json.Marshal(in, json.Deterministic(true))
-			if err != nil {
-				fail(w, r, err)
-				return
-			}
-			req := store.Request{Actor: "owner", Operation: "projects.create", Key: r.Header.Get(api.KeyHeader), Digest: sha256.Sum256(raw)}
-			var p team.Project
-			var replay bool
-			err = db.Read(r.Context(), func(tx *store.Tx) error {
-				key, ok, err := store.Replay(tx, req)
-				if err != nil || !ok {
+		"GET /v1/projects/{project}": func(w http.ResponseWriter, r *http.Request) {
+			var out api.Project
+			p := id.Project(r.PathValue("project"))
+			err := db.Read(r.Context(), func(tx *store.Tx) (err error) {
+				out, err = readProject(tx, p)
+				if err != nil {
 					return err
 				}
-				replay = true
-				p, err = workflows.Project(tx, id.Project(key))
+				out.Description, err = team.Description(tx, p)
 				return err
 			})
-			if err != nil || replay {
-				reply(w, r, projectView(p), err)
-				return
-			}
-			if in.Size != "" || in.Machine == "" || in.Avatar != nil {
-				fail(w, r, problem.Invalid.Errorf("only attached Machines and default avatars are supported so far"))
-				return
-			}
-			n := team.NewProject{Name: in.Name, Grants: grants(in.Grants), Manager: team.NewMember{Machine: in.Machine}}
-			c := in.Manager
-			n.Manager.Choice, err = ac.ValidateChoice(r.Context(), accounts.Choice{Account: c.Account, Model: c.Model, Reasoning: provider.Reasoning(c.Reasoning), Persistent: c.Persistent}, n.Grants)
-			if err != nil {
-				if errors.Is(err, provider.ErrModel) || errors.Is(err, provider.ErrUnsupported) {
-					err = accounts.ErrDenied
-				}
+			reply(w, r, out, err)
+		},
+		"GET /v1/projects/{project}/avatar/{version}": func(w http.ResponseWriter, r *http.Request) {
+			var data []byte
+			err := db.Read(r.Context(), func(tx *store.Tx) (err error) {
+				data, err = team.ProjectPicture(tx, id.Project(r.PathValue("project")), r.PathValue("version"))
+				return err
+			})
+			picture(w, r, data, err)
+		},
+		"POST /v1/projects": createProject(db, ac, ms, group),
+		"POST /v1/projects/{project}/provision": func(w http.ResponseWriter, r *http.Request) {
+			var in api.RetryMachineSetup
+			if err := decode(w, r, &in); err != nil {
 				fail(w, r, err)
 				return
 			}
-			err = db.Write(r.Context(), func(tx *store.Tx) (err error) { p, err = workflows.CreateProject(tx, ms, group, req, n); return err })
-			reply(w, r, projectView(p), err)
+			raw, err := json.Marshal(in)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			p := id.Project(r.PathValue("project"))
+			req := store.Request{Scope: string(p), Actor: "owner", Operation: "projects.provision", Key: r.Header.Get(api.KeyHeader), Digest: sha256.Sum256(raw)}
+			var out api.Project
+			service := workflows.Provisioning{Log: log, Machines: ms}
+			err = db.Write(r.Context(), func(tx *store.Tx) (err error) {
+				if err := service.RetryProject(tx, p, req, in.Attempt, in.UseProjectSetup); err != nil {
+					return err
+				}
+				out, err = readProject(tx, p)
+				return err
+			})
+			reply(w, r, out, err)
 		},
 	}
 }
 
-func projectView(p team.Project) api.Project {
-	return api.Project{ID: p.ID, Name: p.Name, Manager: p.Manager, Timezone: p.Timezone, Revision: 1, Avatar: api.Avatar{Gradient: new(0)}}
+func picture(w http.ResponseWriter, r *http.Request, data []byte, err error) {
+	if err != nil {
+		fail(w, r, err)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
 }
 
-func grants(in api.Grants) accounts.Grants {
-	out := make(accounts.Grants, len(in))
-	for a, models := range in {
-		out[a] = map[string]*accounts.ModelGrant{}
-		for name, grant := range models {
-			g := &accounts.ModelGrant{DisablePersistent: grant.DisablePersistent}
-			for _, r := range grant.DisabledReasoning {
-				g.DisabledReasoning = append(g.DisabledReasoning, provider.Reasoning(r))
+func readProject(tx *store.Tx, key id.Project) (api.Project, error) {
+	p, err := team.ProjectByID(tx, key)
+	if err != nil {
+		return api.Project{}, err
+	}
+	return projectView(tx, p)
+}
+
+func projectView(tx *store.Tx, p team.Project) (api.Project, error) {
+	out := api.Project{ID: p.ID, Name: p.Name, Manager: p.Manager, Timezone: p.Timezone, Revision: p.Revision}
+	if p.Avatar == "" {
+		out.Avatar.Gradient = &p.Gradient
+	} else {
+		out.Avatar.Picture = "/v1/projects/" + string(p.ID) + "/avatar/" + p.Avatar
+	}
+	st, err := machines.ProvisionStatus(tx, p.Machine)
+	if err != nil {
+		return api.Project{}, err
+	}
+	if st.State != machines.Attached || st.Problem != "" {
+		out.Setup = &api.ProjectSetup{Problem: st.Problem, Attempt: st.Setup.Attempt, Reason: st.Setup.Reason}
+	}
+	return out, nil
+}
+
+func createProject(db *store.DB, ac *accounts.Service, ms *machines.Service, group *team.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var in api.CreateProject
+		if err := decodeUpTo(w, r, &in, 1<<20); err != nil {
+			fail(w, r, err)
+			return
+		}
+		raw, err := json.Marshal(in, json.Deterministic(true))
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+		defer cancel()
+		req := store.Request{Actor: "owner", Operation: "projects.create", Key: r.Header.Get(api.KeyHeader), Digest: sha256.Sum256(raw)}
+		// Check before looking up the current model or the Machine. A concurrent
+		// winner can also make a previously valid request fail validation.
+		var out api.Project
+		replay := func() bool {
+			var found bool
+			err := db.Read(ctx, func(tx *store.Tx) error {
+				result, ok, err := store.Replay(tx, req)
+				if errors.Is(err, store.ErrConflict) && req.Key == "first-project" {
+					key, _, e := store.Result(tx, req.Scope, req.Actor, req.Operation, req.Key)
+					if e != nil {
+						return e
+					}
+					out, e = readProject(tx, id.Project(key))
+					if e != nil && !errors.Is(e, problem.NotFound) {
+						return e
+					}
+				}
+				if err != nil || !ok {
+					return err
+				}
+				found = true
+				out, err = readProject(tx, id.Project(result))
+				return err
+			})
+			if errors.Is(err, store.ErrConflict) && out.ID != "" {
+				failStale(w, out)
+				return true
 			}
-			out[a][name] = g
+			if found || err != nil {
+				reply(w, r, out, err)
+				return true
+			}
+			return false
+		}
+		if replay() {
+			return
+		}
+		n, err := projectDraft(ctx, ac, in)
+		if err == nil {
+			err = db.Write(ctx, func(tx *store.Tx) error {
+				p, err := workflows.CreateProject(tx, ms, group, req, n)
+				if err != nil {
+					return err
+				}
+				out, err = readProject(tx, p)
+				return err
+			})
+		}
+		if err != nil && replay() {
+			return
+		}
+		reply(w, r, out, err)
+	}
+}
+
+func projectDraft(ctx context.Context, ac *accounts.Service, in api.CreateProject) (team.NewProject, error) {
+	n := team.NewProject{Name: in.Name, Size: in.Size, Grants: accountGrants(in.Grants), Manager: team.NewMember{Machine: in.Machine}}
+	if (in.Size == "") == (in.Machine == "") {
+		return n, problem.Invalid.Errorf("choose a Machine or a sandbox size")
+	}
+	if in.Avatar != nil {
+		avatar, err := team.NewAvatar(in.Avatar.Gradient, in.Avatar.Picture)
+		if err != nil {
+			return n, err
+		}
+		n.Avatar = avatar
+	}
+	c := in.Manager
+	if n.Grants[c.Account][c.Model] == nil {
+		return n, accounts.ErrDenied
+	}
+	for k, rules := range n.Grants {
+		if len(rules) == 0 {
+			return n, accounts.ErrDenied
+		}
+		if err := workflows.CheckGrantChanges(ctx, ac, k, nil, nil, rules); err != nil {
+			return n, providerProblem(err)
 		}
 	}
-	return out
+	var err error
+	if c.Reasoning == "" && !c.Persistent {
+		n.Manager.Choice, err = ac.InitialChoice(ctx, c.Account, c.Model, n.Grants)
+	} else {
+		n.Manager.Choice, err = ac.ValidateChoice(ctx, accounts.Choice{Account: c.Account, Model: c.Model, Reasoning: provider.Reasoning(c.Reasoning), Persistent: c.Persistent}, n.Grants)
+	}
+	if errors.Is(err, provider.ErrModel) || errors.Is(err, provider.ErrUnsupported) {
+		err = accounts.ErrDenied
+	}
+	return n, providerProblem(err)
 }
