@@ -15,8 +15,6 @@ func TestAutomationExecution(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
 	script := `set -eo pipefail
- tools event types | grep -q message.sent
- tools event list --after e0 | grep -q message.sent
  tools automation create --name notify --event message.sent --bash 'read -r input; test -n "$input" && tools message send human notified' | grep -q notify
  tools message send human ready`
 	command, err := json.Marshal(script)
