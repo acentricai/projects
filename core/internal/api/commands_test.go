@@ -22,6 +22,7 @@ import (
 
 type commandRegistry struct{ host *linktest.Machine }
 
+func (r commandRegistry) Ready(id.Host) (int64, bool)           { return 1, true }
 func (r commandRegistry) Machine(id.Host) (link.Machine, error) { return r.host, nil }
 
 func TestCommandExecution(t *testing.T) {

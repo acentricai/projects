@@ -13,10 +13,12 @@ import (
 
 	"github.com/acentricai/projects/core/api"
 	handlers "github.com/acentricai/projects/core/internal/api"
+	"github.com/acentricai/projects/core/internal/commands"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/hosts"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/tools"
 )
@@ -34,7 +36,7 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, github.Schema, hosts.Schema)
+	db, err := store.Open(ctx, c.State, events.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema)
 	if err != nil {
 		return err
 	}
@@ -51,12 +53,17 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 
+	ms := machines.New(db, log, links)
+	jobs := commands.New(db, ms)
+	registry := tools.New()
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
 		handlers.Clients(git.DropClient),
 		handlers.GitHub(git),
 		handlers.Hosts(links),
+		handlers.Machines(db, ms),
+		handlers.Commands(jobs),
 	)
 	if err != nil {
 		return err
@@ -86,21 +93,37 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := links.Start(ctx, hosts.Endpoints{Tools: tools.Serve}); err != nil {
+	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve}); err != nil {
 		return err
 	}
 	defer links.Close()
 	git.Run()
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
-	if inbound == nil {
-		return server.Serve(ctx, client, operator)
+	workers := []func() error{
+		func() error { return jobs.Run(ctx, commands.Handlers{}) },
+		func() error { return server.Serve(ctx, client, operator) },
 	}
-	stopped := make(chan error, 1)
-	go func() { defer cancel(); stopped <- handlers.ServeInbound(ctx, inbound, links) }()
-	err = server.Serve(ctx, client, operator)
-	cancel()
-	return errors.Join(err, <-stopped)
+	if inbound != nil {
+		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, links) })
+	}
+	return runTogether(cancel, workers)
+}
+
+// Stop as a group when any listener or worker ends. Wait for every user of
+// the shared services before closing the Hosts or releasing the database.
+func runTogether(cancel context.CancelFunc, workers []func() error) error {
+	stopped := make(chan error, len(workers))
+	for _, run := range workers {
+		go func() { defer cancel(); stopped <- run() }()
+	}
+	var errs []error
+	for range workers {
+		if err := <-stopped; err != nil && !errors.Is(err, context.Canceled) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // listen replaces the socket of an earlier run. The lock on the state directory

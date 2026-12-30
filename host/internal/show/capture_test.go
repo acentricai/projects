@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/acentricai/projects/internal/link/show"
 )
 
 func must(t *testing.T, err error) {
@@ -37,7 +39,7 @@ func TestInvalidBatch(t *testing.T) {
 	// Detect the content, even when the extension is misleading.
 	good := write("photo.jpg", data)
 	large := write("large", nil)
-	must(t, os.Truncate(large, maxBytes+1))
+	must(t, os.Truncate(large, show.MaxBytes+1))
 	pipe := filepath.Join(src, "pipe")
 	must(t, syscall.Mkfifo(pipe, 0600))
 	for _, bad := range []string{
@@ -67,16 +69,16 @@ func TestCaptureLimits(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(t.TempDir(), "image")
 	must(t, os.WriteFile(src, testPNG(t, 1), 0600))
-	for range maxImages {
+	for range show.MaxImages {
 		must(t, Capture(dir, []string{src}))
 	}
 	if err := Capture(dir, []string{src}); err == nil || !strings.Contains(err.Error(), "16 images") {
 		t.Fatalf("did not enforce total count: %v", err)
 	}
-	var used budget
-	must(t, used.add(maxBytes))
-	must(t, used.add(maxBytes))
-	if err := used.add(1); err == nil {
+	var used show.Budget
+	must(t, used.Add(show.MaxBytes))
+	must(t, used.Add(show.MaxBytes))
+	if err := used.Add(1); err == nil {
 		t.Fatal("total budget exceeded")
 	}
 }
