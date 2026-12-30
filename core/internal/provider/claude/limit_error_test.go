@@ -12,8 +12,8 @@ import (
 	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
-// Exercise the real JS bridge, worker and session wrapper without a login.
-func TestTurnLimitError(t *testing.T) {
+func bridgeFixture(t *testing.T, sdk string) *Provider {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node unavailable")
@@ -22,6 +22,32 @@ func TestTurnLimitError(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	opts := testProfile(t)
+	opts.NodePath = node
+	for file, content := range map[string]string{
+		"host.mjs": string(host),
+		"node_modules/@anthropic-ai/claude-agent-sdk/index.js":   sdk,
+		"node_modules/@modelcontextprotocol/sdk/server/index.js": "exports.Server = class {};",
+		"node_modules/@modelcontextprotocol/sdk/types.js":        "exports.CallToolRequestSchema = exports.ListToolsRequestSchema = {};",
+	} {
+		path := filepath.Join(opts.SDKDir, file)
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p, err := open(t.Context(), opts, "fixture")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Close() })
+	return p
+}
+
+// Exercise the real JS bridge, worker and session wrapper without a login.
+func TestTurnLimitError(t *testing.T) {
 	const rejected = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour","resetsAt":1900000000}},`
 	const refusal = `{"type":"assistant","error":"rate_limit"}`
 	for _, tc := range []struct {
@@ -38,35 +64,15 @@ func TestTurnLimitError(t *testing.T) {
 		{"other", rejected + `{"type":"assistant","error":"server_error"}`, "", "", time.Time{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			opts := testProfile(t)
-			opts.NodePath = node
-			for file, content := range map[string]string{
-				"host.mjs": string(host),
-				"node_modules/@anthropic-ai/claude-agent-sdk/index.js": `
-exports.forkSession = exports.getSessionMessages = () => {};
+			p := bridgeFixture(t, `
+exports.importSessionToStore = exports.forkSession = exports.getSessionMessages = () => {};
 exports.query = () => ({
   initializationResult() { return { fast_mode_state: "off", models: [{ value: "claude-test" }] }; },
   async *[Symbol.asyncIterator]() { yield* JSON.parse(process.env.TEST_EVENTS); },
   close() {}
-});`,
-				"node_modules/@modelcontextprotocol/sdk/server/index.js": "exports.Server = class {};",
-				"node_modules/@modelcontextprotocol/sdk/types.js":        "exports.CallToolRequestSchema = exports.ListToolsRequestSchema = {};",
-			} {
-				path := filepath.Join(opts.SDKDir, file)
-				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte(content), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-			p, err := open(t.Context(), opts, "fixture")
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer p.Close()
+});`)
 			p.env = append(p.env, "TEST_EVENTS=["+tc.events+"]")
-			_, err = managed(p).Run(t.Context(), adapter.Request{AccountID: "a", SessionID: "one", Model: "claude-test", Input: "test"}, provider.Handlers{})
+			_, err := managed(p).Run(t.Context(), adapter.Request{AccountID: "a", SessionID: "one", Model: "claude-test", Input: "test"}, provider.Handlers{})
 			limit, ok := errors.AsType[*provider.LimitError](err)
 			if !errors.Is(err, provider.ErrSessionLost) || !errors.Is(err, ErrTurn) || ok != (tc.want != "") || ok && (limit.Kind != tc.want || limit.WindowID != tc.window || limit.ResetsAt != tc.reset) {
 				t.Fatalf("%v, limit %+v", err, limit)

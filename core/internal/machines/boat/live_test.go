@@ -42,11 +42,21 @@ func TestLiveBoatPower(t *testing.T) {
 	id, err = b.Allocate(ctx, token, Options{Size: "small"}, started)
 	check(t, err)
 	check(t, b.Maintain(ctx, id, token, true, 0))
-	check(t, b.call(ctx, "POST", "/"+id+"/stop", nil, nil))
+	// Use a file on the sandbox disk, not a process or in-memory filesystem.
+	command := func(script string) {
+		var result struct{ ExitCode *int }
+		check(t, b.call(ctx, "POST", "/"+id+"/commands", map[string]any{"command": script, "timeoutSeconds": 30}, &result))
+		if result.ExitCode == nil || *result.ExitCode != 0 {
+			t.Fatal("disk check failed")
+		}
+	}
+	command(`echo retained > "$HOME/.restart-test"`)
+	op, err := b.Stop(ctx, id, token)
+	check(t, err)
 	for {
 		st, err := b.Inspect(ctx, id, token)
 		check(t, err)
-		if st.State == "asleep" {
+		if st.State == "asleep" && st.Stop.ID == op.ID && st.Stop.Status == "completed" {
 			break
 		}
 		select {
@@ -55,6 +65,24 @@ func TestLiveBoatPower(t *testing.T) {
 		case <-time.After(3 * time.Second):
 		}
 	}
+	fresh, err := b.FreshResume(ctx, id, token)
+	check(t, err)
+	if !fresh {
+		t.Fatal("Boat did not confirm a fresh start")
+	}
+	for {
+		st, err := b.Inspect(ctx, id, token)
+		check(t, err)
+		if st.State == "awake" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(3 * time.Second):
+		}
+	}
+	command(`grep -qx retained "$HOME/.restart-test"`)
 	check(t, b.Maintain(ctx, id, token, true, 0))
 	st, err := b.Inspect(ctx, id, token)
 	check(t, err)

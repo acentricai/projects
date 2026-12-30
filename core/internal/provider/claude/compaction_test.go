@@ -65,3 +65,54 @@ func TestSkippedAutoCompact(t *testing.T) {
 		t.Fatal(last, res, err)
 	}
 }
+
+// The failed turn crossed an automatic compact boundary. Rollback must
+// branch before both the summary and the uncommitted tool call.
+func TestRollbackAcrossAutomaticCompact(t *testing.T) {
+	url, calls := endpointWithUsage(t, func(i int, w wire) string {
+		switch i {
+		case 4:
+			return "<summary>interrupted-summary</summary>"
+		case 5:
+			return lookup
+		default:
+			return "committed-answer"
+		}
+	}, 3, 130000)
+	p := openFixture(t, Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo"}}, url)
+	ctx := t.Context()
+	r := example("recover-auto", "initial")
+	r.Compaction.ClaudeAutoCompactWindow = 150000
+	for i := 0; i < 3; i++ {
+		if _, err := p.Run(ctx, r, provider.Handlers{OnToolCall: adaptertest.Lookup}); err != nil {
+			t.Fatal(err)
+		}
+		r.Input = strings.Repeat("more ", 30000)
+	}
+	r.Input = "interrupted-input"
+	stop := errors.New("interrupted")
+	var compacted bool
+	_, err := p.Run(ctx, r, provider.Handlers{
+		OnToolCall: func(context.Context, provider.ToolCall) (provider.ToolResult, error) {
+			return provider.ToolResult{}, stop
+		},
+		OnCompaction: func(_ context.Context, u provider.CompactionUpdate) error {
+			compacted = u.Stage == provider.CompactionCompleted
+			return nil
+		},
+	})
+	if !errors.Is(err, stop) || !compacted || calls.Load() != 5 {
+		t.Fatal(err, compacted, calls.Load())
+	}
+	report, err := p.InspectRecovery(ctx, r.SessionID)
+	if err != nil || !report.CanRollback || report.CanAdopt || report.NativeState == provider.NativeRunAbsent {
+		t.Fatal(err, report.NativeState, report.CanRollback)
+	}
+	if err := p.Rollback(ctx, r.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	status, err := p.SessionStatus(ctx, r.SessionID)
+	if err != nil || status.State != provider.SessionIdle || status.Interrupted != nil || calls.Load() != 5 {
+		t.Fatal(err, status.State, calls.Load())
+	}
+}

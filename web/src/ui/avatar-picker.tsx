@@ -1,38 +1,33 @@
 import { useRef, useState, type ReactNode } from "react";
 import { ImageUp } from "lucide-react";
-import { CallError } from "../api/client.ts";
 import type { AvatarLook } from "./avatar.tsx";
 import { Button } from "./button.tsx";
 import { shrinkPicture } from "./picture.ts";
+import { useToast } from "./toast.tsx";
 
 export function AvatarPicker({
   avatar,
   label,
   children,
   save,
-  update,
 }: {
   avatar: AvatarLook;
   label: "Project" | "Profile";
   /** The current picture, shown beside the gradients. */
   children: ReactNode;
-  save: (message: string, change: () => Promise<AvatarLook>) => void;
-  update: (avatar: AvatarLook) => Promise<AvatarLook>;
+  /** Takes another gradient, or a new picture as a small PNG in base64. */
+  save: (avatar: AvatarLook) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const notify = useToast();
 
-  function upload(file: File) {
-    save(label + " avatar updated", async () => {
-      setBusy(true);
-      try {
-        const picture = await shrinkPicture(file);
-        if (!picture) throw new CallError("invalid", "Can’t read that image. Try another.");
-        return await update({ picture });
-      } finally {
-        setBusy(false);
-      }
-    });
+  async function upload(file: File) {
+    setBusy(true);
+    const picture = await shrinkPicture(file);
+    setBusy(false);
+    if (picture) save({ picture });
+    else notify("Can’t read that image. Try another.", true);
   }
 
   return (
@@ -53,7 +48,7 @@ export function AvatarPicker({
               aria-pressed={selected}
               disabled={busy}
               onClick={() => {
-                if (!selected) save(label + " avatar updated", () => update({ gradient: n }));
+                if (!selected) save({ gradient: n });
               }}
             />
           );
@@ -77,7 +72,7 @@ export function AvatarPicker({
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = "";
-          if (file) upload(file);
+          if (file) void upload(file);
         }}
       />
     </div>

@@ -17,6 +17,7 @@ import (
 // and Installer which perform the external work between checkpoints.
 type Handlers struct {
 	Templates       TemplateHandlers
+	Interrupt       func(*store.Tx, id.Machine) error
 	Prepare         func(*store.Tx, id.Machine) error
 	Finished        func(*store.Tx, id.Machine) error
 	Failed          func(*store.Tx, id.Machine, string) error
@@ -95,7 +96,7 @@ func (s *Service) run() {
 		}
 		var pending []id.Machine
 		err := s.db.Read(s.life, func(tx *store.Tx) error {
-			rows, err := tx.Query(`SELECT id FROM machines WHERE state='removing' OR (state IN ('provisioning','setting_up') AND problem='')`)
+			rows, err := tx.Query(`SELECT id FROM machines WHERE state IN ('removing','restarting') OR (state IN ('provisioning','setting_up') AND problem='')`)
 			if err != nil {
 				return err
 			}
@@ -130,6 +131,10 @@ func (s *Service) run() {
 func (s *Service) resume(m id.Machine) {
 	r, err := s.read(s.life, m)
 	if err != nil {
+		return
+	}
+	if r.State == Restarting {
+		s.restart(r)
 		return
 	}
 	if r.State == Removing {
@@ -264,7 +269,7 @@ func (s *Service) Remove(tx *store.Tx, m id.Machine) error {
 	if r.State == Removing {
 		return nil
 	}
-	if s.busy(m) || r.holds > 0 || (r.State == SettingUp || r.State == Provisioning) && r.Problem == "" {
+	if r.State == Restarting || s.busy(m) || r.holds > 0 || (r.State == SettingUp || r.State == Provisioning) && r.Problem == "" {
 		return problem.Conflict.Errorf("Machine is in use")
 	}
 	if r.State == Reserved || r.preexisting && r.token == "" {

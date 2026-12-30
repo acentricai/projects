@@ -56,10 +56,7 @@ func (s *Service) RemovePersonal(tx *store.Tx, m id.Machine) (id.Host, error) {
 	if err != nil {
 		return "", err
 	}
-	if r.token != "" || r.State != Attached {
-		return "", problem.NotFound
-	}
-	if r.Project != "" || r.holds > 0 || s.busy(m) {
+	if r.token != "" || r.State != Attached || r.Project != "" || r.Networked || r.holds > 0 || s.busy(m) {
 		return "", problem.Conflict.Errorf("Machine is in use")
 	}
 	if _, err := tx.Exec(`DELETE FROM machines WHERE id=?`, m); err != nil {
