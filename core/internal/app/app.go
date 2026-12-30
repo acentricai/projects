@@ -24,6 +24,7 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
@@ -48,7 +49,7 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema,
+	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
 		team.Schema, loop.Schema, messages.Schema)
 	if err != nil {
 		return err
@@ -111,6 +112,10 @@ func Run(ctx context.Context, c Config) (err error) {
 		Deliver:  native.Deliver,
 	}
 	registry := tools.New()
+	netService := network.New(db, ms, jobs)
+	if err := tools.RegisterNetwork(registry, netService); err != nil {
+		return err
+	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
 	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
 		return err
@@ -161,7 +166,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve}); err != nil {
+	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve, Network: netService.Serve}); err != nil {
 		// A stop can race with the initial registry read after the sockets
 		// have been created, before the service starts accepting requests.
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
