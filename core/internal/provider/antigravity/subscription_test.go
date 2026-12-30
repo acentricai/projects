@@ -42,7 +42,9 @@ set -eu
 test "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1
 case "$*" in
  --version) echo ` + provider.AntigravityVersion + ` ;;
- 'login --status') test -f "$HOME/login" ;;
+ 'login --status')
+  if [ -f "$HOME/down" ]; then echo 'Error: could not verify saved credentials: oauth2: "temporarily_unavailable"' >&2; exit 1; fi
+  test -f "$HOME/login" ;;
  'login --no-browser')
  echo 'https://accounts.google.com/o/oauth2/auth?test=1'
  read -r code
@@ -78,6 +80,17 @@ esac
 		t.Fatal("completion failed", err)
 	}
 	if _, err = a.StartSignIn(ctx); !errors.Is(err, provider.ErrAlreadySignedIn) {
+		t.Fatal(err)
+	}
+	// The login server is down. Nothing may take that for a sign-out.
+	down := filepath.Join(home, "down")
+	if err = os.WriteFile(down, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.Status(ctx); !errors.Is(err, provider.ErrLoginServer) || errors.Is(err, provider.ErrLogin) {
+		t.Fatal(err)
+	}
+	if err = os.Remove(down); err != nil {
 		t.Fatal(err)
 	}
 	different := o

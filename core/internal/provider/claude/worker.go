@@ -278,7 +278,7 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 			}
 			fail(errors.Join(ErrTurn, limit))
 		case "login":
-			fail(errors.Join(ErrTurn, ErrLogin))
+			fail(errors.Join(ErrTurn, provider.ErrLoginRefused)) // The same for a revoked login and for one that could not be renewed.
 		case "refused":
 			fail(errors.Join(ErrTurn, &provider.RefusedError{Refusal: e.Refusal}))
 		case "failure":

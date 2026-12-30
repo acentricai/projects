@@ -143,7 +143,7 @@ func (s *Service) giveBack(account id.Account, l *instance, err error) {
 		l.retiring = true // Nobody waits for the startup any more.
 		l.cancel()
 	}
-	for _, broken := range []error{provider.ErrClosed, provider.ErrRuntimeLost, provider.ErrLogin, provider.ErrIsolation} {
+	for _, broken := range []error{provider.ErrClosed, provider.ErrRuntimeLost, provider.ErrLogin, provider.ErrLoginRefused, provider.ErrLoginServer, provider.ErrIsolation} {
 		l.retiring = l.retiring || errors.Is(err, broken)
 	}
 	last := l.retiring && l.refs == 0 && l.p != nil

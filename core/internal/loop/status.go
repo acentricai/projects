@@ -35,7 +35,7 @@ func problemOf(err error) Problem {
 	switch {
 	case errors.Is(err, accounts.ErrDenied), errors.Is(err, accounts.ErrInvalid), errors.Is(err, accounts.ErrEffortRequired):
 		return SelectionDenied
-	case errors.Is(err, provider.ErrNotSignedIn), errors.Is(err, provider.ErrLogin):
+	case errors.Is(err, provider.ErrNotSignedIn), errors.Is(err, provider.ErrLogin), errors.Is(err, provider.ErrLoginRefused):
 		return AuthenticationRequired
 	case errors.Is(err, provider.ErrModel), errors.Is(err, provider.ErrUnsupported):
 		return ModelUnavailable

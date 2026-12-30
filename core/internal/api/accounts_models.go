@@ -179,7 +179,7 @@ func providerProblem(err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		return context.DeadlineExceeded
-	case errors.Is(err, provider.ErrLogin):
+	case errors.Is(err, provider.ErrLogin), errors.Is(err, provider.ErrLoginRefused):
 		return problem.Conflict.Errorf("check the login for this account")
 	case errors.Is(err, provider.ErrModel):
 		return problem.Conflict.Errorf("this model is no longer available")

@@ -36,6 +36,15 @@ var (
 	ErrModel       = errors.New("model unavailable")
 )
 
+var (
+	// ErrLoginRefused means that the provider did not take the login, but not why. It can
+	// be revoked, or the login server is down and could not renew it.
+	ErrLoginRefused = errors.New("login refused, maybe only for now")
+	// ErrLoginServer means that the login could not be checked or renewed. It says
+	// nothing about the login itself.
+	ErrLoginServer = errors.New("login server unavailable")
+)
+
 // RefusedError means that the provider does not accept an account, although its login
 // is valid. A new login does not change that. It also matches ErrLogin.
 type RefusedError struct{ Refusal Refusal }

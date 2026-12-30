@@ -74,7 +74,8 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 			next, delay = attempts, busyDelay // It has not looked at the turn.
 		}
 		due := time.Now().Add(delay).UnixMilli()
-		answered := !transient(failure) && !errors.Is(failure, provider.ErrRecoveryChanged) && !errors.Is(failure, provider.ErrNoRecoveryRequired)
+		refused := errors.Is(failure, provider.ErrLoginRefused)
+		answered := !transient(failure) && (!refused || next >= triesBeforeStuck) && !errors.Is(failure, provider.ErrRecoveryChanged) && !errors.Is(failure, provider.ErrNoRecoveryRequired)
 		if answered {
 			// More tries are no use until somebody acts, also after a restart.
 			next, due = max(next, triesBeforeStuck), 0
@@ -85,7 +86,7 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 		if !answered || stopped {
 			return s.touch(tx, t.Project, t.Member) // An earlier problem says more, see failed.
 		}
-		if permanent(failure) {
+		if permanent(failure) || refused {
 			if same, err := keepsAccount(tx, t.Agent, t.choice); err != nil {
 				return err
 			} else if same {

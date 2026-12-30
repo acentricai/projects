@@ -20,6 +20,10 @@ const (
 	limitDelay   = 30 * time.Second // After the first refusal that does not say when to come back.
 	maxDelay     = 15 * time.Minute
 
+	// A refused login can be revoked, or its server is down for a moment. Core tries
+	// again this often before somebody has to sign in: after about two minutes.
+	loginTries = 6
+
 	// An account can be in use for a moment, for example while its runtime is replaced.
 	// That is no failure, so this delay stays the same and no attempt counts.
 	busyDelay = 2 * time.Second
@@ -45,6 +49,7 @@ type wait struct {
 	reason   Reason
 	due      int64 // When to try again, or for a limit, to ask if it is over. -1 is Ready, and 0 only counts attempts.
 	attempts int
+	login    bool // The provider did not take the login. Then attempts counts only that.
 
 	// Of a limit.
 	account id.Account
@@ -56,8 +61,8 @@ type wait struct {
 
 // readWait returns the zero wait if there is none.
 func readWait(tx *store.Tx, a id.Agent) (w wait, err error) {
-	err = tx.QueryRow(`SELECT reason, due, attempts, account, model, kind, window, reset FROM waits WHERE agent=?`, a).
-		Scan(&w.reason, &w.due, &w.attempts, &w.account, &w.model, &w.kind, &w.window, &w.reset)
+	err = tx.QueryRow(`SELECT reason, due, attempts, login, account, model, kind, window, reset FROM waits WHERE agent=?`, a).
+		Scan(&w.reason, &w.due, &w.attempts, &w.login, &w.account, &w.model, &w.kind, &w.window, &w.reset)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = nil
 	}
@@ -71,7 +76,8 @@ func backoff(first time.Duration, attempts int) time.Duration {
 // hold keeps an agent from starting turns, after a failure or at a limit. Without a
 // known time the wait gets longer with each attempt. It does nothing if the next
 // turn uses another choice, because this says nothing about that one.
-func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, limit *provider.LimitError) error {
+func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, failure error) error {
+	limit, _ := errors.AsType[*provider.LimitError](failure)
 	if now, _, err := team.AgentChoice(tx, who.Agent); err != nil || now != saved {
 		return err
 	}
@@ -80,21 +86,21 @@ func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, li
 		return err
 	}
 	now := time.Now()
-	w, first := wait{reason: Failure}, failureDelay
+	w, first := wait{reason: Failure, login: errors.Is(failure, provider.ErrLoginRefused)}, failureDelay
 	if limit != nil {
 		w, first = wait{reason: Limit, account: saved.Account, model: saved.Model, kind: limit.Kind, window: limit.WindowID}, limitDelay
 		if limit.ResetsAt.After(now) {
 			w.reset = limit.ResetsAt.UnixMilli()
 		}
 	}
-	if last.reason == w.reason {
+	if last.reason == w.reason && last.login == w.login {
 		w.attempts = last.attempts
 	}
 	if w.due = w.reset; w.due == 0 {
 		w.due = now.Add(backoff(first, w.attempts)).UnixMilli()
 	}
-	_, err = tx.Exec(`INSERT OR REPLACE INTO waits(agent, reason, due, attempts, account, model, kind, window, reset) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		who.Agent, w.reason, w.due, w.attempts+1, w.account, w.model, w.kind, w.window, w.reset)
+	_, err = tx.Exec(`INSERT OR REPLACE INTO waits(agent, reason, due, attempts, login, account, model, kind, window, reset) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		who.Agent, w.reason, w.due, w.attempts+1, w.login, w.account, w.model, w.kind, w.window, w.reset)
 	if err != nil {
 		return err
 	}
@@ -253,7 +259,7 @@ func (w wait) after(l accounts.Limits, now time.Time) wait {
 // itself. Antigravity only shows its limits separately. A fresh one that is used up
 // for this model counts, never the text of an error.
 func (s *Service) explain(ctx context.Context, a admission, failure error) error {
-	if _, limited := errors.AsType[*provider.LimitError](failure); failure == nil || limited || permanent(failure) || errors.Is(failure, context.Canceled) {
+	if _, limited := errors.AsType[*provider.LimitError](failure); failure == nil || limited || permanent(failure) || errors.Is(failure, provider.ErrLoginRefused) || errors.Is(failure, context.Canceled) {
 		return failure
 	}
 	ctx, cancel := context.WithTimeout(ctx, explainTime)
