@@ -1,0 +1,346 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/commands"
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/workflows"
+)
+
+// failure is what a person or an agent has to deal with. A wait that ends by itself
+// is none, and neither is a limit, even if the agent is paused too.
+type failure struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+func agentFailure(st loop.Status) *failure {
+	if st.Problem == "" || st.Problem == loop.LimitReached || st.Waiting != "" {
+		return nil
+	}
+	text := "The agent stopped with an error."
+	switch st.Problem {
+	case loop.SelectionDenied:
+		text = "The project no longer allows this account, model or reasoning level."
+	case loop.AuthenticationRequired:
+		text = "The provider account needs to sign in again."
+	case loop.ModelUnavailable:
+		text = "The provider cannot use the selected model or reasoning level."
+	case loop.ProviderUnavailable:
+		text = "The provider could not complete the turn."
+	case loop.ReconciliationRequired:
+		text = "Core could not confirm the outcome of the last provider turn."
+	case loop.HandoffUnsupported:
+		text = "The conversation could not move to the new selection."
+	case loop.ImagesUnavailable:
+		text = "The agent could not load the images for this turn."
+	}
+	return &failure{string(st.Problem), text}
+}
+
+// machineState describes the Machine of a member in one word, and its failure.
+func machineState(st machines.Status, err error) (string, *failure) {
+	switch {
+	case err != nil || st.State == machines.Removing:
+		return "missing", &failure{"machine_missing", "The Machine could not be found."}
+	case st.Problem == "setup" && st.Setup.ExitCode != nil && *st.Setup.ExitCode != 0:
+		return "failed", &failure{"machine_setup_failed", fmt.Sprintf("Setup script exited with code %d.", *st.Setup.ExitCode)}
+	case st.Problem != "":
+		return "failed", &failure{"machine_" + st.Problem + "_failed", "Machine " + st.Problem + " failed."}
+	case st.State == machines.Attached:
+		return "ready", nil
+	}
+	return "provisioning", nil
+}
+
+// overview is the part that member list and member get have in common.
+type overview struct {
+	ID         id.Member   `json:"id"`
+	Name       string      `json:"name"`
+	Active     []string    `json:"active"` // What works now, see the help of member list.
+	Paused     bool        `json:"paused"`
+	Archived   bool        `json:"archived"`
+	LastActive time.Time   `json:"last_activity_at,omitzero"`
+	WaitingFor loop.Reason `json:"waiting_for,omitzero"`
+}
+
+type memberRow struct {
+	overview
+	Error string `json:"error,omitempty"`
+}
+
+type memberPage struct {
+	Members []memberRow `json:"members"`
+	Next    string      `json:"next_cursor,omitempty"`
+}
+
+// activity is what the agents of a project do at one moment.
+type activity struct {
+	loops map[id.Agent]loop.Status
+	jobs  map[id.Agent]bool // Whether one of its commands runs in the background.
+}
+
+func (m Members) activity(tx *store.Tx, list []team.Family) (a activity, err error) {
+	var agents []id.Agent
+	for _, p := range list {
+		agents = append(agents, p.Agent)
+		for _, s := range p.Subagents {
+			agents = append(agents, s.Agent)
+		}
+	}
+	if a.loops, err = m.Work.Loop.Status(tx, agents); err != nil {
+		return a, err
+	}
+	running, err := commands.Active(tx, agents)
+	a.jobs = map[id.Agent]bool{}
+	for _, c := range running {
+		a.jobs[c.Agent] = a.jobs[c.Agent] || c.Background
+	}
+	return a, err
+}
+
+// overview adds up a member with its subagents. The failure of the Machine matters
+// most, then that of the first agent.
+func (a activity) overview(p team.Family, broken *failure) (overview, *failure) {
+	st := a.loops[p.Agent]
+	v := overview{ID: p.Member, Name: p.Name, Active: []string{}, Paused: st.Paused, Archived: p.Archived, WaitingFor: st.Waiting}
+	if broken == nil {
+		broken = agentFailure(st)
+	}
+	if st.Phase != "" {
+		v.Active = append(v.Active, "agent")
+	}
+	background, working := a.jobs[p.Agent], false
+	for _, s := range p.Subagents {
+		sub := a.loops[s.Agent]
+		working = working || sub.Phase != ""
+		background = background || a.jobs[s.Agent]
+		if f := agentFailure(sub); f != nil && !s.Archived && broken == nil {
+			broken = &failure{"subagent_failed", fmt.Sprintf("Subagent %s stopped. %s", label(s), f.Message)}
+		}
+	}
+	if working {
+		v.Active = append(v.Active, "subagents")
+	}
+	if background {
+		v.Active = append(v.Active, "background_commands")
+	}
+	return v, broken
+}
+
+func label(s team.Subject) string {
+	if s.Name != "" {
+		return s.Name
+	}
+	return string(s.Agent)
+}
+
+func (m Members) lastActive(tx *store.Tx, p team.Family) (time.Time, error) {
+	page, err := m.Work.Log.Page(tx, events.Scope{Project: p.Project}, events.Filter{Member: p.Member, Recent: true, Limit: 1})
+	if err != nil || len(page.Events) == 0 {
+		return p.Created, err
+	}
+	return page.Events[0].At, nil
+}
+
+type memberFilter struct {
+	active, paused, failed *bool
+	archived               bool
+	after                  string
+	limit                  int
+}
+
+func parseList(args []string) (memberFilter, error) {
+	f := newFlags()
+	active, paused, failed := f.Bool("active", false, ""), f.Bool("paused", false, ""), f.Bool("error", false, "")
+	var q memberFilter
+	f.BoolVar(&q.archived, "archived", false, "")
+	f.StringVar(&q.after, "after", "", "")
+	f.IntVar(&q.limit, "limit", 100, "")
+	if f.read(args) != nil || q.limit < 1 || q.limit > 1000 {
+		return q, errUsage
+	}
+	for name, v := range map[string]struct{ from, to **bool }{"active": {&active, &q.active}, "paused": {&paused, &q.paused}, "error": {&failed, &q.failed}} {
+		if f.set[name] {
+			*v.to = *v.from
+		}
+	}
+	return q, nil
+}
+
+// cursor is a position in the order of creation. It stays valid when the member is
+// removed.
+func cursor(p team.Family) string {
+	return strconv.FormatInt(p.Created.UnixMilli(), 10) + "." + string(p.Member)
+}
+
+func parseCursor(text string) (at time.Time, m id.Member, err error) {
+	raw, member, ok := strings.Cut(text, ".")
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || !ok || n < 0 || member == "" {
+		return at, "", errUsage
+	}
+	return time.UnixMilli(n).UTC(), id.Member(member), nil
+}
+
+func (m Members) list(ctx context.Context, who workflows.Who, call Call) (any, error) {
+	q, err := parseList(call.Args)
+	if err != nil {
+		return nil, err
+	}
+	var from time.Time
+	var last id.Member
+	if q.after != "" {
+		if from, last, err = parseCursor(q.after); err != nil {
+			return nil, err
+		}
+	}
+	page := memberPage{Members: []memberRow{}}
+	states, err := m.Machines.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	broken := map[id.Machine]*failure{}
+	for _, st := range states {
+		_, broken[st.ID] = machineState(st, nil)
+	}
+	err = m.DB.Read(ctx, func(tx *store.Tx) error {
+		by, err := who(tx)
+		if err != nil {
+			return err
+		}
+		all, err := team.Members(tx, by.Project)
+		if err != nil {
+			return err
+		}
+		now, err := m.activity(tx, all)
+		if err != nil {
+			return err
+		}
+		is := func(want *bool, v bool) bool { return want == nil || *want == v }
+		before := ""
+		for _, p := range all {
+			if p.Role != team.Member || p.Archived != q.archived || p.Created.Before(from) || p.Created.Equal(from) && p.Member <= last {
+				continue
+			}
+			v, f := now.overview(p, broken[p.Machine])
+			if !is(q.active, len(v.Active) > 0) || !is(q.paused, v.Paused) || !is(q.failed, f != nil) {
+				continue
+			}
+			if len(page.Members) == q.limit { // There is another one, so the page has a next.
+				page.Next = before
+				return nil
+			}
+			if v.LastActive, err = m.lastActive(tx, p); err != nil {
+				return err
+			}
+			row := memberRow{overview: v}
+			if f != nil {
+				row.Error = f.Type
+			}
+			page.Members, before = append(page.Members, row), cursor(p)
+		}
+		return nil
+	})
+	return page, err
+}
+
+type memberMachine struct {
+	ID    id.Machine `json:"id"`
+	State string     `json:"state"`
+	Size  string     `json:"size,omitempty"`
+}
+
+type subagentRow struct {
+	ID         id.Agent    `json:"id"`
+	Name       string      `json:"name,omitempty"`
+	Model      string      `json:"model"`
+	Active     bool        `json:"active"`
+	Archived   bool        `json:"archived,omitempty"`
+	Paused     bool        `json:"paused,omitempty"`
+	WaitingFor loop.Reason `json:"waiting_for,omitzero"`
+	ResumeAt   time.Time   `json:"resume_at,omitzero"`
+	Error      string      `json:"error,omitempty"`
+}
+
+type memberDetails struct {
+	overview
+	CreatedBy team.Role `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	assignment
+	Current   *assignment   `json:"active_choice,omitempty"` // Of the running turn.
+	Machine   memberMachine `json:"machine"`
+	Subagents []subagentRow `json:"subagents"`
+	ResumeAt  time.Time     `json:"resume_at,omitzero"`
+	Error     *failure      `json:"error,omitempty"`
+}
+
+func (m Members) get(ctx context.Context, who workflows.Who, call Call) (any, error) {
+	member, err := m.one(ctx, who, call.Args)
+	if err != nil {
+		return nil, err
+	}
+	st, err := m.Machines.Status(ctx, member.Machine)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	state, broken := machineState(st, err)
+	var d memberDetails
+	err = m.DB.Read(ctx, func(tx *store.Tx) error {
+		if _, err := who(tx); err != nil {
+			return err
+		}
+		p, err := team.FindMember(tx, member.Project, member.Member)
+		if err != nil {
+			return err
+		}
+		now, err := m.activity(tx, []team.Family{p})
+		if err != nil {
+			return err
+		}
+		choices := map[id.Agent]accounts.Choice{}
+		saved, _, err := team.Selections(tx, p.Member)
+		if err != nil {
+			return err
+		}
+		for _, s := range saved {
+			choices[s.Agent] = s.Choice
+		}
+		v, f := now.overview(p, broken)
+		if v.LastActive, err = m.lastActive(tx, p); err != nil {
+			return err
+		}
+		first := now.loops[p.Agent]
+		d = memberDetails{overview: v, CreatedBy: p.Creator, CreatedAt: p.Created, assignment: assigned(choices[p.Agent]),
+			Machine: memberMachine{p.Machine, state, st.Size}, Subagents: []subagentRow{}, ResumeAt: first.Until, Error: f}
+		if first.Run != "" {
+			d.Current = new(assigned(first.Choice))
+		}
+		for _, s := range p.Subagents {
+			sub := now.loops[s.Agent]
+			row := subagentRow{ID: s.Agent, Name: s.Name, Model: choices[s.Agent].Model, Active: sub.Phase != "", Archived: s.Archived,
+				Paused: sub.Paused, WaitingFor: sub.Waiting, ResumeAt: sub.Until}
+			if f := agentFailure(sub); f != nil {
+				row.Error = f.Type
+			}
+			d.Subagents = append(d.Subagents, row)
+		}
+		return nil
+	})
+	if problemOf, _ := problem.Of(err); problemOf == problem.NotFound {
+		err = problem.NotFound.Errorf("There is no member %s.", member.Member)
+	}
+	return d, err
+}

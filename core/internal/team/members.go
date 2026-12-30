@@ -1,0 +1,77 @@
+package team
+
+import (
+	"strings"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
+)
+
+// Family is a member with its subagents.
+type Family struct {
+	Subject        // Its first agent.
+	Creator   Role // Human or Manager.
+	Created   time.Time
+	Subagents []Subject // The oldest first.
+}
+
+// Members returns the Manager of a project and then all members, the oldest first.
+func Members(tx *store.Tx, p id.Project) ([]Family, error) {
+	return families(tx, p, "")
+}
+
+// FindMember returns one member, or the Manager, of a project.
+func FindMember(tx *store.Tx, p id.Project, m id.Member) (Family, error) {
+	all, err := families(tx, p, m)
+	if err == nil && (m == "" || len(all) == 0) {
+		err = problem.NotFound.Errorf("there is no such member")
+	}
+	if err != nil {
+		return Family{}, err
+	}
+	return all[0], nil
+}
+
+// families returns the member m, or all if it is empty.
+func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
+	rows, err := tx.Query(`SELECT CASE WHEN a.parent IS NULL THEN m.role ELSE 'subagent' END, m.project, m.id, a.id, coalesce(a.parent, ''),
+ CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived, m.creator, m.created FROM agents a JOIN members m ON m.id = a.member
+ WHERE m.project=? AND (?='' OR m.id=?) ORDER BY m.role <> 'manager', m.created, m.id, a.parent IS NOT NULL, a.created, a.id`, p, m, m)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []Family
+	for rows.Next() {
+		var x Family
+		var created int64
+		s := &x.Subject
+		if err := rows.Scan(&s.Role, &s.Project, &s.Member, &s.Agent, &s.Parent, &s.Name, &s.Machine, &s.Cwd, &s.Archived, &x.Creator, &created); err != nil {
+			return nil, err
+		}
+		if s.Role == Subagent {
+			first := &all[len(all)-1] // Its member comes before it.
+			first.Subagents = append(first.Subagents, *s)
+			continue
+		}
+		x.Created = time.UnixMilli(created).UTC()
+		all = append(all, x)
+	}
+	return all, rows.Err()
+}
+
+// Revision changes with the grants of a project. Compare it after slow work.
+func Revision(tx *store.Tx, p id.Project) (int64, error) { return projectRevision(tx, p) }
+
+// Rename gives a member another name. Two members can have the same one.
+func (s *Service) Rename(tx *store.Tx, m id.Member, name string) error {
+	if !validName(name) {
+		return errName
+	}
+	if _, err := tx.Exec(`UPDATE members SET name=? WHERE id=?`, strings.TrimSpace(name), m); err != nil {
+		return err
+	}
+	return s.touch(tx, m)
+}

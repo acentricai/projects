@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
@@ -72,7 +73,8 @@ func (r refused) Run(context.Context, provider.RunRequest, provider.Handlers) (p
 
 func (s *shop) Models(ctx context.Context) (out provider.Catalog, err error) {
 	for _, m := range s.models {
-		out = append(out, provider.Model{Provider: "scripted", ID: m, Name: m})
+		levels := provider.ReasoningCapabilities{Supported: new(true), Levels: []provider.Reasoning{provider.ReasoningLow, provider.ReasoningHigh}}
+		out = append(out, provider.Model{Provider: "scripted", ID: m, Name: m, Capabilities: provider.ModelCapabilities{Reasoning: levels}})
 	}
 	return out, s.check()
 }
@@ -83,6 +85,7 @@ func (s *shop) ValidateSettings(context.Context, string, provider.Settings) erro
 type desk struct {
 	Mail
 	t            *testing.T
+	machines     *machines.Service
 	turns        chan *scripted.Turn
 	old, new     *shop
 	one, two     id.Account
@@ -96,7 +99,7 @@ func newDesk(t *testing.T) *desk {
 	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine, nil}
 	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine, nil}
 	homes := map[string]*shop{}
-	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	d.DB = storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	d.Log = events.New()
 	d.Accounts = accounts.New(d.DB, d.Log, map[string]accounts.Factory{"scripted": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 		s := homes[p.Home]
@@ -119,9 +122,14 @@ func newDesk(t *testing.T) *desk {
 	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, storetest.Dir(t))
 	check(t, err)
 	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
-	member := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
+	d.machines = machines.New(d.DB, d.Log, nil)
+	member := team.NewMember{Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
 	grants := accounts.Grants{d.one: {scripted.Model: {}, "both": {}, "old": {}}, d.two: {scripted.Model: {}, "both": {}, "old": {}}}
 	check(t, d.write(func(tx *store.Tx) error {
+		var err error
+		if member.Machine, err = d.machines.Attach(tx, id.New[id.Host]()); err != nil {
+			return err
+		}
 		manager, err := d.Team.CreateProject(tx, team.NewProject{Name: "Test", Grants: grants, Manager: member})
 		if err != nil {
 			return err

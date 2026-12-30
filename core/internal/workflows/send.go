@@ -216,8 +216,12 @@ func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) 
 	return m.Messages.Append(tx, d)
 }
 
-// Reopen continues an archived member. Its archived subagents stay archived.
+// Reopen continues an archived member, or one subagent. A subagent that was archived
+// by itself stays archived when its member is reopened.
 func (m Mail) Reopen(tx *store.Tx, who team.Subject) error {
+	if who.Role == team.Subagent {
+		return m.Team.SetArchived(tx, who.Agent, false)
+	}
 	if !who.Archived || who.Role != team.Member {
 		return nil
 	}

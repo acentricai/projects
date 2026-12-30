@@ -1,0 +1,265 @@
+package tools
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"strings"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/workflows"
+	"github.com/acentricai/projects/internal/link/protocol"
+)
+
+// Members is what the Manager can do with members.
+type Members struct {
+	Callers
+	Work workflows.Members
+}
+
+// RegisterMembers adds the member commands. Everybody else does not see them.
+func RegisterMembers(r *Registry, m Members) error {
+	add := func(path, args, summary, details string, stdin bool, run func(context.Context, workflows.Who, Call) (any, error)) error {
+		return r.Register(Command{
+			Path: "member " + path, Args: args, Summary: summary, Details: details, Stdin: stdin,
+			Allowed: func(ctx context.Context, h id.Host) bool {
+				who, err := m.Lookup(ctx, h)
+				return err == nil && who.Role == team.Manager
+			},
+			Run: func(ctx context.Context, call Call) (protocol.Result, error) {
+				out, err := run(ctx, m.manager(ctx, call.Host), call)
+				if errors.Is(err, errCaller) {
+					return unavailable(), nil
+				}
+				if err != nil {
+					return refused(err), nil
+				}
+				if text, ok := out.(string); ok {
+					return protocol.Result{Stdout: []byte(text)}, nil
+				}
+				return jsonResult(out)
+			},
+		})
+	}
+	return errors.Join(
+		add("create", "--name NAME --account ID --model ID [--reasoning LEVEL] [--machine-size SIZE] [--message TEXT] [--idempotency-key KEY]",
+			"Start an independent member on a fresh Machine.",
+			"Choose a granted account and model with tools account list and tools account models ACCOUNT. Reasoning prefers high when available. Use --reasoning persistent where supported. Machine size defaults to the project setting. Override it for this member with small, default, large or xlarge. Pass the brief with --message or pipe it using --stdin. Omit both for an idle member. The member gets no prior conversation. Provisioning runs concurrently with inference. Repeat the same request and idempotency key to recover a lost response.",
+			true, m.create),
+		add("list", "[--active] [--paused] [--archived] [--error] [--after CURSOR] [--limit N]",
+			"List unarchived members or use --archived for archived members only.",
+			"Returns members in creation order. The active array can include agent (primary loop), subagents (child loops) and background_commands. An empty array means idle. A paused member can still have active work. Use --active=false to find idle members. --error matches failures, including a subagent or Machine failure. Automatic waits are separate. Combine filters. Pass next_cursor as --after for the next page (default 100, maximum 1000).",
+			false, m.list),
+		add("get", "ID", "Inspect a member's assignment, Machine, subagents and current activity.",
+			"Includes waits and failures when present. waiting_for ready means that a limit stopped the agent and its choice has changed since: a message or member resume continues it.", false, m.get),
+		add("update", "ID [--name NAME] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
+			"Changing accounts requires --model. Subagents keep compatible settings or inherit the member's new selection. A new model prefers high when available. Use --reasoning persistent where supported. Active turns finish on their original selection. Resume separately after a pause or a limit.",
+			false, m.update),
+		add("pause", "ID", "Pause the primary agent. Subagents and dispatched commands continue.", "", false, m.control("paused", true, m.Work.Pause)),
+		add("resume", "ID", "Resume pending work in the primary agent.",
+			"Retries a provider wait immediately. If there is no pending work the agent stays idle. A direct message also clears a pause.", false, m.control("paused", false, m.Work.Resume)),
+		add("archive", "ID", "Interrupt the member and its subagents and suspend automations. Keep the Machine and dispatched commands.",
+			"", false, m.control("archived", true, m.Work.Archive)),
+		add("unarchive", "ID", "Reopen the member and its automations. Preserve individual pauses and provider waits.",
+			"", false, m.control("archived", false, m.Work.Reopen)),
+		add("setup logs", "ID", "Read the member's latest setup command output.", "", false, m.setupLogs),
+		add("setup retry", "ID [--latest]", "Retry failed provisioning on the same Machine.",
+			"Reuse the saved setup script. After a script failure, use --latest to retry with the current project machine-setup script.", false, m.setupRetry),
+	)
+}
+
+// errCaller is for a caller that is no Manager any more.
+var errCaller = problem.Denied.Errorf("only the Manager can do this")
+
+func (m Members) manager(ctx context.Context, h id.Host) workflows.Who {
+	return func(tx *store.Tx) (team.Subject, error) {
+		who, err := m.Resolve(tx, h, Invocation(ctx))
+		if err != nil || who.Role != team.Manager {
+			return team.Subject{}, errCaller
+		}
+		return who, nil
+	}
+}
+
+// find returns a member of the project of the caller. The Manager is not a member.
+func find(tx *store.Tx, who workflows.Who, member string) (team.Subject, error) {
+	by, err := who(tx)
+	if err != nil {
+		return team.Subject{}, err
+	}
+	m, err := team.Primary(tx, by.Project, id.Member(member))
+	if err != nil || member == "" || m.Role != team.Member {
+		return team.Subject{}, problem.NotFound.Errorf("There is no member %s.", member)
+	}
+	return m, nil
+}
+
+func (m Members) create(ctx context.Context, who workflows.Who, call Call) (any, error) {
+	n, key, err := parseCreate(call)
+	if err != nil {
+		return nil, err
+	}
+	member, err := m.Work.Create(ctx, who, key, n)
+	if err != nil {
+		return nil, err
+	}
+	state, _ := machineState(m.Machines.Status(ctx, member.Machine))
+	return struct {
+		ID    id.Member `json:"id"`
+		Name  string    `json:"name"`
+		State string    `json:"machine_state"`
+	}{member.Member, member.Name, state}, nil
+}
+
+func parseCreate(call Call) (n workflows.NewMember, key string, err error) {
+	f := newFlags()
+	f.StringVar(&n.Name, "name", "", "")
+	account := f.String("account", "", "")
+	f.StringVar(&n.Choice.Model, "model", "", "")
+	level := f.String("reasoning", "", "")
+	f.StringVar(&n.Size, "machine-size", "", "")
+	f.StringVar(&n.Message, "message", "", "")
+	f.StringVar(&key, "idempotency-key", rand.Text(), "")
+	if err := f.read(call.Args); err != nil {
+		return n, "", err
+	}
+	if !f.set["name"] || !f.set["account"] || !f.set["model"] || f.set["message"] && call.Stdin != nil {
+		return n, "", errUsage
+	}
+	n.Name = strings.TrimSpace(n.Name)
+	n.Choice.Account = id.Account(*account)
+	if n.Prefer = !f.set["reasoning"]; !n.Prefer {
+		n.Choice = withReasoning(n.Choice, *level)
+	}
+	if len(call.Stdin) > 0 {
+		n.Message = string(call.Stdin)
+	}
+	return n, key, nil
+}
+
+func (m Members) update(ctx context.Context, who workflows.Who, call Call) (any, error) {
+	name, rest, err := target(call.Args)
+	if err != nil {
+		return nil, err
+	}
+	var e workflows.Edit
+	f := newFlags()
+	f.StringVar(&e.Name, "name", "", "")
+	account := f.String("account", "", "")
+	f.StringVar(&e.Model, "model", "", "")
+	level := f.String("reasoning", "", "")
+	if err := f.read(rest); err != nil || len(f.set) == 0 {
+		return nil, errUsage
+	}
+	e.Account = id.Account(*account)
+	if f.set["reasoning"] {
+		e.Reasoning = func(c accounts.Choice) accounts.Choice { return withReasoning(c, *level) }
+	}
+	member, choice, err := m.Work.Update(ctx, func(tx *store.Tx) (team.Subject, error) { return find(tx, who, name) }, e)
+	if err != nil {
+		return nil, err
+	}
+	out := struct {
+		ID   id.Member `json:"id"`
+		Name string    `json:"name,omitempty"`
+		*assignment
+	}{ID: member.Member}
+	if f.set["name"] {
+		out.Name = member.Name
+	}
+	if f.set["account"] || f.set["model"] || f.set["reasoning"] {
+		out.assignment = new(assigned(choice))
+	}
+	return out, nil
+}
+
+// control returns a command that changes how a member works, and that then says how
+// the field of its receipt is.
+func (m Members) control(field string, value bool, change func(*store.Tx, team.Subject) error) func(context.Context, workflows.Who, Call) (any, error) {
+	return func(ctx context.Context, who workflows.Who, call Call) (any, error) {
+		name, rest, err := target(call.Args)
+		if err != nil || len(rest) > 0 {
+			return nil, errUsage
+		}
+		err = m.DB.Write(ctx, func(tx *store.Tx) error {
+			member, err := find(tx, who, name)
+			if err != nil {
+				return err
+			}
+			return change(tx, member)
+		})
+		return map[string]any{"id": name, field: value}, err
+	}
+}
+
+// one reads the member that is the only argument.
+func (m Members) one(ctx context.Context, who workflows.Who, args []string) (member team.Subject, err error) {
+	name, rest, err := target(args)
+	if err != nil || len(rest) > 0 {
+		return member, errUsage
+	}
+	err = m.DB.Read(ctx, func(tx *store.Tx) (err error) { member, err = find(tx, who, name); return err })
+	return member, err
+}
+
+func (m Members) setupLogs(ctx context.Context, who workflows.Who, call Call) (any, error) {
+	member, err := m.one(ctx, who, call.Args)
+	if err != nil {
+		return nil, err
+	}
+	text, err := m.Machines.SetupLogs(ctx, member.Machine)
+	if err == nil && len(text) >= protocol.MaxData {
+		err = problem.TooLarge.Errorf("The output is too large.")
+	}
+	return text, err
+}
+
+func (m Members) setupRetry(ctx context.Context, who workflows.Who, call Call) (any, error) {
+	name, rest, err := target(call.Args)
+	if err != nil {
+		return nil, err
+	}
+	f := newFlags()
+	latest := f.Bool("latest", false, "")
+	if err := f.read(rest); err != nil {
+		return nil, err
+	}
+	member, err := m.one(ctx, who, []string{name})
+	if err != nil {
+		return nil, err
+	}
+	// The attempt that is on record now is the one that the caller wants to repeat.
+	seen, err := m.Machines.Status(ctx, member.Machine)
+	if err != nil {
+		return nil, err
+	}
+	err = m.DB.Write(ctx, func(tx *store.Tx) error {
+		if _, err := find(tx, who, name); err != nil {
+			return err
+		}
+		return workflows.Provisioning{Log: m.Work.Log, Machines: m.Machines, Loop: m.Work.Loop}.RetrySetup(tx, member, seen, *latest)
+	})
+	if err != nil {
+		return nil, err
+	}
+	state, _ := machineState(m.Machines.Status(ctx, member.Machine))
+	return struct {
+		ID    id.Member `json:"id"`
+		State string    `json:"machine_state"`
+	}{member.Member, state}, nil
+}
+
+// assignment is what an agent works with.
+type assignment struct {
+	Account   id.Account `json:"account"`
+	Model     string     `json:"model"`
+	Reasoning string     `json:"reasoning,omitempty"`
+}
+
+func assigned(c accounts.Choice) assignment {
+	return assignment{c.Account, c.Model, reasoning(c)}
+}
