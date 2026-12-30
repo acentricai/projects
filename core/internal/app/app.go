@@ -123,6 +123,9 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
 		return err
 	}
+	if err := tools.RegisterTemplates(registry, callers); err != nil {
+		return err
+	}
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
@@ -135,6 +138,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Machines(db, ms),
 		handlers.MachineLifecycle(db, ms),
 		handlers.Boat(ms),
+		handlers.Templates(db, log, ms),
 		handlers.MachineTerminals(ms),
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
@@ -190,7 +194,10 @@ func Run(ctx context.Context, c Config) (err error) {
 		releases = filepath.Join(filepath.Dir(exe), "hosts")
 	}
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
-	if err := ms.Start(ctx, machines.Handlers{Commands: jobs, Installer: machines.Deployment{Deployer: deploy}}); err != nil {
+	if err := ms.Start(ctx, machines.Handlers{
+		Commands: jobs, Installer: machines.Deployment{Deployer: deploy},
+		Templates: templateHandlers(git, engine),
+	}); err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return nil
 		}
