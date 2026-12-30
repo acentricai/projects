@@ -126,6 +126,9 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := tools.RegisterEvents(registry, callers, log); err != nil {
 		return err
 	}
+	if err := tools.RegisterSubagents(registry, callers, workflows.Members{Mail: post, Loop: engine, Machines: ms}); err != nil {
+		return err
+	}
 	if err := tools.RegisterMessages(registry, callers, post); err != nil {
 		return err
 	}
