@@ -81,3 +81,22 @@ func TestPrivateClone(t *testing.T) {
 	git("-c", "http.proxy="+proxy.URL, "-c", "http.sslVerify=false", "clone", "https://github.com/private.git", "copy")
 	git("-C", "copy", "rev-parse", "--verify", "HEAD")
 }
+
+func TestUnassignedDuringRefresh(t *testing.T) {
+	ctx := t.Context()
+	assigned := true
+	g := service(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user" {
+			fmt.Fprint(w, `{"id":42,"login":"fixture"}`)
+			return
+		}
+		assigned = false
+		fmt.Fprint(w, `{"access_token":"updated"}`)
+	})
+	_, err := g.save(ctx, expiring, "")
+	must(t, err)
+	resolve := g.CommandEnvironment(func(*store.Tx, id.Machine) (bool, error) { return assigned, nil })
+	if env, err := resolve(ctx, id.New[id.Machine]()); err != nil || len(env) != 0 || assigned {
+		t.Fatal("wrong environment after assignment change", err)
+	}
+}
