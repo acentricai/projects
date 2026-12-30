@@ -354,7 +354,7 @@ func TestFailureDelay(t *testing.T) {
 	}
 	w.restart()
 	w.send(a, "two", team.Direct)
-	if st := w.status(a); st.Waiting != Failure || !st.Until.Equal(first) || st.Problem != "" {
+	if st := w.status(a); st.Waiting != Failure || !st.Until.Equal(first) || !st.NextCheck.Equal(first) || st.WaitReason != "" || st.Problem != "" {
 		t.Fatal(st)
 	}
 	w.busy.Store(3)

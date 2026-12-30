@@ -112,7 +112,7 @@ func TestLimit(t *testing.T) {
 	w := newWorld(t, nil)
 	reset := soon(time.Hour)
 	a := limited(w, reset)
-	if st := w.status(a); st.Waiting != Limit || !st.Until.Equal(reset) || st.Activity != Idle || st.Inputs != 1 {
+	if st := w.status(a); st.Waiting != Limit || st.WaitReason != "usage" || !st.Until.Equal(reset) || !st.NextCheck.Equal(reset) || st.Activity != Idle || st.Inputs != 1 {
 		t.Fatal(st)
 	}
 	w.send(a, "two", team.Notice)
@@ -125,7 +125,7 @@ func TestLimit(t *testing.T) {
 	if time.Now().Before(due) || p.account != w.account || p.model != scripted.Model {
 		t.Fatal(p)
 	}
-	if st := w.status(a); st.Activity != Idle || st.Problem != LimitReached || !st.Until.IsZero() {
+	if st := w.status(a); st.Activity != Idle || st.Problem != LimitReached || !st.Until.IsZero() || !st.NextCheck.IsZero() {
 		t.Fatal(st)
 	}
 	reset = soon(2 * time.Hour)
@@ -176,7 +176,7 @@ func TestLateLimitAnswer(t *testing.T) {
 	t.Run("switched", func(t *testing.T) {
 		w, a, other, p := start(t)
 		w.use(a, other, true)
-		if st := w.status(a); st.Waiting != Ready || st.Problem != "" || !st.Until.IsZero() {
+		if st := w.status(a); st.Waiting != Ready || st.Problem != "" || st.WaitReason != "" || !st.Until.IsZero() || !st.NextCheck.IsZero() {
 			t.Fatal(st)
 		}
 		p.limits <- full(w)
@@ -221,7 +221,7 @@ func TestLateLimitAnswer(t *testing.T) {
 		w, a, _, p := start(t)
 		before := w.waiting(a)
 		w.pause(a)
-		if st := w.status(a); st.Activity != Paused || st.Waiting != "" || !st.Until.IsZero() {
+		if st := w.status(a); st.Activity != Paused || st.Waiting != "" || !st.Until.IsZero() || !st.NextCheck.IsZero() {
 			t.Fatal(st)
 		}
 		p.limits <- full(w)
@@ -248,7 +248,7 @@ func TestLimitWithoutTime(t *testing.T) {
 		if left := time.Until(moment(w.waiting(a).due)); left > d || left < d-5*time.Second {
 			t.Fatal(left)
 		}
-		if st := w.status(a); st.Problem != LimitReached || !st.Until.IsZero() {
+		if st := w.status(a); st.Problem != LimitReached || !st.Until.IsZero() || !st.NextCheck.Equal(moment(w.waiting(a).due)) {
 			t.Fatal("made up a time", st)
 		}
 	}

@@ -248,9 +248,12 @@ type Status struct {
 	Run      id.Run          // The turn that is running or uncertain.
 	Choice   accounts.Choice // Of that turn.
 	Problem  Problem
-	Waiting  Reason    // It continues by itself, unless this is Ready. Empty while it is paused.
-	Until    time.Time // Zero if that is not known.
-	Inputs   int       // Waiting for a turn.
+	Waiting  Reason // It continues by itself, unless this is Ready. Empty while it is paused.
+	Inputs   int    // Waiting for a turn.
+
+	Until      time.Time // When it can continue, such as the reset of a limit. Zero if nobody knows.
+	NextCheck  time.Time // When it tries again. At a limit this asks first whether it is over.
+	WaitReason string    // The kind of limit: usage, rate or spend.
 }
 
 // Status returns the state of each agent that exists.
@@ -269,14 +272,14 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		}
 		st := Status{Activity: Idle}
 		var paused bool
-		var state string
+		var state, kind string
 		var due, reset, repair int64
-		err := tx.QueryRow(`SELECT coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.reset, 0),
+		err := tx.QueryRow(`SELECT coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.kind, ''), coalesce(w.reset, 0),
  coalesce(t.run, ''), coalesce(t.state, ''), coalesce(t.account, ''), coalesce(t.model, ''), coalesce(t.reasoning, ''), coalesce(t.persistent, 0), coalesce(r.due, 0),
  (SELECT count(*) FROM inputs i WHERE i.agent=a.value AND i.run IS NULL)
  FROM (SELECT ? AS value) a LEFT JOIN loops l ON l.agent=a.value LEFT JOIN waits w ON w.agent=a.value
  LEFT JOIN turns t ON t.agent=a.value AND t.state IN ('active', 'uncertain') LEFT JOIN repairs r ON r.run=t.run`, a).
-			Scan(&paused, &st.Problem, &st.Waiting, &due, &reset, &st.Run, &state, &st.Choice.Account, &st.Choice.Model, &st.Choice.Reasoning, &st.Choice.Persistent, &repair, &st.Inputs)
+			Scan(&paused, &st.Problem, &st.Waiting, &due, &kind, &reset, &st.Run, &state, &st.Choice.Account, &st.Choice.Model, &st.Choice.Reasoning, &st.Choice.Persistent, &repair, &st.Inputs)
 		if err != nil {
 			return nil, err
 		}
@@ -292,23 +295,27 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		if at.phase != "" && at.phase != Recovering && at.phase != Checking {
 			st.Activity, st.Phase, st.Since = Working, at.phase, at.since
 		}
+		until := due
 		switch {
 		case state == "uncertain" && st.Phase == "" && st.Problem == "":
-			st.Problem, st.Waiting, due = ReconciliationRequired, Recovery, repair
+			st.Problem, st.Waiting, due, until = ReconciliationRequired, Recovery, repair, repair
 		case st.Problem != "":
-			st.Waiting, due = "", 0
+			st.Waiting = ""
 		case due == 0, st.Waiting == Failure && due <= now:
 			st.Waiting = "" // It may start again. The row only counts the attempts.
 		case due < 0:
 			st.Waiting = Ready
 		case st.Waiting == Limit:
-			st.Problem, due = LimitReached, reset
-		}
-		if due > now && st.Waiting != "" {
-			st.Until = moment(due)
+			st.Problem, st.WaitReason, until = LimitReached, kind, reset
 		}
 		if paused {
-			st.Activity, st.Waiting, st.Until = Paused, "", time.Time{}
+			st.Activity, st.Waiting = Paused, ""
+		}
+		if st.Waiting != "" && until > now {
+			st.Until = moment(until)
+		}
+		if st.Waiting != "" && due > now {
+			st.NextCheck = moment(due)
 		}
 		if !slices.Contains(active, a) {
 			st.Activity = Archived
