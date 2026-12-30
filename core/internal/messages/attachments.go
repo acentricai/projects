@@ -232,10 +232,9 @@ func (f *files) open(a id.Attachment) (*os.File, error) {
 }
 
 // Files are the attachments of a Draft. They are prepared before the transaction,
-// because that reads whole files. If it failed, only Append says so: the first
-// message of a retry has used up the uploads, and Append still returns it.
+// because that reads whole files. If it failed, only Append says so: the same request
+// may have used up the uploads just now, and then Append returns its message.
 type Files struct {
-	names  []string // As the request has them.
 	list   []Attachment
 	images []loop.Image
 	err    error
@@ -251,9 +250,6 @@ func (s *Service) Uploads(ctx context.Context, p id.Project, ids []id.Attachment
 		return Files{err: problem.Invalid.Errorf("a message can have up to %d attachments", maxAttachments)}
 	}
 	var out Files
-	for _, a := range ids {
-		out.names = append(out.names, string(a))
-	}
 	seen := map[id.Attachment]bool{}
 	out.err = s.files.db.Read(ctx, func(tx *store.Tx) error {
 		for _, which := range ids {

@@ -167,6 +167,14 @@ func TestChatChangeOnSend(t *testing.T) {
 	refused("not offered", Change{start, accounts.Choice{Account: d.two, Model: "old"}}, problem.Denied)
 	d.new.check = func() error { return errors.New("private text of the provider") }
 	refused("provider down", Change{start, switched}, problem.Unavailable)
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	d.new.check = func() error { <-short.Done(); return errors.New("private text of the provider") }
+	_, err := d.SendOwner(short, OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "slow", Content: "x", Change: &Change{start, switched}})
+	want(t, err, context.DeadlineExceeded)
+	if d.inputs() != 0 {
+		t.Fatal("sent after the time was over")
+	}
 	d.new.check = func() error { return nil }
 
 	first, err := d.owner("k", &Change{start, same})
@@ -198,6 +206,20 @@ func TestChatChangeOnSend(t *testing.T) {
 	want(t, err, problem.Invalid)
 	if d.models() != "two both both both" || d.inputs() != 2 {
 		t.Fatal(d.models(), d.inputs())
+	}
+}
+
+// The key belongs to the request as it was, also if its uploads cannot be used.
+func TestKeyOfOtherRequest(t *testing.T) {
+	d := newDesk(t)
+	_, err := d.owner("k", nil)
+	check(t, err)
+	for _, n := range []int{1, 257} {
+		_, err := d.SendOwner(t.Context(), OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "k", Content: "Go on", Attachments: make([]id.Attachment, n)})
+		want(t, err, problem.Conflict)
+	}
+	if d.inputs() != 1 {
+		t.Fatal(d.inputs())
 	}
 }
 
