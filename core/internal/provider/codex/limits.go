@@ -39,12 +39,12 @@ type quotas struct {
 
 // Limits reads the runtime's authenticated, multi-bucket snapshot without inference.
 func (p *Provider) Limits(ctx context.Context) (provider.Limits, error) {
-	return lifecycle.Limits(ctx, p.runtime, func(ctx context.Context) (provider.Limits, error) {
+	return lifecycle.Limits(ctx, p.runtime, func(ctx context.Context) (out provider.Limits, err error) {
 		s, err := p.checkout(ctx, "")
 		if err != nil {
 			return provider.Limits{}, err
 		}
-		defer p.checkin("", s)
+		defer p.checkin("", s, &err)
 		return p.readLimits(ctx, s.srv)
 	})
 }

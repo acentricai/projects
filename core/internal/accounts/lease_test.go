@@ -113,8 +113,8 @@ func TestRetirementWaitsForSettlement(t *testing.T) {
 			if how == "close" {
 				go func() { s.Close(); close(closed) }()
 			} else {
-				err := s.WithRecovery(t.Context(), c.Account, "s", func(context.Context, Repair) error { return provider.ErrWorkerLost })
-				if !errors.Is(err, provider.ErrWorkerLost) {
+				err := s.WithRecovery(t.Context(), c.Account, "s", func(context.Context, Repair) error { return provider.ErrRuntimeLost })
+				if !errors.Is(err, provider.ErrRuntimeLost) {
 					t.Fatal(err)
 				}
 				close(closed)
@@ -483,4 +483,59 @@ func TestOpenWithoutPendingUsageSkipsWrite(t *testing.T) {
 		_, err := l.Open(ctx, "idle-s")
 		return err
 	}))
+}
+
+// A stays in a turn while B loses its worker. Before A finishes, C must be
+// able to start and B must be able to reconcile and continue on the same account.
+func TestLocalWorkerLoss(t *testing.T) {
+	ctx := t.Context()
+	started := make(chan *scripted.Turn, 1)
+	p := scripted.New(func(turn *scripted.Turn) {
+		switch turn.Request.RunID {
+		case "long":
+			started <- turn
+		case "lost":
+			turn.Lose(provider.NativeRunInterrupted, "")
+		default:
+			turn.Finish("done")
+		}
+	})
+	s, _ := newAccounts(t, p.Open)
+	k := register(t, s, "scripted")
+	c, g := Choice{Account: k, Model: scripted.Model}, Grants{k: {scripted.Model: {}}}
+	play := func(name id.Agent, runID string) error {
+		return s.WithSelection(ctx, agent(name), c, g, func(ctx context.Context, l Sessions) error {
+			var session provider.Session
+			var err error
+			if runID == "retry" {
+				session, err = l.Open(ctx, string(name))
+			} else {
+				session, err = l.Create(ctx, provider.SessionConfig{ID: string(name)})
+			}
+			if err != nil {
+				return err
+			}
+			_, err = session.Run(ctx, provider.RunRequest{RunID: runID, Input: "hello"}, provider.Handlers{})
+			if runID == "lost" {
+				return errors.Join(err, provider.ErrWorkerLost)
+			}
+			return err
+		})
+	}
+	done := make(chan error, 1)
+	go func() { done <- play("a", "long") }()
+	var long *scripted.Turn
+	select {
+	case long = <-started:
+	case err := <-done:
+		t.Fatal("long turn did not start", err)
+	}
+	if err := play("b", "lost"); !errors.Is(err, provider.ErrSessionLost) || !errors.Is(err, provider.ErrWorkerLost) {
+		t.Fatal("lost interruption evidence", err)
+	}
+	check(t, play("c", "new"))
+	check(t, s.WithRecovery(ctx, k, "b", func(ctx context.Context, r Repair) error { return r.Rollback(ctx) }))
+	check(t, play("b", "retry"))
+	long.Finish("done")
+	check(t, <-done)
 }

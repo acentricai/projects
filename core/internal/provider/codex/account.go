@@ -183,12 +183,12 @@ func (p *Provider) checkExecution(ctx context.Context, s *server) error {
 }
 
 func (p *Provider) Account(ctx context.Context) (provider.Account, error) {
-	return lifecycle.Account(ctx, p.runtime, func(ctx context.Context) (provider.Account, error) {
+	return lifecycle.Account(ctx, p.runtime, func(ctx context.Context) (out provider.Account, err error) {
 		s, err := p.checkout(ctx, "")
 		if err != nil {
 			return provider.Account{}, err
 		}
-		defer p.checkin("", s)
+		defer p.checkin("", s, &err)
 		return p.readAccount(ctx, s.srv)
 	})
 }

@@ -23,7 +23,7 @@ import (
 )
 
 var (
-	ErrWorkerLost    = fmt.Errorf("codex: worker lost, reopen the provider and reconcile interrupted work: %w", provider.ErrWorkerLost)
+	ErrWorkerLost    = fmt.Errorf("codex: app-server stopped: %w", provider.ErrWorkerLost)
 	ErrSessionLost   = provider.ErrSessionLost
 	ErrConfigChanged = provider.ErrConfigChanged
 	ErrProtocol      = fmt.Errorf("codex: unexpected app-server response: %w", provider.ErrProtocol)
@@ -312,7 +312,7 @@ func (p *Provider) Run(ctx context.Context, r adapter.Request, h provider.Handle
 	return result, nil
 }
 
-func (p *Provider) withSession(ctx context.Context, r adapter.Request, bridge *turn.Bridge, fn func(context.Context, *session, *binding) (provider.Result, error)) error {
+func (p *Provider) withSession(ctx context.Context, r adapter.Request, bridge *turn.Bridge, fn func(context.Context, *session, *binding) (provider.Result, error)) (err error) {
 	if r.ConfigRevision == 0 {
 		return provider.ErrInvalidRequest
 	}
@@ -356,7 +356,7 @@ func (p *Provider) withSession(ctx context.Context, r adapter.Request, bridge *t
 	if err != nil {
 		return err
 	}
-	defer p.checkin(key, s)
+	defer p.checkin(key, s, &err)
 	if err := p.checkExecution(ctx, s.srv); err != nil {
 		return err
 	}
