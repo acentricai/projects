@@ -11,7 +11,7 @@ import (
 
 func TestOwnerAvatar(t *testing.T) {
 	s := projectFixture(t)
-	for pattern, h := range Owner(s.db, s.group) {
+	for pattern, h := range Owner(s.db, s.log, s.group) {
 		s.mux.HandleFunc(pattern, h)
 	}
 	const path = "/v1/owner"

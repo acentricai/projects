@@ -40,6 +40,7 @@ type Server struct {
 	core     *core
 	limits   limiter
 	mux      *http.ServeMux
+	handler  http.Handler
 	policy   string // Of the web client's page.
 }
 
@@ -50,7 +51,8 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{origin: origin, devices: devices.New(c.DB), core: newCore(c.Core), mux: http.NewServeMux(), policy: pagePolicy(origin)}
+	mux := http.NewServeMux()
+	s := &Server{origin: origin, devices: devices.New(c.DB), core: newCore(c.Core), mux: mux, handler: compress(mux), policy: pagePolicy(origin)}
 	s.previews = previews.New(c.DB, s.devices, s.core, origin)
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("GET /api/session", s.paired(s.session))
@@ -169,7 +171,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusForbidden, api.CodeDenied, "this request comes from another site")
 		return
 	}
-	s.mux.ServeHTTP(w, r)
+	s.handler.ServeHTTP(w, r)
 }
 
 // bodyLimit is how long a paired browser may take to send a request, such as a

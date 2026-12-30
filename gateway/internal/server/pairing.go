@@ -148,7 +148,7 @@ func (s *Server) cancelKey(w http.ResponseWriter, r *http.Request, d devices.Dev
 
 // events tells open tabs that the devices or keys have changed, and at the end
 // that this browser was removed. It never says what has changed.
-func (s *Server) events(w http.ResponseWriter, r *http.Request, _ devices.Device) {
+func (s *Server) events(w http.ResponseWriter, r *http.Request, d devices.Device) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	send := func(text string) bool {
 		_, err := fmt.Fprint(w, text)
@@ -156,7 +156,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request, _ devices.Device
 	}
 	beat := time.NewTicker(heartbeat)
 	defer beat.Stop()
-	text := "data: changed\n\n"
+	text := fmt.Sprintf("id: %s\ndata: changed\n\n", d.ID)
 	for {
 		changed := s.devices.Changed()
 		if !send(text) {

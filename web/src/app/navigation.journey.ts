@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { button, heading, journeys, phone, shot } from "../../journeys/browser.ts";
+import { fakeChat } from "../../journeys/chat.ts";
 import { fakeProject, type Fake } from "../../journeys/fake.ts";
 
 const { fake: start, paired } = journeys();
@@ -212,4 +213,49 @@ test("follows the chosen theme", async () => {
   await shot(p, "home-light");
   await p.emulateMedia({ colorScheme: "dark" });
   await p.locator('html[data-theme="dark"]').waitFor();
+});
+
+test("keeps unsent chat drafts when a lazy chunk fails to load", async () => {
+  const fake = await two();
+  fakeChat(fake);
+  const p = await paired(fake);
+  const composer = p.getByRole("textbox", { name: "Message" });
+  await composer.waitFor();
+  await composer.fill("Keep this unsent draft");
+
+  // Simulate an upgrade replacing hashed chunks while the tab stays open.
+  await p.route("**/assets/*.js", (route) => route.fulfill({ status: 404, body: "not found" }));
+
+  // Account settings: modal fallback dismisses cleanly without losing the draft.
+  await button(p, "Profile, Test User").click();
+  await p.getByRole("menuitem", { name: "Settings" }).click();
+  const dialog = p.getByRole("dialog", { name: "Couldn’t open Account settings" });
+  await dialog.waitFor();
+  await button(p, "Close").click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await composer.inputValue(), "Keep this unsent draft");
+
+  // Reopening a failed lazy modal stays local and dismisses with Escape.
+  await button(p, "Profile, Test User").click();
+  await p.getByRole("menuitem", { name: "Settings" }).click();
+  await dialog.waitFor();
+  await p.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await composer.inputValue(), "Keep this unsent draft");
+
+  // Project settings: local fallback below ChatState returns to chat with the draft intact.
+  await button(p, "Project, Default").click();
+  await p.getByRole("menuitem", { name: "Project Settings" }).click();
+  await heading(p, "Couldn’t open Project settings");
+  await button(p, "Back to chat").click();
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(), "Keep this unsent draft");
+
+  // Create project: local fallback below ChatState goes back with the draft intact.
+  await button(p, "Project, Default").click();
+  await p.getByRole("menuitem", { name: "New project" }).click();
+  await heading(p, "Couldn’t open Create project");
+  await button(p, "Back").click();
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(), "Keep this unsent draft");
 });

@@ -10,7 +10,7 @@ import mark from "../ui/mark.svg";
 import { accountLabel } from "../ui/providers.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
-import { Conversation } from "./Conversation.tsx";
+import { Conversation, preloadMarkdown } from "./Conversation.tsx";
 import type { Mailbox, Thread } from "./history.ts";
 import { MachineNotice } from "./MachineNotice.tsx";
 import { StuckNotice } from "./StuckNotice.tsx";
@@ -42,6 +42,9 @@ function Existing(props: Props & { member: string }) {
   const mailbox = useMailbox(project.id, member);
   const thread = useLive(mailbox.query);
   const missing = route.at === "member" && (thread.error?.code === "not_found" || member === project.manager);
+  useEffect(() => {
+    void preloadMarkdown();
+  }, []);
   useEffect(() => {
     if (!missing) return;
     if (thread.error?.code === "not_found") {

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { CallError } from "../api/client.ts";
 import { readSession, type Device } from "../api/session.ts";
 import { suggestName } from "../pair/device-name.ts";
-import { Pair } from "../pair/Pair.tsx";
-import { Welcome } from "../ui/index.ts";
+
+const Pair = lazy(() => import("../pair/Pair.tsx").then((m) => ({ default: m.Pair })));
+import { ChunkBoundary, Welcome } from "../ui/index.ts";
 import { Connected } from "./Connected.tsx";
 
 const nameKey = "projects-device-name";
@@ -80,13 +81,17 @@ export function App() {
   if (state === "pair") {
     const lastName = previousName();
     return (
-      <Pair
-        key={key}
-        initial={key}
-        suggested={lastName || suggestName(navigator.userAgent)}
-        returning={!!lastName}
-        onPaired={enter}
-      />
+      <ChunkBoundary full title="Couldn’t open pairing">
+        <Suspense fallback={null}>
+          <Pair
+            key={key}
+            initial={key}
+            suggested={lastName || suggestName(navigator.userAgent)}
+            returning={!!lastName}
+            onPaired={enter}
+          />
+        </Suspense>
+      </ChunkBoundary>
     );
   }
   return <Connected key={state.id} device={state} onExit={exit} />;

@@ -49,7 +49,7 @@ function keepOpen(connect: Connect, { url, wire, lost }: Handlers) {
  * one, or without a number, such as a Machine going offline, was not announced.
  */
 export function followChanges(
-  on: { started: () => void; change: (change: Change) => void; lost: () => void },
+  on: { started: (number: number) => void; change: (change: Change) => void; lost: () => void },
   connect: Connect = eventSource,
 ) {
   let last: number | undefined;
@@ -59,7 +59,7 @@ export function followChanges(
     wire(source) {
       source.addEventListener("start", (event) => {
         last = (JSON.parse(event.data) as ChangesStart).number;
-        on.started();
+        on.started(last);
       });
       source.onmessage = (event) => {
         const change = JSON.parse(event.data) as Change;
@@ -72,7 +72,7 @@ export function followChanges(
 
 /** Follows Gateway's list of paired browsers. */
 export function followDevices(
-  on: { changed: () => void; signedOut: () => void; lost: () => void },
+  on: { changed: (deviceId?: string) => void; signedOut: () => void; lost: () => void },
   connect: Connect = eventSource,
 ) {
   return keepOpen(connect, {
@@ -81,7 +81,7 @@ export function followDevices(
     wire(source) {
       source.onmessage = (event) => {
         if (event.data === "signed_out") on.signedOut();
-        else on.changed();
+        else on.changed(event.lastEventId || undefined);
       };
     },
   });

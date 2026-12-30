@@ -57,7 +57,7 @@ func TestFirstProjectTwice(t *testing.T) {
 			check(t, err)
 			ms := machines.New(db, log, commandRegistry{&linktest.Machine{}})
 
-			handlers := Setup(db, ac, ms)
+			handlers := Setup(db, log, ac, ms)
 			for pattern, h := range Projects(db, log, ac, ms, team.New(log)) {
 				handlers[pattern] = h
 			}
@@ -77,6 +77,9 @@ func TestFirstProjectTwice(t *testing.T) {
 				defer res.Body.Close()
 				if res.StatusCode != http.StatusOK {
 					t.Fatal(res.Status)
+				}
+				if res.Header.Get(api.ChangeHeader) == "" {
+					t.Fatalf("GET /v1/setup missing %s header", api.ChangeHeader)
 				}
 				check(t, json.UnmarshalRead(res.Body, &out))
 				return out

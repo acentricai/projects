@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
-import { onSignedOut } from "../api/client.ts";
-import { Live } from "../api/live.ts";
-import { deviceKind, session, type Device } from "../api/session.ts";
-import { followChanges, followDevices } from "../api/stream.ts";
+import type { Live } from "../api/live.ts";
+import { session, type Device } from "../api/session.ts";
 import { LiveProvider, useLive } from "../api/useLive.ts";
 import { ChatState } from "../chat/index.tsx";
 import { Setup } from "../start/index.tsx";
 import { useLasting } from "../ui/index.ts";
+import { connectLive } from "./connect.ts";
 import { Frame } from "./Frame.tsx";
 
 /** Everything a paired browser sees, kept up to date while it is open. */
@@ -16,39 +15,22 @@ export function Connected({ device, onExit }: { device: Device; onExit: () => vo
   const away = useLasting(down, 3000); // A restart of Core takes less.
 
   useEffect(() => {
-    const live = new Live(() => !document.hidden);
-    // A failing stream can mean that this browser was removed.
-    const lost = () => live.refresh(session);
-    const closeChanges = followChanges({
-      started: () => {
-        setDown(false);
-        live.refreshAll({ certain: true });
-      },
-      change: (change) => live.signal(change),
-      lost: () => {
-        setDown(true);
-        lost();
-      },
+    const { live, close } = connectLive({
+      device,
+      visible: () => !document.hidden,
+      onDown: setDown,
+      onExit,
     });
-    const closeDevices = followDevices({
-      changed: () => live.signal({ kind: deviceKind, id: "" }),
-      signedOut: onExit,
-      lost,
-    });
-    const forget = onSignedOut(onExit);
     const refresh = () => live.refreshAll();
     addEventListener("focus", refresh);
     addEventListener("online", refresh);
     document.addEventListener("visibilitychange", refresh);
     setLive(live);
     return () => {
-      closeChanges();
-      closeDevices();
-      forget();
+      close();
       removeEventListener("focus", refresh);
       removeEventListener("online", refresh);
       document.removeEventListener("visibilitychange", refresh);
-      live.close();
     };
   }, [onExit]);
 

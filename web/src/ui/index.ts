@@ -7,6 +7,7 @@ export { Avatar, type AvatarLook } from "./avatar.tsx";
 export { AvatarPicker } from "./avatar-picker.tsx";
 export { BoatMark } from "./boat-mark.tsx";
 export { Button } from "./button.tsx";
+export { ChunkBoundary } from "./ChunkBoundary.tsx";
 export { GitHubMark, GitHubPicture } from "./github-mark.tsx";
 export { Input } from "./input.tsx";
 export { NameField } from "./name-field.tsx";
