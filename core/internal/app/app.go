@@ -154,6 +154,9 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := tools.RegisterMembers(registry, tools.Members{Callers: callers, Work: members}); err != nil {
 		return err
 	}
+	if err := tools.RegisterSubagents(registry, callers, members); err != nil {
+		return err
+	}
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
