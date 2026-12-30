@@ -1,7 +1,7 @@
 // Members, conversations and models, as Core answers. Every member replies to
 // every message, unless a test takes over with `auto = false`.
 import { randomUUID } from "node:crypto";
-import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, RestartMachine, RetrySetup, SendMessage, Stop } from "../src/api/generated.ts";
+import type { AbandonTurn, Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, RestartMachine, RetrySetup, SendMessage, Stop } from "../src/api/generated.ts";
 import { Failure, Raw, type Call, type Fake } from "./fake.ts";
 
 const astra: Choice = { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" };
@@ -57,6 +57,8 @@ export function fakeChat(fake: Fake) {
     uploads: 0,
     /** The keys of the restarts that people asked for. */
     restarts: [] as string[],
+    /** The turns that people continued without, one for each request. */
+    abandoned: [] as string[],
     /** The retries of a failed setup, one for each key. */
     retries: new Map<string, { member: string; body: unknown }>(),
     /** Whether a setup script ran, or the failure came before it. */
@@ -175,6 +177,7 @@ export function fakeChat(fake: Fake) {
         const member = find(call);
         const { change } = call.body as SendMessage;
         if (change && JSON.stringify(change.before) !== JSON.stringify(member.choice)) throw new Failure("conflict", member);
+        if (change && member.stuck) throw new Failure("busy");
         if (change) member.choice = change.next;
         return receive(member, call.body as SendMessage);
       }),
@@ -188,6 +191,14 @@ export function fakeChat(fake: Fake) {
     "POST /v1/projects/{project}/members/{member}/resume": (call) => {
       const member = find(call);
       chat.set(member, { stop: undefined });
+      return member;
+    },
+    "POST /v1/projects/{project}/members/{member}/abandon": (call) => {
+      const member = find(call);
+      const { turn } = call.body as AbandonTurn;
+      const left = member.stuck?.filter((stuck) => stuck.turn !== turn);
+      chat.abandoned.push(turn);
+      chat.set(member, { stuck: left?.length ? left : undefined });
       return member;
     },
     "POST /v1/projects/{project}/members/{member}/machine/restart": ({ key, ...rest }) => {

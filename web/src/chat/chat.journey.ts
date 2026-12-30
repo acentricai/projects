@@ -524,6 +524,51 @@ test("starts a failed setup again, for a member and for the Manager", async () =
   }
 });
 
+test("continues without a turn that nobody can settle, only after a question", async () => {
+  const { fake, chat } = await two();
+  const member = chat.add("pr-one", "Night shift");
+  chat.set(member, { stuck: [{ turn: "run-own" }, { turn: "run-child", subagent: "Reader" }], stop: { reason: "checking", resume: false } });
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  await p.getByText("It’s unclear how the last turn ended.").waitFor();
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await field(p).fill("Go on");
+  await field(p).press("Enter");
+  await p.getByText(/^The model can’t change yet\./).first().waitFor();
+  assert.equal(await field(p).inputValue(), "Go on");
+
+  const links = button(p, "Continue without it");
+  await links.first().click();
+  await p.getByRole("dialog", { name: "Continue without the last turn?" }).waitFor();
+  await shot(p, "turn-stuck");
+  await button(p, "Cancel").click();
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(chat.abandoned, []);
+
+  // It may still run. Then the answer is lost, and the notice of the change too.
+  fake.silent = true;
+  await links.first().click();
+  await intercept(p, "POST", "**/abandon", (route) => route.fulfill({ status: 409, json: { code: "busy", message: "busy" } }), loseAnswer);
+  await button(p, "Continue").click();
+  await p.getByText("The turn may still be running. Try again in a moment.").first().waitFor();
+  await button(p, "Continue").click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  await button(p, "Continue").click();
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(chat.abandoned, ["run-own", "run-own"]);
+
+  await p.getByText("It’s unclear how the last turn of Reader ended.").waitFor();
+  assert.equal(await links.count(), 1);
+  await links.click();
+  await p.getByRole("dialog", { name: "Continue without the last turn of Reader?" }).waitFor();
+  await button(p, "Continue").click();
+  await links.waitFor({ state: "detached" });
+  assert.deepEqual(chat.abandoned, ["run-own", "run-own", "run-child"]);
+
+  await field(p).press("Enter");
+  await said(p, "Member").getByText(/through claude-opus-5-6/).waitFor();
+});
+
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
   const { fake, chat } = await two();
   chat.add("pr-one", "Older");
