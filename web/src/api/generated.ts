@@ -500,6 +500,8 @@ export interface MachineSetup {
   reason?: string;
 }
 
+export type MachineState = "starting" | "ready" | "offline" | "not_answering" | "restarting";
+
 /** MachineStatus is passive: it never wakes compute to answer a status request. */
 export interface MachineStatus {
   id: string;
@@ -553,6 +555,18 @@ export interface Member {
   stop?: Stop;
   /** Message.Number of the newest unread message to the owner. 0 if there is none. */
   unread: number;
+}
+
+/**
+ * MemberMachine describes availability, not project setup or agent activity.
+ * A sleeping sandbox can be offline without a fault.
+ */
+export interface MemberMachine {
+  state: MachineState;
+  /** Safe for display, including the last failed restart. */
+  reason?: string;
+  /** Only for managed Boat sandboxes. */
+  restartable: boolean;
 }
 
 export type MemberRole = "manager" | "member";
@@ -791,6 +805,14 @@ export interface ResourceTool {
   stdin: boolean;
 }
 
+/**
+ * RestartMachine must explicitly confirm that running work will be lost.
+ * The owner requests a normal disk save and a fresh resume, never a forced stop.
+ */
+export interface RestartMachine {
+  confirm: boolean;
+}
+
 export interface RetryMachineSetup {
   attempt: number;
   use_project_setup: boolean;
@@ -986,6 +1008,7 @@ export interface Routes {
   "GET /v1/projects/{project}/manager/terminal": { key: false };
   "DELETE /v1/projects/{project}/manager/terminals/{terminal}": { key: false };
   "GET /v1/projects/{project}/manager/terminals": { key: false; response: Terminal[] };
+  "POST /v1/projects/{project}/members/{member}/machine/restart": { key: true; request: RestartMachine; response: MemberMachine };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };
   "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
