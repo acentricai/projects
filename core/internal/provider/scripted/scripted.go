@@ -456,6 +456,8 @@ func (t *Turn) Compact(done provider.CompactionStage) {
 }
 
 // Call calls tools that overlap, and returns their results in the same order.
+// Live events group the calls together. Recovery pairs each call with its
+// result instead, as Codex does when reading native history.
 func (t *Turn) Call(calls ...provider.ToolCall) (results []provider.ToolResult) {
 	t.step(func(p *play) error {
 		for i := range calls {
@@ -481,6 +483,13 @@ func (t *Turn) Call(calls ...provider.ToolCall) (results []provider.ToolResult) 
 			finished := provider.ToolFinished{CallID: c.ID, ImageDigest: provider.DigestImages(r.Images), Result: provider.ToolResult{Text: r.Text, IsError: r.IsError}}
 			if err := p.emit(finished); err != nil {
 				return err
+			}
+		}
+		if n := len(calls); n > 1 {
+			group := p.report.Items[len(p.report.Items)-2*n:]
+			finished := slices.Clone(group[n:])
+			for i, call := range calls {
+				group[2*i], group[2*i+1] = call, finished[i]
 			}
 		}
 		return nil

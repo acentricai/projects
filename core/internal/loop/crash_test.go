@@ -147,6 +147,9 @@ func crash(t *testing.T, agents int, point, ending string, late bool) {
 	for _, a := range all {
 		w.settled(a)
 		p.verify(a)
+		if agents == 1 && strings.HasPrefix(point, "loop/adopt/") && w.transcript(a)[0].Outcome != "adopted" {
+			t.Fatal("the completed parallel calls should have been adopted")
+		}
 	}
 }
 
@@ -184,8 +187,11 @@ const (
 func (p *player) play(x *scripted.Turn) {
 	text := x.Request.Input
 	if strings.Contains(text, "input one") && !strings.Contains(text, proof) {
-		results := x.Call(provider.ToolCall{ID: "work", Name: "work"})
-		if results == nil {
+		calls := []provider.ToolCall{{ID: "work", Name: "work", Arguments: json.RawMessage(`{"command":"echo ok && echo done > out.txt"}`)}}
+		if p.ending == unsaved {
+			calls = append(calls, provider.ToolCall{ID: "check", Name: "check", Arguments: json.RawMessage(`{"path":"out.txt"}`)})
+		}
+		if x.Call(calls...) == nil {
 			return
 		}
 	}
@@ -217,7 +223,7 @@ func (p *player) play(x *scripted.Turn) {
 
 func (*player) Definitions(team.Subject) []provider.Tool {
 	schema := json.RawMessage(`{"type":"object"}`)
-	return []provider.Tool{{Name: "work", InputSchema: schema}, {Name: "cancel", InputSchema: schema}}
+	return []provider.Tool{{Name: "work", InputSchema: schema}, {Name: "cancel", InputSchema: schema}, {Name: "check", InputSchema: schema}}
 }
 
 func (p *player) Call(ctx context.Context, at Attempt, c provider.ToolCall, _ <-chan struct{}) (provider.ToolResult, error) {
@@ -227,7 +233,10 @@ func (p *player) Call(ctx context.Context, at Attempt, c provider.ToolCall, _ <-
 	}
 	p.calls[string(at.Run)+"/"+c.ID]++
 	p.mu.Unlock()
-	// Both tools call back into Core for the agent that waits for them.
+	if c.Name == "check" {
+		return provider.ToolResult{Text: "checked"}, nil
+	}
+	// Both remaining tools call back into Core for the agent that waits for them.
 	core := p.w.process
 	switch c.Name {
 	case "work":

@@ -890,3 +890,27 @@ func TestLiteralPrompt(t *testing.T) {
 		t.Fatal("prompt not delivered", err)
 	}
 }
+
+// LoopFixture is the model endpoint for the cross-package adoption test.
+func LoopFixture(t *testing.T, two, steer bool) func(context.Context, provider.Profile) (provider.Provider, error) {
+	url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
+		for _, i := range in.Input {
+			if i.Type == "function_call_output" {
+				emit(w, 20, message("answer"))
+				return
+			}
+		}
+		if two {
+			emit(w, 10, call("one"), call("two"))
+		} else {
+			emit(w, 10, call("one"))
+		}
+	})
+	return func(_ context.Context, prof provider.Profile) (provider.Provider, error) {
+		p, err := tryFixture(t, Options{Profile: prof}, url)
+		if err != nil {
+			return nil, err
+		}
+		return p.Provider, nil
+	}
+}

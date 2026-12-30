@@ -51,7 +51,7 @@ func (s *interrupted) Adopt(_ context.Context, a provider.Adoption) (provider.Re
 		return provider.Result{}, provider.ErrCannotAdopt
 	}
 	s.adopted++
-	s.status.LastCommitted = &provider.RunCheckpoint{RunID: a.RunID, FinalSequence: a.FinalSequence, Adopted: true}
+	s.status.LastCommitted = &provider.RunCheckpoint{RunID: a.RunID, FinalSequence: a.FinalSequence, Adopted: true, Steers: s.report.Steers}
 	return provider.Result{}, s.answer()
 }
 
@@ -130,7 +130,7 @@ func TestRecoveryUnsentSteer(t *testing.T) {
 	}
 }
 
-// Whatever does not match exactly leaves the turn as it is, for a person.
+// With no safe rollback point, a mismatch leaves the turn for a person.
 func TestRecoveryConflict(t *testing.T) {
 	for what, change := range map[string]func(*interrupted){
 		"another run": func(s *interrupted) { s.status.Interrupted.RunID = "different" },
@@ -153,6 +153,7 @@ func TestRecoveryConflict(t *testing.T) {
 	} {
 		t.Run(what, func(t *testing.T) {
 			w, x, s := cut(t)
+			s.report.CanRollback = false
 			change(s)
 			if err := w.loop.reconcile(t.Context(), x, s); err == nil || w.outcome(x) != "uncertain" || s.adopted != 0 || s.back != 0 {
 				t.Fatal(err, w.outcome(x), s)
