@@ -1,0 +1,12 @@
+.shown-code {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 64px;
+  border: var(--stroke);
+  border-radius: var(--radius-frame);
+  background: var(--surface);
+  font: 500 24px/1 var(--mono);
+  letter-spacing: 0.08em;
+  user-select: all;
+}
