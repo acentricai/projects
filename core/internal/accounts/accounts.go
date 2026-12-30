@@ -35,7 +35,6 @@ type Account struct {
 	ID         id.Account
 	Provider   string
 	Name       string
-	Home       string // The private directory that holds the native login and sessions.
 	Created    time.Time
 	Revision   int64
 	Compaction int64
@@ -49,7 +48,8 @@ type Service struct {
 	db        *store.DB
 	log       *events.Log
 	providers map[string]Factory
-	dir       string
+	dir       string   // Holds a private directory for each account, with its native login and sessions.
+	homes     sync.Map // Those from Register, by account.
 	auth      map[string]Authenticator
 	life      context.Context
 	stop      context.CancelFunc
@@ -79,7 +79,8 @@ func New(db *store.DB, log *events.Log, providers map[string]Factory) *Service {
 }
 
 // Register adds an existing profile in scripted Core and tests. Managed
-// services choose their own profiles. Registering again returns the first result.
+// services choose their own profiles. The path is not stored: do it again after a
+// restart, and the same provider and name return the account from before.
 func (s *Service) Register(ctx context.Context, kind, name, home string) (a Account, err error) {
 	if s.dir != "" {
 		return Account{}, errProfile
@@ -98,16 +99,19 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 		return Account{}, errProfile
 	}
 	err = s.db.Write(ctx, func(tx *store.Tx) error {
-		a, err = scan(tx.QueryRow(`SELECT id, provider, name, home, created_at, revision, compaction FROM accounts WHERE home=?`, home))
-		switch {
-		case err == nil && (a.Provider != kind || a.Name != name):
-			return problem.Conflict.Errorf("another account uses this profile")
-		case !errors.Is(err, ErrMissing):
+		all, err := List(tx)
+		if err != nil {
 			return err
 		}
-		a = Account{ID: id.New[id.Account](), Revision: 1, Provider: kind, Name: name, Home: home, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
-		if _, err := tx.Exec(`INSERT INTO accounts(id, provider, name, home, created_at, signed_in) VALUES(?, ?, ?, ?, ?, 1)`,
-			a.ID, a.Provider, a.Name, a.Home, a.Created.UnixMilli()); err != nil {
+		for _, a = range all {
+			dir, again := s.homes.Load(a.ID)
+			if a.Provider == kind && a.Name == name && (!again || dir == home) {
+				return nil
+			}
+		}
+		a = Account{ID: id.New[id.Account](), Revision: 1, Provider: kind, Name: name, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
+		if _, err := tx.Exec(`INSERT INTO accounts(id, provider, name, created, signed_in) VALUES(?, ?, ?, ?, 1)`,
+			a.ID, a.Provider, a.Name, a.Created.UnixMilli()); err != nil {
 			return err
 		}
 		return s.log.Touch(tx, events.Account, string(a.ID))
@@ -115,17 +119,18 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 	if err != nil {
 		return Account{}, err
 	}
+	s.homes.Store(a.ID, home)
 	return a, nil
 }
 
 // Get returns one account, or ErrMissing.
 func Get(tx *store.Tx, account id.Account) (Account, error) {
-	return scan(tx.QueryRow(`SELECT id, provider, name, home, created_at, revision, compaction FROM accounts WHERE id=? AND lifecycle='ready'`, account))
+	return scan(tx.QueryRow(`SELECT id, provider, name, created, revision, compaction FROM accounts WHERE id=? AND lifecycle='ready'`, account))
 }
 
 // List returns all accounts in the order they were added.
 func List(tx *store.Tx) ([]Account, error) {
-	rows, err := tx.Query(`SELECT id, provider, name, home, created_at, revision, compaction FROM accounts WHERE lifecycle='ready' ORDER BY created_at, rowid`)
+	rows, err := tx.Query(`SELECT id, provider, name, created, revision, compaction FROM accounts WHERE lifecycle='ready' ORDER BY created, rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +149,7 @@ func List(tx *store.Tx) ([]Account, error) {
 func scan(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
 	var created int64
-	err := row.Scan(&a.ID, &a.Provider, &a.Name, &a.Home, &created, &a.Revision, &a.Compaction)
+	err := row.Scan(&a.ID, &a.Provider, &a.Name, &created, &a.Revision, &a.Compaction)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrMissing
 	}

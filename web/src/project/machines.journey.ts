@@ -159,3 +159,31 @@ test("large scripts stay editable without highlighting and oversized UTF-8 is ne
   await button(p, "Reload settings").click();
   assert.equal(await setup.inputValue(), "");
 });
+
+test("a second open picker cannot silently overwrite a size from another tab", async () => {
+  const { server, config } = await settings();
+  const writes: EditMachineDefaults[] = [];
+  server.routes.set("PATCH " + machines, ({ body }) => {
+    const edit = body as EditMachineDefaults;
+    writes.push(edit);
+    if (edit.revision !== config.revision) throw new Failure("conflict");
+    Object.assign(config, edit, { revision: config.revision + 1 });
+    server.changed("project", "pr-one");
+    return { revision: config.revision };
+  });
+  const path = "/settings/machines";
+  const first = await paired(server, { path });
+  const other = await paired(server, { path });
+  await button(other, "Machine size, Small").click();
+  await other.getByRole("menuitemradio", { name: /^Extra large/ }).waitFor();
+  await button(first, "Machine size, Small").click();
+  await first.getByRole("menuitemradio", { name: /^Large/ }).click();
+  await first.getByText("Machine size updated", { exact: true }).waitFor();
+  await other.getByText("Machine size changed elsewhere to Large.", { exact: true }).waitFor();
+  await other.getByRole("menu").waitFor({ state: "hidden" });
+  assert.deepEqual(writes, [{ revision: 1, size: "large" }]);
+  await button(other, "Machine size, Large").click();
+  await other.getByRole("menuitemradio", { name: /^Extra large/ }).click();
+  await other.getByText("Machine size updated", { exact: true }).waitFor();
+  assert.deepEqual(writes[1], { revision: 2, size: "xlarge" });
+});

@@ -57,18 +57,26 @@ const (
 
 // Byte strings preserve non-UTF-8 Unix names and arguments. Keep times at
 // nanosecond precision. Disallow duplicate fields and indefinite-length items.
+// See transport.HostProtocol for unknown fields.
 var enc = mustMode(cbor.EncOptions{Time: cbor.TimeRFC3339Nano, String: cbor.StringToByteString}.UserBufferEncMode())
-var dec = mustMode(cbor.DecOptions{
-	ByteStringToString: cbor.ByteStringToStringAllowed,
-	ByteStringToTime:   cbor.ByteStringToTimeAllowed,
-	DupMapKey:          cbor.DupMapKeyEnforcedAPF,
-	IndefLength:        cbor.IndefLengthForbidden,
-	TagsMd:             cbor.TagsForbidden,
-	MaxNestedLevels:    16,
-	MaxArrayElements:   131072,
-	MaxMapPairs:        65536,
-	ExtraReturnErrors:  cbor.ExtraDecErrorUnknownField,
-}.DecMode())
+var (
+	requests = decoder(cbor.ExtraDecErrorUnknownField)
+	replies  = decoder(cbor.ExtraDecErrorNone)
+)
+
+func decoder(extra cbor.ExtraDecErrorCond) cbor.DecMode {
+	return mustMode(cbor.DecOptions{
+		ByteStringToString: cbor.ByteStringToStringAllowed,
+		ByteStringToTime:   cbor.ByteStringToTimeAllowed,
+		DupMapKey:          cbor.DupMapKeyEnforcedAPF,
+		IndefLength:        cbor.IndefLengthForbidden,
+		TagsMd:             cbor.TagsForbidden,
+		MaxNestedLevels:    16,
+		MaxArrayElements:   131072,
+		MaxMapPairs:        65536,
+		ExtraReturnErrors:  extra,
+	}.DecMode())
+}
 
 func mustMode[T any](mode T, err error) T {
 	if err != nil {
@@ -182,10 +190,13 @@ func writeValue(w io.Writer, v any) error {
 	return err
 }
 
-func decode(data []byte, dst any) error {
+func decode(data []byte, dst any) error        { return decodeAs(replies, data, dst) }
+func decodeRequest(data []byte, dst any) error { return decodeAs(requests, data, dst) }
+
+func decodeAs(mode cbor.DecMode, data []byte, dst any) error {
 	// A top-level null or undefined would silently leave a zero-valued
 	// destination, including a false acknowledgment of success.
-	if len(data) == 0 || data[0] == 0xf6 || data[0] == 0xf7 || dec.Unmarshal(data, dst) != nil {
+	if len(data) == 0 || data[0] == 0xf6 || data[0] == 0xf7 || mode.Unmarshal(data, dst) != nil {
 		return invalid("malformed value")
 	}
 	return nil
@@ -268,5 +279,5 @@ func (reader *frameReader) reply(r io.Reader) (byte, []byte, error) {
 			return 0, nil, &remoteError{f.Message, c.err}
 		}
 	}
-	return 0, nil, invalid("unknown error code")
+	return 0, nil, &remoteError{f.Message, m.ErrUnavailable}
 }

@@ -63,7 +63,7 @@ func Invoke(ctx context.Context, socket string, input protocol.Request) (protoco
 		return zero, errors.New("the tools service could not complete the command")
 	}
 	result := protocol.Result{ExitCode: -1}
-	if !protocol.Decode(res.Body, &result) || !result.Valid() {
+	if !protocol.DecodeResult(res.Body, &result) || !result.Valid() {
 		return zero, errors.New("incomplete or invalid tools response")
 	}
 	return result, nil

@@ -283,7 +283,7 @@ func TestLostSupervisor(t *testing.T) {
 func TestCommandFiles(t *testing.T) {
 	d := testDaemon(t, t.TempDir())
 	// A caller cannot redirect the directory. Only regular files are listed.
-	script := `cd "$REMOTE_MACHINE_FILES_DIR" && mkdir sub empty && printf b > sub/b && printf aa > "a b" && ln -s "a b" link`
+	script := `cd "$TOOLS_FILES_DIR" && mkdir sub empty && printf b > sub/b && printf aa > "a b" && ln -s "a b" link`
 	c, err := d.Bash(t.Context(), script, m.RunOptions{ID: "files", Env: map[string]string{m.FilesDirEnv: "/nowhere"}, Wait: 15 * time.Second})
 	check(t, err)
 	dir := d.job("files").path("files")
@@ -307,7 +307,7 @@ func TestCommandFiles(t *testing.T) {
 		t.Fatal(again.Result.Files)
 	}
 
-	c, err = d.Bash(t.Context(), `test -d "$REMOTE_MACHINE_FILES_DIR"`, m.RunOptions{ID: "none", Wait: 15 * time.Second})
+	c, err = d.Bash(t.Context(), `test -d "$TOOLS_FILES_DIR"`, m.RunOptions{ID: "none", Wait: 15 * time.Second})
 	check(t, err)
 	if *c.Result.ExitCode != 0 || c.Result.Files != nil {
 		t.Fatalf("unexpected result: %+v", c.Result)

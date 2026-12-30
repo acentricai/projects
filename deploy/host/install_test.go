@@ -37,10 +37,24 @@ case "$1" in
   enable|bootstrap)
     if [ -f reject ]; then rm reject; exit 42; fi
     if [ -f broken ]; then exit 43; fi
-    cp .projects-machine/state/host.json running
+    cp .projects-host/state/host.json running
     cat running >>history ;;
   daemon-reload|reset-failed|disable) ;;
   *) exit 44 ;;
+esac
+`
+
+const mockLoginctl = `#!/bin/sh
+set -eu
+echo "$*" >>login-calls
+case "$*" in
+  '--no-ask-password show-user 501 --property=Linger --value')
+    if [ -f linger ]; then echo yes; else echo no; fi ;;
+  '--no-ask-password enable-linger')
+    echo 'supervisor output'
+    if [ -f denied ]; then echo 'private error' >&2; exit 1; fi
+    touch linger ;;
+  *) exit 2 ;;
 esac
 `
 
@@ -49,6 +63,7 @@ type installer struct {
 	home   string
 	env    []string
 	script string
+	stderr string
 }
 
 func newInstaller(t *testing.T, platform string) *installer {
@@ -79,6 +94,7 @@ if [ "$1" = -s ]; then echo "$OS"; else echo x86_64; fi
 	i.put("plutil", "#!/bin/sh\ntest \"$1\" = -lint\n")
 	i.put("systemctl", mockSupervisor)
 	i.put("launchctl", mockSupervisor)
+	i.put("loginctl", mockLoginctl)
 	i.put("install.sh", i.script)
 	return i
 }
@@ -119,11 +135,12 @@ func (i *installer) run(success bool, input string, args ...string) string {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	data, err := cmd.Output()
+	i.stderr = stderr.String()
 	if (err == nil) != success || ctx.Err() != nil {
-		i.t.Fatalf("installer: %v, stderr %s", err, stderr.String())
+		i.t.Fatalf("installer: %v, stderr %s", err, i.stderr)
 	}
 	if !success {
-		return stderr.String()
+		return i.stderr
 	}
 	return string(data)
 }
@@ -131,7 +148,7 @@ func (i *installer) run(success bool, input string, args ...string) string {
 func (i *installer) install(success bool, version, token, core string) string {
 	i.t.Helper()
 	i.put("candidate", strings.ReplaceAll(mockHost, "@release@", version))
-	args := []string{"install.sh", "candidate", i.home + "/.projects-machine", "projects", "user", core, "reverse-ws", "wss://example.test/machine/connect"}
+	args := []string{"install.sh", "candidate", i.home + "/.projects-host", "projects", "user", core, "reverse-ws", "wss://example.test/machine/connect"}
 	if token != "" {
 		args = append(args, token)
 	}
@@ -144,10 +161,10 @@ func (i *installer) install(success bool, version, token, core string) string {
 
 func (i *installer) finalize(success bool, action, token string) {
 	i.t.Helper()
-	i.run(success, i.script, "-s", "--", action, i.home+"/.projects-machine", "projects", "user", token)
+	i.run(success, i.script, "-s", "--", action, i.home+"/.projects-host", "projects", "user", token)
 }
 
-const root = ".projects-machine/"
+const root = ".projects-host/"
 const journal = root + ".host-update"
 
 func TestInstallTransaction(t *testing.T) {
@@ -197,6 +214,9 @@ func TestInstallTransaction(t *testing.T) {
 			i.finalize(true, "rollback", "four")
 			i.finalize(true, "rollback", "four")
 			i.absent(journal, root+".install-lock")
+			if platform == "Darwin" {
+				i.absent("login-calls")
+			}
 			if i.file("running") != "v1\n" || i.file(root+"state/commands/live") != "untouched" || i.file(root+"state/identity") != "untouched" {
 				t.Fatal("lost running state")
 			}
@@ -204,11 +224,43 @@ func TestInstallTransaction(t *testing.T) {
 	}
 }
 
+func TestInstallerLinger(t *testing.T) {
+	i := newInstaller(t, "Linux")
+	const check = "--no-ask-password show-user 501 --property=Linger --value\n"
+	const enable = "--no-ask-password enable-linger\n"
+	i.install(true, "v1", "one", "public")
+	if i.stderr != "" || i.file("login-calls") != check+enable {
+		t.Fatal("did not silently enable linger")
+	}
+	i.finalize(true, "commit", "one")
+	i.install(true, "v1", "two", "public")
+	if i.stderr != "" || i.file("login-calls") != check+enable+check {
+		t.Fatal("already enabled linger should only be checked")
+	}
+
+	// A no-op install can repair linger. A denial or missing loginctl should
+	// leave the service running and print only the manual step on stderr.
+	i.put("login-calls", "")
+	i.put("denied", "")
+	for _, name := range []string{"linger", "loginctl"} {
+		if err := os.Remove(filepath.Join(i.home, name)); err != nil {
+			t.Fatal(err)
+		}
+		i.install(true, "v1", "three", "public")
+		if !strings.HasSuffix(i.stderr, `sudo loginctl enable-linger "$(id -un)"`+"\n") || strings.Contains(i.stderr, "private error") {
+			t.Fatalf("unexpected linger guidance: %q", i.stderr)
+		}
+	}
+	if i.file("login-calls") != check+enable || i.file("history") != "v1\n" {
+		t.Fatal("no-op install skipped linger repair or restarted service")
+	}
+}
+
 func TestInstallerRollsBackOnFailure(t *testing.T) {
 	i := newInstaller(t, "Linux")
 	i.put("reject", "")
 	i.install(false, "v1", "one", "public")
-	i.absent("running", journal, root+"bin/tools", root+"libexec/host", ".config/systemd/user/projects-host-projects.service")
+	i.absent("running", journal, "login-calls", root+"bin/tools", root+"libexec/host", ".config/systemd/user/projects-host-projects.service")
 	i.install(true, "v1", "one", "public")
 	i.finalize(true, "commit", "one")
 	i.put("reject", "")

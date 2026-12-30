@@ -138,7 +138,7 @@ func (s *Service) Enqueue(tx *store.Tx, to id.Agent, in Input) error {
 	case err == nil || !errors.Is(err, sql.ErrNoRows):
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO inputs(agent, key, body, images, at) VALUES(?, ?, ?, ?, ?)`, to, in.Key, string(body), images, in.At.UnixNano()); err != nil {
+	if _, err := tx.Exec(`INSERT INTO inputs(agent, key, body, images, at) VALUES(?, ?, ?, ?, ?)`, to, in.Key, string(body), images, in.At.UnixMilli()); err != nil {
 		return err
 	}
 	if in.Delivery == team.Direct {
@@ -185,7 +185,7 @@ func scanInput(row interface{ Scan(...any) error }) (Received, error) {
 		return r, err
 	}
 	err := json.Unmarshal([]byte(body), &r.Input)
-	r.At = time.Unix(0, at).UTC()
+	r.At = time.UnixMilli(at).UTC()
 	return r, err
 }
 

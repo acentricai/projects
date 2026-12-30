@@ -645,6 +645,10 @@ export interface Member {
  */
 export interface MemberMachine {
   state: MachineState;
+  /** First observed transition; absent if its time is unknown. */
+  since?: string;
+  /** Offline sandbox with no work or known fault. Wakes on use. */
+  idle?: boolean;
   /** Safe for display, including the last failed restart. */
   reason?: string;
   /** Only for managed Boat sandboxes. */
@@ -752,6 +756,8 @@ export interface PersonalMachine {
   arch: string;
   online: boolean;
   available: boolean;
+  /** Offline because its Host is too old. Running the install command again helps. */
+  outdated?: boolean;
   /** The project using it, if any. */
   project?: string;
 }

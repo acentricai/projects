@@ -16,7 +16,7 @@ case "$(uname -m)" in
   arm64|aarch64) arch=arm64 ;;
   *) echo "Use an AMD64 or ARM64 machine." >&2; exit 1 ;;
 esac
-root=${HOME:?}/.projects-machine
+root=${HOME:?}/.projects-host
 name=projects
 scope=user
 if [ "$os" = linux ] && [ "$(id -u)" = 0 ]; then scope=system; fi

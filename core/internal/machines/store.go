@@ -119,7 +119,7 @@ func load(tx *store.Tx, m id.Machine) (record, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		return record{}, problem.NotFound.Errorf("no such Machine")
 	}
-	r.Created = time.Unix(created, 0).UTC()
+	r.Created = time.UnixMilli(created).UTC()
 	return r, err
 }
 

@@ -38,7 +38,7 @@ func commands(t *testing.T, c m.Machine) {
 	ctx := t.Context()
 	dir := t.TempDir()
 	opts := m.RunOptions{ID: "cmd", Cwd: dir, Env: map[string]string{"WORD": "value"}, Stdin: []byte{0, 1, 255}, Wait: 10 * time.Second}
-	script := "printf %s \"$WORD\"; cat; printf error >&2; printf kept > \"$REMOTE_MACHINE_FILES_DIR/a b.txt\" && exit 7"
+	script := "printf %s \"$WORD\"; cat; printf error >&2; printf kept > \"$TOOLS_FILES_DIR/a b.txt\" && exit 7"
 	cmd, err := c.Bash(ctx, script, opts)
 	check(t, err)
 	if cmd.State != m.Exited || *cmd.Result.ExitCode != 7 || len(cmd.Result.Files) != 1 || cmd.Result.Files[0].Size != 4 {

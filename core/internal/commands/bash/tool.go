@@ -108,7 +108,7 @@ func (s *Service) Invoke(ctx context.Context, scope Scope, call string, raw []by
 	}
 	// The Host launches Bash as a new process group leader. Its private
 	// result directory is available during foreground execution too.
-	q.Script = `printf '%s\n' "$$" > "$REMOTE_MACHINE_FILES_DIR/bash.pid"
+	q.Script = `printf '%s\n' "$$" > "$TOOLS_FILES_DIR/bash.pid"
 ` + q.Script
 	st, err := s.jobs.Start(ctx, q, claim)
 	if st.ID == "" {

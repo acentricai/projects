@@ -80,14 +80,14 @@ func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, li
 	if limit != nil {
 		w, first = wait{reason: Limit, account: saved.Account, model: saved.Model, kind: limit.Kind, window: limit.WindowID}, limitDelay
 		if limit.ResetsAt.After(now) {
-			w.reset = limit.ResetsAt.UnixNano()
+			w.reset = limit.ResetsAt.UnixMilli()
 		}
 	}
 	if last.reason == w.reason {
 		w.attempts = last.attempts
 	}
 	if w.due = w.reset; w.due == 0 {
-		w.due = now.Add(backoff(first, w.attempts)).UnixNano()
+		w.due = now.Add(backoff(first, w.attempts)).UnixMilli()
 	}
 	_, err = tx.Exec(`INSERT OR REPLACE INTO waits(agent, reason, due, attempts, account, model, kind, window, reset) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		who.Agent, w.reason, w.due, w.attempts+1, w.account, w.model, w.kind, w.window, w.reset)
@@ -102,11 +102,11 @@ func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, li
 	return s.touch(tx, who.Member)
 }
 
-func moment(ns int64) time.Time {
-	if ns <= 0 {
+func moment(ms int64) time.Time {
+	if ms <= 0 {
 		return time.Time{}
 	}
-	return time.Unix(0, ns).UTC()
+	return time.UnixMilli(ms).UTC()
 }
 
 // check asks whether a limit is over, once its wait is due. It only opens the gate
@@ -190,7 +190,7 @@ func (s *Service) ask(ctx context.Context, a id.Agent, w wait, grants accounts.G
 
 // again is the same limit, looked at again after a delay.
 func (w wait) again(now time.Time) wait {
-	w.due = now.Add(backoff(limitDelay, w.attempts)).UnixNano()
+	w.due = now.Add(backoff(limitDelay, w.attempts)).UnixMilli()
 	w.attempts++
 	return w
 }
@@ -200,7 +200,7 @@ func (w wait) until(reset, now time.Time) wait {
 	if !reset.After(now) {
 		return w.again(now)
 	}
-	w.due, w.reset = reset.UnixNano(), reset.UnixNano()
+	w.due, w.reset = reset.UnixMilli(), reset.UnixMilli()
 	w.attempts++
 	return w
 }

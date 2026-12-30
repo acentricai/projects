@@ -11,14 +11,17 @@ import {
   Trash2,
 } from "lucide-react";
 import { call, CallError, explain } from "../api/client.ts";
-import type { Resource, ResourceSettings } from "../api/generated.ts";
+import type { ProjectSetup, Resource, ResourceSettings } from "../api/generated.ts";
 import { useLive, useLiveStore } from "../api/useLive.ts";
 import type { Query } from "../api/live.ts";
+import { projectList } from "../data/projects.ts";
 import { Button, useToast } from "../ui/index.ts";
 import { ResourceDialog, type ResourceAction } from "./ResourceDialog.tsx";
+import { SetupFailure } from "./SetupFailure.tsx";
+import { useCurrentMenu } from "./useCurrentMenu.ts";
 import "./resources.css";
 
-export function Resources({ project }: { project: string }) {
+export function Resources({ project, setup }: { project: string; setup?: ProjectSetup }) {
   const live = useLiveStore();
   const query: Query<ResourceSettings> = {
     key: `projects/${project}/resources`,
@@ -29,6 +32,11 @@ export function Resources({ project }: { project: string }) {
   const [action, setAction] = useState<ResourceAction>();
   const add = useRef<HTMLButtonElement>(null);
   const notify = useToast();
+
+  function reload() {
+    live.refresh(projectList);
+    live.refresh(query);
+  }
 
   function report(e: unknown) {
     if (e instanceof CallError && (e.code === "conflict" || e.code === "not_found")) live.refresh(query);
@@ -59,21 +67,28 @@ export function Resources({ project }: { project: string }) {
           </Button>
         )}
       </div>
-      {error && (
+      {setup?.problem && !data?.ready ? (
+        <SetupFailure
+          key={`${setup.problem}/${setup.attempt}`}
+          project={project}
+          setup={setup}
+          refresh={() => live.refresh(query)}
+        />
+      ) : error && (
         <div role="alert" className="settings-card settings-row between">
           <span>{explain(error)}</span>
-          <Button onClick={() => live.refresh(query)}>Retry</Button>
+          <Button onClick={reload}>Retry</Button>
         </div>
       )}
-      {!data && !error && (
+      {!data && !error && !setup?.problem && (
         <div className="secondary" role="status">
           Loading resources…
         </div>
       )}
-      {data && !data.ready && (
+      {data && !data.ready && !setup?.problem && (
         <div className="settings-card settings-row between">
           <span>Resources will be available when project setup finishes.</span>
-          <Button onClick={() => live.refresh(query)}>Refresh</Button>
+          <Button onClick={reload}>Refresh</Button>
         </div>
       )}
       {data?.ready && (
@@ -140,6 +155,7 @@ function ResourceRow({
   onUpdated,
   onError,
 }: RowProps) {
+  const menu = useCurrentMenu(row.revision);
   const [expanded, setExpanded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -180,7 +196,7 @@ function ResourceRow({
           </span>
           <ChevronDown aria-hidden="true" />
         </button>
-        <Menu.Root modal={false}>
+        <Menu.Root modal={false} {...menu}>
           <Menu.Trigger asChild>
             <Button
               ref={trigger}

@@ -130,7 +130,7 @@ test("fits before open, waits for ready, restores focus and preserves shells", a
   assert.deepEqual(deleted, ["two", "one"]);
 });
 
-test("prefers previous, then free; never takes over or reconnects automatically", async (t) => {
+test("prefers previous, then free; explicit takeover and manual reconnect", async (t) => {
   const items = [{ id: "busy", attached: true }, { id: "free", attached: false }];
   const { p, peers, opened, focused } = await workspace(t, items, phone);
   const deletes: string[] = [];
@@ -155,7 +155,7 @@ test("prefers previous, then free; never takes over or reconnects automatically"
   const again = await opened(2, "busy");
   again.ready("busy");
   await focused();
-  await again.disconnect("");
+  await again.disconnect("reassigned");
   await button(p, "Reconnect").waitFor();
   await shot(p, "terminal-disconnected");
   await button(p, "Reconnect").click();
@@ -170,6 +170,35 @@ test("prefers previous, then free; never takes over or reconnects automatically"
   await t.waitFor(() => assert.ok(free.closed));
   assert.deepEqual(deletes, []);
   await button(p, "Open right pane").waitFor();
+});
+
+test("recovers an offline listing and reconnects only a free shell after a lost connection", async (t) => {
+  const item = { id: "same", attached: false };
+  const { p, opened, peers, focused } = await workspace(t, [item]);
+  await p.clock.install();
+  await intercept(p, "GET", `**${manager}/terminals`, (r) => r.fulfill({
+    status: 503, json: { code: "offline", message: "The computer is offline." },
+  }));
+  await p.keyboard.press("Control+j");
+  await p.getByText("The computer is offline.").waitFor();
+  await p.clock.fastForward(4000);
+  const first = await opened(0, item.id);
+  first.ready(item.id);
+  await focused();
+  await first.disconnect("");
+  await button(p, "Reconnect").waitFor();
+  await p.clock.fastForward(4000);
+  const next = await opened(1, item.id);
+  next.ready(item.id);
+  await focused();
+
+  item.attached = true;
+  await next.disconnect("disconnected");
+  await button(p, "Reconnect").waitFor();
+  await p.clock.fastForward(4000);
+  await button(p, "Take over").waitFor();
+  await p.clock.fastForward(10_000);
+  assert.equal(peers.length, 2);
 });
 
 test("a sleeping Machine can take longer than 30s to open; a gone shell closes its tab", async (t) => {
@@ -188,9 +217,12 @@ test("a sleeping Machine can take longer than 30s to open; a gone shell closes i
   await shot(p, "terminal-sleeping");
   await waiting.disconnect("busy");
   await p.getByText("The machine is starting. Try again shortly.").waitFor();
-  await button(p, "Reconnect").click();
+  await p.clock.fastForward(4000);
   const timedOut = await opened(1);
   await p.clock.fastForward(91_000);
+  await button(p, "Reconnect").waitFor();
+  await p.clock.fastForward(10_000);
+  assert.equal(peers.length, 2); // A new shell may have started before its reply was lost.
   await button(p, "Reconnect").click();
   await t.waitFor(() => assert.ok(timedOut.closed));
   const awake = await opened(2);

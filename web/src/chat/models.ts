@@ -35,6 +35,8 @@ export function useModels(project: string) {
   const queries = accounts.map((account) => modelList(project, account.id));
   const lists = useLiveAll(queries);
   return {
+    /** Also those that nobody is signed in to. */
+    accounts: all ?? [],
     entries: accounts.flatMap((account, i) =>
       (lists[i]?.value ?? []).map(
         (model): Entry => ({ key: JSON.stringify([account.id, model.id]), account, model, name: modelName(model) }),

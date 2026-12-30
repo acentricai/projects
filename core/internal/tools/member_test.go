@@ -339,7 +339,7 @@ func TestMemberFacts(t *testing.T) {
 		t.Fatal(d)
 	}
 	job(2, "bash", "elapsed", "npm run dev")
-	if c := o.details(m).Commands; len(c) != 2 || c[0].Command != strings.Repeat("ä", 240) || c[0].Background || c[1].Command != "npm run dev" || !c[1].Background || c[1].Agent != sub.Agent || !c[1].StartedAt.Equal(time.Unix(0, 2)) {
+	if c := o.details(m).Commands; len(c) != 2 || c[0].Command != strings.Repeat("ä", 240) || c[0].Background || c[1].Command != "npm run dev" || !c[1].Background || c[1].Agent != sub.Agent || !c[1].StartedAt.Equal(time.UnixMilli(2)) {
 		t.Fatal(c)
 	}
 	o.call(o.control("paused", true, o.Work.Pause), nil, m)
@@ -423,11 +423,11 @@ func TestMemberLastActivity(t *testing.T) {
 		})},
 		{"input of a turn", func() {
 			o.write(`INSERT INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state) VALUES('r-1',?,'s','scripted','a','m','',0,'active')`, sub.Agent)
-			o.write(`UPDATE inputs SET run='r-1',at=?`, time.Now().UnixNano())
+			o.write(`UPDATE inputs SET run='r-1',at=?`, time.Now().UnixMilli())
 		}},
 		{"transcript", func() {
 			o.write(`UPDATE turns SET state='committed'`)
-			o.write(`INSERT INTO transcript(agent,run,sequence,at,event) VALUES(?,'r-1',1,?,'{}')`, sub.Agent, time.Now().UnixNano())
+			o.write(`INSERT INTO transcript(agent,run,sequence,at,event) VALUES(?,'r-1',1,?,'{}')`, sub.Agent, time.Now().UnixMilli())
 		}},
 		{"message", func() {
 			o.write(`INSERT INTO messages(id,project,member,sender,recipient,delivery,content,at,key,digest) VALUES('msg-1',?,?,'manager','x','direct','Go',?,'k',x'')`, first.Project, m, time.Now().UnixMilli())
@@ -435,8 +435,8 @@ func TestMemberLastActivity(t *testing.T) {
 	} {
 		o.write(`UPDATE members SET updated=?`, past.UnixMilli())
 		o.write(`UPDATE messages SET at=?`, past.UnixMilli())
-		o.write(`UPDATE inputs SET at=?`, past.UnixNano())
-		o.write(`UPDATE transcript SET at=?`, past.UnixNano())
+		o.write(`UPDATE inputs SET at=?`, past.UnixMilli())
+		o.write(`UPDATE transcript SET at=?`, past.UnixMilli())
 		if at := o.details(m).LastActive; !at.Equal(past) {
 			t.Fatal("before", x.what, at)
 		}
@@ -468,11 +468,11 @@ func TestMemberWaits(t *testing.T) {
 			t.Fatal(names)
 		}
 	}
-	wait(loop.Failure, due.UnixNano())
+	wait(loop.Failure, due.UnixMilli())
 	expect("temporary_failure", due)
 	wait(loop.Limit, -1)
 	expect("manual_resume", time.Time{})
-	wait(loop.Limit, due.UnixNano())
+	wait(loop.Limit, due.UnixMilli())
 	expect("provider_limit", due)
 	o.call(o.control("paused", true, o.Work.Pause), nil, m)
 	expect("", time.Time{})

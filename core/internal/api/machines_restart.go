@@ -11,6 +11,10 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 )
 
+func memberMachine(h machines.Health) api.MemberMachine {
+	return api.MemberMachine{State: api.MachineState(h.State), Reason: h.Reason, Restartable: h.Restartable, Since: h.Since, Idle: h.Idle}
+}
+
 func MachineRestart(db *store.DB, ms *machines.Service) Handlers {
 	restart := func(w http.ResponseWriter, r *http.Request) {
 		var body api.RestartMachine
@@ -50,7 +54,7 @@ func MachineRestart(db *store.DB, ms *machines.Service) Handlers {
 			state, err = ms.Health(tx, m)
 			return err
 		})
-		reply(w, r, api.MemberMachine{State: api.MachineState(state.State), Reason: state.Reason, Restartable: state.Restartable}, err)
+		reply(w, r, memberMachine(state), err)
 	}
 	return Handlers{"POST /v1/projects/{project}/members/{member}/machine/restart": restart, "POST /v1/machines/{machine}/restart": restart}
 }

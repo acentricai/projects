@@ -94,7 +94,7 @@ func (s *Service) restart(r record) {
 		// An accepted resume is asynchronous. A stale archived view is not
 		// a reason to submit it again on the next poll (or Core restart).
 		if next == "verify" && r.restartStep != "verify" {
-			r.resumeAfter = time.Now().Add(2 * time.Minute).Unix()
+			r.resumeAfter = time.Now().Add(2 * time.Minute).UnixMilli()
 		}
 		err := s.db.Write(s.life, func(tx *store.Tx) error {
 			result, err := tx.Exec(`UPDATE machines SET state=?,restart_step=?,stop_id=?,restart_issue=?,resume_after=? WHERE id=? AND generation=? AND state='restarting'`, state, next, stop, issue, r.resumeAfter, r.ID, r.generation)
@@ -189,7 +189,7 @@ func (s *Service) restartStep(ctx context.Context, r record) (next, stop, issue 
 		if st.State == "awake" {
 			return "", "", issue
 		}
-		if st.State == "asleep" && time.Now().Unix() >= r.resumeAfter {
+		if st.State == "asleep" && time.Now().UnixMilli() >= r.resumeAfter {
 			return "resume", r.stopID, ""
 		}
 		return "verify", r.stopID, issue

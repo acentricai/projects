@@ -3,6 +3,7 @@ package machines
 import (
 	"database/sql"
 	"errors"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
@@ -28,13 +29,18 @@ func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool
 	}
 	s.mu.RLock()
 	sample.PowerProblem = s.powerProblems[m]
+	held := s.leases[m] > 0
 	s.mu.RUnlock()
 	if host, err := s.hosts.Machine(h); err == nil {
 		_, ready := s.hosts.Ready(h)
-		sample.Ready = ready && host.Info().Online
+		online := host.Info().Online
+		sample.Ready = ready && online
 		if !sample.Ready && sample.Problem == "" {
 			sample.Problem = s.fault(h)
 		}
+		// No Boat request. Sleep is allowed only for a managed Machine with
+		// no active hold. Never disguise a known outage as normal inactivity.
+		sample.Idle = !sample.Existing && !online && !held && !sample.PowerProblem && sample.Problem == "" && sample.RestartIssue == ""
 	} else {
 		sample.Problem = "registration"
 	}
@@ -44,8 +50,9 @@ func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool
 // Health is a passive, display-safe view. A sleeping sandbox is offline,
 // not an outage. Starting/failed setup is tracked separately.
 type Health struct {
-	State, Reason string
-	Restartable   bool
+	State, Reason     string
+	Restartable, Idle bool
+	Since             time.Time
 }
 
 func (s *Service) Health(tx *store.Tx, m id.Machine) (Health, error) {
@@ -62,10 +69,41 @@ func (s *Service) Health(tx *store.Tx, m id.Machine) (Health, error) {
 		}
 		return Health{State: "starting"}, nil
 	}
-	if sample.Restarting {
-		return Health{State: "restarting", Reason: restartReason(sample.RestartIssue)}, nil
+	result := health(sample)
+	s.mu.RLock()
+	previous := s.observed[m]
+	s.mu.RUnlock()
+	if previous.State == result.State && previous.Idle == result.Idle {
+		result.Since = previous.Since
 	}
-	result := Health{State: "offline", Restartable: !sample.Existing}
+	return result, nil
+}
+
+// ObserveHealth uses the same samples as member changes. A first observation
+// (including after a Core restart) says nothing about when that state began.
+func (s *Service) ObserveHealth(tx *store.Tx, samples []events.MachineSample) {
+	now := time.Now().UTC()
+	next := make(map[id.Machine]Health, len(samples))
+	s.mu.RLock()
+	for _, sample := range samples {
+		current := health(sample)
+		if old, ok := s.observed[sample.Machine]; ok {
+			current.Since = old.Since
+			if current.State != old.State || current.Idle != old.Idle {
+				current.Since = now
+			}
+		}
+		next[sample.Machine] = current
+	}
+	s.mu.RUnlock()
+	tx.AfterCommit(func() { s.mu.Lock(); s.observed = next; s.mu.Unlock() })
+}
+
+func health(sample events.MachineSample) Health {
+	if sample.Restarting {
+		return Health{State: "restarting", Reason: restartReason(sample.RestartIssue)}
+	}
+	result := Health{State: "offline", Restartable: !sample.Existing, Idle: sample.Idle}
 	if reason := explain(sample.Problem); reason != "" {
 		result.State, result.Reason = "not_answering", reason
 	} else if sample.Ready {
@@ -74,7 +112,7 @@ func (s *Service) Health(tx *store.Tx, m id.Machine) (Health, error) {
 	if reason := restartReason(sample.RestartIssue); reason != "" {
 		result.Reason = reason
 	}
-	return result, nil
+	return result
 }
 
 func (s *Service) fault(h id.Host) string {

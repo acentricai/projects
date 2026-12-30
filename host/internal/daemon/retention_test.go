@@ -24,7 +24,7 @@ func TestForgetCommand(t *testing.T) {
 	ended(t, d, busy.ID)
 
 	// The record, output and files go, including a directory left read-only.
-	script := `cd "$REMOTE_MACHINE_FILES_DIR" && mkdir locked && echo x > locked/x && chmod 500 locked`
+	script := `cd "$TOOLS_FILES_DIR" && mkdir locked && echo x > locked/x && chmod 500 locked`
 	_, err = d.Bash(ctx, script, m.RunOptions{ID: "done", Wait: 15 * time.Second})
 	check(t, err)
 	check(t, d.ForgetCommand(ctx, "done"))

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Terminal } from "lucide-react";
 import { call, CallError } from "../api/client.ts";
 import { BoatMark, Button, SettingPicker, useToast } from "../ui/index.ts";
@@ -21,6 +21,19 @@ export function Machines({ project }: { project: string }) {
   const size = preview ?? view?.size;
   const notify = useToast();
 
+  // Remount the picker on a size change so a choice started on the old
+  // size cannot silently adopt another tab's revision. Announce remote
+  // changes only; a local save already has its own confirmation.
+  const acknowledged = useRef(view?.size);
+  useEffect(() => {
+    if (pending || !view) return;
+    if (acknowledged.current && acknowledged.current !== view.size) {
+      const label = sizes.find((s) => s.id === view.size)?.label ?? view.size;
+      notify(`Machine size changed elsewhere to ${label}.`, true);
+    }
+    acknowledged.current = view.size;
+  }, [view, pending, notify]);
+
   // A script blur and a picker selection can arrive together. Each save
   // uses the revision acknowledged by the preceding one.
   function save(field: "size" | "script", value: string) {
@@ -33,6 +46,7 @@ export function Machines({ project }: { project: string }) {
         const { revision } = await call("PATCH /v1/projects/{project}/machines", {
           params: { project }, body: { revision: before.revision, [field]: value },
         });
+        if (field === "size") acknowledged.current = value;
         notify(field === "size" ? "Machine size updated" : "Machine setup script updated");
         return { ...before, [field]: value, revision };
       } finally {
@@ -59,6 +73,7 @@ export function Machines({ project }: { project: string }) {
           </div>
           <div className="settings-card">
             <SettingPicker
+              key={view.size}
               name="Machine size"
               description={sizes.find((s) => s.id === size)?.detail}
               value={size ?? view.size}

@@ -54,7 +54,7 @@ func Recent(tx *store.Tx, agents []id.Agent, start *int64, kind provider.EventKi
 		if err := rows.Scan(&g.Position, &at, &g.Agent, &g.Outcome, &g.Kind, &g.Text, &g.Tool, &g.Failed); err != nil {
 			return nil, err
 		}
-		g.At = time.Unix(0, at).UTC()
+		g.At = time.UnixMilli(at).UTC()
 		out = append(out, g)
 	}
 	if start == nil {
@@ -88,7 +88,7 @@ func LastActive(tx *store.Tx, agents []id.Agent) (map[id.Agent]time.Time, error)
 			return nil, err
 		}
 		if at > 0 {
-			out[a] = time.Unix(0, at).UTC()
+			out[a] = time.UnixMilli(at).UTC()
 		}
 	}
 	return out, rows.Err()

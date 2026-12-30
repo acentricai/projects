@@ -228,7 +228,7 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 		}
 		st = Status{
 			ID: id.New[id.Command](), Machine: q.Machine, Kind: q.Kind, Agent: q.Agent,
-			SubmittedAt: time.Now().UTC(), Command: link.Command{ID: native, State: Dispatching},
+			SubmittedAt: time.Now().UTC().Truncate(time.Millisecond), Command: link.Command{ID: native, State: Dispatching},
 		}
 		if q.Kind == Setup {
 			if err := s.machines.BindSetup(tx, q.Machine, q.Key, st.ID); err != nil {

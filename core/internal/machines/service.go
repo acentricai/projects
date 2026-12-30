@@ -59,8 +59,9 @@ type Service struct {
 	powerProblems map[id.Machine]bool
 	// Temporary leases, and mirrored durable holds for powered Machines.
 	// SQLite is authoritative; Start restores these before workers run.
-	mu     sync.RWMutex
-	leases map[id.Machine]int
+	mu       sync.RWMutex
+	leases   map[id.Machine]int
+	observed map[id.Machine]Health
 }
 
 func New(db *store.DB, log *events.Log, hosts Hosts) *Service {

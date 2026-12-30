@@ -3,7 +3,7 @@ CREATE TABLE machines (
     host TEXT UNIQUE,
     generation INTEGER NOT NULL DEFAULT 1,
     command_holds INTEGER NOT NULL DEFAULT 0 CHECK(command_holds >= 0),
-    created INTEGER NOT NULL DEFAULT (unixepoch()),
+    created INTEGER NOT NULL DEFAULT (CAST(unixepoch('subsec')*1000 AS INTEGER)),
     state TEXT NOT NULL DEFAULT 'attached' CHECK(state IN ('reserved','provisioning','setting_up','attached','restarting','removing')),
     restart_step TEXT NOT NULL DEFAULT '',
     stop_id TEXT NOT NULL DEFAULT '',

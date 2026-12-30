@@ -106,18 +106,18 @@ func (s *Service) recoverProfiles(ctx context.Context) error {
 	}
 	pending := map[id.Account]string{}
 	err = s.db.Read(ctx, func(tx *store.Tx) error {
-		rows, err := tx.Query(`SELECT id, home, lifecycle FROM accounts`)
+		rows, err := tx.Query(`SELECT id, lifecycle FROM accounts`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var k id.Account
-			var home, state string
-			if err := rows.Scan(&k, &home, &state); err != nil {
+			var state string
+			if err := rows.Scan(&k, &state); err != nil {
 				return err
 			}
-			if _, err := id.Parse[id.Account](string(k)); err != nil || home != s.home(k) {
+			if _, err := id.Parse[id.Account](string(k)); err != nil {
 				return errProfile
 			}
 			if state == "ready" {
@@ -153,23 +153,28 @@ func (s *Service) recoverProfiles(ctx context.Context) error {
 	return nil
 }
 
-func (s *Service) home(k id.Account) string { return filepath.Join(s.dir, string(k)) }
+func (s *Service) home(k id.Account) string {
+	if dir, ok := s.homes.Load(k); ok {
+		return dir.(string)
+	}
+	return filepath.Join(s.dir, string(k))
+}
 
 func (s *Service) beginCreation(ctx context.Context, kind, name string) (Account, error) {
 	k := id.New[id.Account]()
-	a := Account{ID: k, Revision: 1, Provider: kind, Name: name, Home: s.home(k), Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
+	a := Account{ID: k, Revision: 1, Provider: kind, Name: name, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
 	if !private(s.dir) {
 		return Account{}, errProfile
 	}
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO accounts(id,provider,name,home,created_at,lifecycle) VALUES(?,?,?,?,?,'creating')`, k, kind, name, a.Home, a.Created.UnixMilli())
+		_, err := tx.Exec(`INSERT INTO accounts(id,provider,name,created,lifecycle) VALUES(?,?,?,?,'creating')`, k, kind, name, a.Created.UnixMilli())
 		return err
 	})
 	if err != nil {
 		return Account{}, err
 	}
 	fault.Point("accounts/create/before-directory")
-	if err := os.Mkdir(a.Home, 0700); err != nil {
+	if err := os.Mkdir(s.home(k), 0700); err != nil {
 		return Account{}, err
 	}
 	return a, nil

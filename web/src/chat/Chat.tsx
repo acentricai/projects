@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { call, CallError, explain } from "../api/client.ts";
-import type { Choice, Member, Stop } from "../api/generated.ts";
+import type { Account, Choice, Member, Stop } from "../api/generated.ts";
 import type { Snapshot } from "../api/live.ts";
 import { useLive, useLiveStore } from "../api/useLive.ts";
 import { replaceRoute } from "../app/route.ts";
 import type { Project } from "../data/projects.ts";
 import { useToast } from "../ui/index.ts";
 import mark from "../ui/mark.svg";
+import { accountLabel } from "../ui/providers.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -18,7 +19,13 @@ import { allows, sameChoice, useModels } from "./models.ts";
 import type { ChatRoute } from "./Sidebar.tsx";
 import { useDraft, useMailbox } from "./state.tsx";
 
-type Props = { project: Project; route: ChatRoute; inert: boolean };
+type Props = {
+  project: Project;
+  route: ChatRoute;
+  inert: boolean;
+  /** Shows where the owner signs in to the accounts. */
+  openAccounts: () => void;
+};
 
 /** One conversation. It is mounted anew for every address. inert: something covers it. */
 export function Chat(props: Props) {
@@ -52,8 +59,6 @@ function stopText({ role }: Member, { reason, until }: Stop) {
       return "Waiting to reconnect to the provider.";
     case "checking":
       return "Checking how the last turn ended.";
-    case "authentication_required":
-      return "Reconnect the account in Settings to continue.";
     case "selection_denied":
     case "model_unavailable":
       return "Choose an available model to continue.";
@@ -68,8 +73,19 @@ function stopText({ role }: Member, { reason, until }: Stop) {
   }
 }
 
+function signInText(account: Account) {
+  if (account.state === "signed_out") return accountLabel(account) + " is signed out.";
+  if (account.state === "identity_mismatch") return accountLabel(account) + " is signed in as somebody else.";
+}
+
+function refusedText(account?: Account) {
+  const signedOut = account && signInText(account);
+  if (signedOut) return signedOut + " Sign in again, then resume.";
+  return (account ? accountLabel(account) + ": " : "") + "The provider refused the account. Sign in to it again, then resume.";
+}
+
 /** Messages and composer. Without a mailbox, sending creates the member. */
-function Room({ project, route, inert, mailbox, thread: { value: thread, error } }: Props & { mailbox?: Mailbox; thread: Snapshot<Thread> }) {
+function Room({ project, route, inert, openAccounts, mailbox, thread: { value: thread, error } }: Props & { mailbox?: Mailbox; thread: Snapshot<Thread> }) {
   const live = useLiveStore();
   const notify = useToast();
   const input = useRef<HTMLTextAreaElement>(null);
@@ -93,7 +109,12 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
 
   const machine = member?.machine;
   const offline = !!error;
-  const status = member?.stop && stopText(member, member.stop);
+  const accountOf = (choice?: Choice) => models.accounts.find(({ id }) => id === choice?.account);
+  // The next message uses the choice on screen, but what has stopped used the saved one.
+  const next = accountOf(choice);
+  const signedOut = next && signInText(next);
+  const refused = member?.stop?.reason === "authentication_required";
+  const status = member?.stop && (refused ? refusedText(accountOf(saved)) : stopText(member, member.stop));
   const disabled = sending || resuming || offline || (!isNew && !member);
 
   useEffect(() => {
@@ -131,6 +152,7 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
 
   async function send(content: string) {
     if (disabled) return;
+    if (signedOut) return notify(signedOut + " Sign in, or choose another model.", true);
     if (!selected || !choice || !allows(selected.model, choice)) {
       showPicker(true);
       notify("Choose an available model to send a message.", true);
@@ -240,7 +262,6 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
           thread={thread}
           lastSent={lastSent}
           read={(number) => void read(number)}
-          waiting={thread.member.busy && !status && !offline}
           earlier={thread.older ? earlier : undefined}
           loadingOlder={loadingOlder}
         />
@@ -258,6 +279,21 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
           )}
         </div>
       )}
+      {/* Its room is always there, so nothing moves when the work starts or ends. */}
+      {!isNew && (
+        <div className="chat-now" role="status">
+          {member?.busy && !status && !offline && (
+            <>
+              <span className="chat-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              Working…
+            </>
+          )}
+        </div>
+      )}
       {(offline || status) && (
         <div className="chat-problem flex" role="status">
           {offline ? "Couldn’t load messages." : status}
@@ -266,13 +302,27 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
               Retry
             </button>
           ) : (
-            member?.stop?.resume &&
-            !member.archived && (
-              <button type="button" disabled={disabled} onClick={() => void resume()}>
-                Resume
-              </button>
-            )
+            <>
+              {refused && (
+                <button type="button" onClick={openAccounts}>
+                  Sign in
+                </button>
+              )}
+              {member?.stop?.resume && !member.archived && (
+                <button type="button" disabled={disabled} onClick={() => void resume()}>
+                  Resume
+                </button>
+              )}
+            </>
           )}
+        </div>
+      )}
+      {signedOut && !(refused && choice?.account === saved?.account) && (
+        <div className="chat-problem flex">
+          <span role="status">{signedOut}</span>
+          <button type="button" onClick={openAccounts}>
+            Sign in
+          </button>
         </div>
       )}
       {member && machine && (

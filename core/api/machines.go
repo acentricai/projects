@@ -1,6 +1,10 @@
 package api
 
-import "github.com/acentricai/projects/core/internal/id"
+import (
+	"time"
+
+	"github.com/acentricai/projects/core/internal/id"
+)
 
 var machineRoutes = []Route{
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/machine/restart", For: Browser, Key: true, Request: RestartMachine{}, Response: MemberMachine{}},
@@ -21,6 +25,8 @@ type AttachedMachine struct {
 // A sleeping sandbox can be offline without a fault.
 type MemberMachine struct {
 	State       MachineState `json:"state"`
+	Since       time.Time    `json:"since,omitzero"`   // First observed transition; absent if its time is unknown.
+	Idle        bool         `json:"idle,omitzero"`    // Offline sandbox with no work or known fault. Wakes on use.
 	Reason      string       `json:"reason,omitempty"` // Safe for display, including the last failed restart.
 	Restartable bool         `json:"restartable"`      // Only for managed Boat sandboxes.
 	Retryable   bool         `json:"retryable"`        // Setting it up has failed, and can be tried again.
