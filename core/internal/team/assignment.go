@@ -62,6 +62,9 @@ func insertGrants(tx *store.Tx, p id.Project, all accounts.Grants) error {
 		return err
 	}
 	for account, models := range all {
+		if _, err := accounts.Get(tx, account); err != nil {
+			return err
+		}
 		for model, g := range models {
 			if g == nil {
 				continue
