@@ -48,7 +48,14 @@ function ports(project: string): Query<Port[]> {
 }
 
 function PortList({ project, visit }: { project: string; visit: (text: string) => void }) {
+  const live = useLiveStore();
   const { value, error } = useLive(ports(project));
+  useEffect(() => {
+    // Programs started in a shell don't produce Core changes. Recheck a
+    // cached list whenever it becomes visible, as well as on Reload.
+    const query = ports(project);
+    if (live.snapshot(query).value) live.refresh(query);
+  }, [live, project]);
   if (!value?.length) return (
     <div className="pane-hint">
       <Globe />
@@ -75,8 +82,12 @@ async function preview(project: string, url: URL, signal: AbortSignal) {
     "POST", `/v1/projects/${encodeURIComponent(project)}/manager/previews`,
     { body: { port: Number(url.port || 80) }, signal, timeout: 90_000 },
   );
-  if (!origin.startsWith("https://") || address(origin) !== origin + "/" || !ticket) throw new Error();
-  const response = await fetch(origin + "/.well-known/projects-preview", {
+  // This is an origin from Gateway, not typed input. In particular it
+  // may include an explicit default port, or be under preview.localhost.
+  const target = new URL(origin);
+  if (target.protocol !== "https:" || target.origin === location.origin || target.href !== target.origin + "/" || !ticket)
+    throw new Error();
+  const response = await fetch(target.origin + "/.well-known/projects-preview", {
     method: "POST",
     credentials: "include",
     redirect: "error",
@@ -85,7 +96,7 @@ async function preview(project: string, url: URL, signal: AbortSignal) {
   });
   if (response.status !== 204) throw new Error();
   // Append, don't resolve: even a path beginning with // stays on this origin.
-  return origin + url.href.slice(url.origin.length);
+  return target.origin + url.href.slice(url.origin.length);
 }
 
 function short(url: string) {

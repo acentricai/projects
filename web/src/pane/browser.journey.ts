@@ -18,7 +18,7 @@ async function open(viewport = desktop, replies: number[] = []) {
   fake.previews = "https://*.preview.example.test";
   fake.routes.set(`GET ${manager}/ports`, () => [{ port: 5173, process: "vite" }, { port: 8080 }]);
   let issued = 0;
-  fake.routes.set(`POST ${manager}/previews`, () => ({ origin, ticket: `ticket-${++issued}` }));
+  fake.routes.set(`POST ${manager}/previews`, () => ({ origin: origin + ":443", ticket: `ticket-${++issued}` }));
   const page = await paired(fake, { viewport });
   const ports: unknown[] = [];
   const tickets: string[] = [];
@@ -66,7 +66,7 @@ async function open(viewport = desktop, replies: number[] = []) {
   await button(page, "Open right pane").click();
   await button(page, "Browser").click();
   await button(page, "localhost:5173 vite").waitFor();
-  return { page, ports, tickets, pages };
+  return { page, ports, tickets, pages, fake };
 }
 
 async function visit(page: Page, address: string) {
@@ -76,10 +76,14 @@ async function visit(page: Page, address: string) {
 }
 
 test("lists ports and keeps a sandboxed preview alive across tabs, with its own toolbar history", async () => {
-  const { page, ports, tickets, pages } = await open({ width: 1440, height: 1080 });
+  const { page, ports, tickets, pages, fake } = await open({ width: 1440, height: 1080 });
   const iframe = page.locator("iframe:visible");
   const draft = iframe.contentFrame().getByLabel("Draft");
   await shot(page, "pane-ports");
+  await button(page, "Close right pane").click();
+  fake.routes.set(`GET ${manager}/ports`, () => [{ port: 5173, process: "vite" }, { port: 8000, process: "python" }]);
+  await button(page, "Open right pane").click();
+  await button(page, "localhost:8000 python").waitFor();
   await button(page, "localhost:5173 vite").click();
   await iframe.contentFrame().getByText("Socket ready").waitFor();
   await iframe.contentFrame().getByRole("button", { name: "Run" }).press("Enter");
