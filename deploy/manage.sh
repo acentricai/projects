@@ -5,10 +5,13 @@ root=/opt/projects
 units=(projects-core.service projects-gateway.service)
 
 healthy() {
+    local rev
+    rev=$(cat "$root/current/commit")
+    local probe=(curl -qfs --max-time 2 --noproxy '*')
     for _ in {1..30}; do
         if systemctl is-active --quiet projects-core && systemctl is-active --quiet projects-gateway &&
-            curl -qfs --max-time 2 --noproxy '*' --unix-socket /var/lib/projects-core/operator.sock http://localhost/v1/status >/dev/null &&
-            curl -qfs --max-time 2 --noproxy '*' http://127.0.0.1:8788/v1/status >/dev/null; then
+            "${probe[@]}" --unix-socket /var/lib/projects-core/operator.sock http://localhost/v1/status | grep -q "${rev:0:12}" &&
+            "${probe[@]}" http://127.0.0.1:8788/v1/status | grep -q "${rev:0:12}"; then
             return 0
         fi
         sleep 1
@@ -17,18 +20,21 @@ healthy() {
     return 1
 }
 
-backup() {
+backup() (
     local file
     install -d -m 0700 /var/backups/projects
     file=$(mktemp /var/backups/projects/"$(date -u +%Y%m%dT%H%M%SZ)".XXXXXXXX)
+    trap 'rm -f "$file"' EXIT
     tar -C / -czf "$file" var/lib/projects-core var/lib/projects-gateway "${previous#/}"
     mv "$file" "$file.tar.gz"
     echo "Backup: $file.tar.gz"
-}
+)
 
 select_release() {
-    ln -sfn "$1" "$root/next"
-    mv -Tf "$root/next" "$root/current"
+    if [[ $(readlink "$root/current" || :) != "$1" ]]; then
+        ln -sfn "$1" "$root/next"
+        mv -Tf "$root/next" "$root/current"
+    fi
     systemctl daemon-reload
     for unit in "${units[@]}"; do
         if systemctl is-failed --quiet "$unit"; then
@@ -71,6 +77,7 @@ if [[ $1 = backup ]]; then
 fi
 
 stage=$(dirname "$(realpath "$0")")
+[[ $stage = "$root/releases/".stage.* ]]
 rev=$(cat "$stage/commit")
 [[ $rev =~ ^[a-f0-9]{40}$ ]]
 release=$root/releases/$rev
