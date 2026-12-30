@@ -1,0 +1,61 @@
+package api
+
+// The terminals of the Manager's Machine. "busy" means that the project is still
+// being set up. Allow 90 seconds, because the Machine may have to wake up.
+//
+// GET …/manager/terminal is a WebSocket. The client first sends a TerminalOpen as
+// text. The first answer is a TerminalMessage "ready". From then on, binary
+// messages are what the terminal reads and writes. The client sends a
+// TerminalResize as text when its size changes. At the end the reason of the close
+// frame is a TerminalEnd, or empty if the connection was lost.
+//
+// Closing the WebSocket leaves the shell running. DELETE ends it.
+var terminalRoutes = []Route{
+	{Method: "GET", Path: "/v1/projects/{project}/manager/terminals", For: Browser, Response: []Terminal{}},
+	{Method: "DELETE", Path: "/v1/projects/{project}/manager/terminals/{terminal}", For: Browser},
+	{Method: "GET", Path: "/v1/projects/{project}/manager/terminal", For: Browser},
+}
+
+type Terminal struct {
+	ID       string `json:"id"`
+	Attached bool   `json:"attached"` // Someone uses it. Connecting to it takes it over.
+}
+
+// TerminalOpen starts a shell, or connects to one that is running.
+type TerminalOpen struct {
+	ID   string `json:"id,omitempty"` // Left out starts a new one.
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+type TerminalResize struct {
+	Type string `json:"type"` // "resize"
+	Cols uint16 `json:"cols"`
+	Rows uint16 `json:"rows"`
+}
+
+type TerminalMessage struct {
+	Type TerminalMessageType `json:"type"`
+	ID   string              `json:"id,omitempty"`  // With "ready".
+	Code int                 `json:"code,omitzero"` // With "exit". Left out is 0.
+}
+
+type TerminalMessageType string
+
+const (
+	TerminalReady TerminalMessageType = "ready"
+	TerminalExit  TerminalMessageType = "exit" // The shell has ended.
+)
+
+// TerminalEnd says why the connection to a terminal was closed.
+type TerminalEnd string
+
+const (
+	TerminalExited       TerminalEnd = "exited"       // After the message "exit".
+	TerminalGone         TerminalEnd = "gone"         // There is no such terminal any more.
+	TerminalDetached     TerminalEnd = "detached"     // Someone else took it over, or the client read too slowly.
+	TerminalReassigned   TerminalEnd = "reassigned"   // The Manager has another Machine now.
+	TerminalDisconnected TerminalEnd = "disconnected" // The connection to the Machine was lost.
+	TerminalUnavailable  TerminalEnd = "unavailable"  // It could not be opened, for example because the Machine is offline.
+	TerminalInvalid      TerminalEnd = "invalid"      // The client sent something else than described.
+)

@@ -4,6 +4,9 @@ package provider
 // what we test is what runs. This is the only place to change a version, except
 // that claude/package.json and its lock file must agree with it.
 //
+// When you change ClaudeVersion, move the old package.json and lock file to
+// claude/testdata/previous. TestUpgrade opens sessions with both versions.
+//
 // A new version must never lock out existing profiles or sessions. Don't put it
 // into anything that is stored, compared or hashed for them.
 //
