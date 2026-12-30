@@ -154,9 +154,9 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 
 **The programs are released together, but data and Hosts meet other versions.** A failed upgrade returns to the previous release and keeps the live databases, because restoring them could repeat commands or paid turns.
 
-**Schema files** are numbered per module, `schema/001.sql`. Until the first release we edit them freely. After it, also for Gateway:
+**Schema files** are numbered per module, `schema/001.sql`. They are frozen since 30 December 2026, also those of Gateway:
 
-- Never edit a released file. Add the next number.
+- Never edit or remove a file. Add the next number. `make check` fails otherwise.
 - The previous release must be able to read and write what the new one leaves behind. New tables, new indexes, and new columns that are nullable or have a default are fine. Anything else needs two releases: removing, renaming, a stricter constraint, or a new kind of value in a column that the previous release reads. The first release handles both forms, the second makes the change.
 - JSON in a column follows the same rule: a field may be added, but not renamed, removed or given another meaning. This holds for all stored Go types: transcript events, inputs, the state of commands and Hosts, templates, automations.
 
@@ -185,7 +185,7 @@ It is one Go module, and Go's `internal` rule keeps Gateway and the Host out of 
 
 | When | What | Blocks |
 |---|---|---|
-| Locally and on every pull request: `make check` | `gofmt`, `go vet`, `go test ./...` with the architecture check, one test with the real programs. For `web/`: types, unit tests, build. | The pull request. Target: under two minutes. |
+| Locally and on every pull request: `make check` | `gofmt`, unchanged schema files, `go vet`, `go test ./...` with the architecture check, one test with the real programs. For `web/`: types, unit tests, build. | The pull request. Target: under two minutes. |
 | After merging | `make system`, browser journeys, `make contract` (adapters against the real provider programs with a scripted model), `make race`, builds for every platform | The next merges, if it fails |
 | By hand | The release workflow. It builds the release, installs it on a clean server and lets an upgrade fail there. | The release |
 
