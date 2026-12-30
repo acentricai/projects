@@ -307,7 +307,11 @@ func TestMachineNetwork(t *testing.T) {
 	a.dial(t, addr, false)
 
 	b.tool(t, "expose", port)
+	interrupted := a.dial(t, addr, true)
 	c.crash(t)
+	if _, err := interrupted.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
+		t.Fatal("interrupted stream remained open across Core session loss")
+	}
 	c.boot(t, "core")
 	for _, p := range []networkPeer{a, b, other} {
 		p.ready(t)
@@ -382,6 +386,8 @@ func TestMachineNetworkActivation(t *testing.T) {
 	runs := filepath.Join(dir, "runs")
 	check(t, os.WriteFile(script, []byte(`set -eu
 [ "$#" = 0 ]
+[ -n "$PROJECT_HOSTNAME" ]
+if read -r line; then exit 1; fi
 echo once >> "${0%/*}/runs"
 sleep 0.4
 echo started
