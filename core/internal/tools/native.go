@@ -170,15 +170,26 @@ func (n *Native) Call(ctx context.Context, at loop.Attempt, c provider.ToolCall,
 		return provider.ToolResult{Text: receipt.Result.Text, Images: images(receipt.Result.Images), IsError: receipt.Result.IsError}, nil
 	case ctx.Err() != nil:
 		return provider.ToolResult{}, ctx.Err()
-	case errors.Is(err, context.Canceled):
-		return toolError("New input arrived before dispatch. Command was not started.")
-	case errors.Is(err, link.ErrInvalid):
-		return toolError("Invalid Bash arguments. Check command, cwd, wait and timeout.")
-	case errors.Is(err, link.ErrOffline), errors.Is(err, link.ErrUnavailable):
-		return toolError("Machine unavailable. Check its connection before retrying.")
-	default:
+	case receipt.ID != "":
 		return toolError("Command outcome unknown. Check existing effects before retrying.")
 	}
+	const notStarted = "Command was not started. "
+	switch {
+	case errors.Is(err, context.Canceled):
+		return toolError(notStarted + "New input arrived before dispatch.")
+	case errors.Is(err, context.DeadlineExceeded):
+		return toolError(notStarted + "Timed out waiting for the Machine to become ready.")
+	case errors.Is(err, link.ErrInvalid):
+		return toolError(notStarted + "Invalid Bash arguments. Check command, cwd, wait and timeout.")
+	case errors.Is(err, link.ErrOffline), errors.Is(err, link.ErrUnavailable):
+		return toolError(notStarted + "Machine unavailable. Check its connection before retrying.")
+	case errors.Is(err, problem.NotFound):
+		return toolError(notStarted + "The Machine or command record is missing.")
+	}
+	if _, ok := problem.Of(err); ok {
+		return toolError(notStarted + err.Error())
+	}
+	return toolError(notStarted + "Core could not prepare the command.")
 }
 
 func images(in []commands.Image) (out []provider.Image) {

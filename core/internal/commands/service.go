@@ -263,7 +263,11 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	}
 	select {
 	case <-job.ack:
-		return s.read(s.ctx, st.ID)
+		latest, err := s.read(s.ctx, st.ID)
+		if err != nil {
+			return st, err
+		}
+		return latest, nil
 	case <-ctx.Done():
 		return st, ctx.Err()
 	case <-s.ctx.Done():
