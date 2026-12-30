@@ -21,9 +21,9 @@ const types: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
-// What Gateway sends today, without the addresses of previews.
-const policy =
-  "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+// What Gateway sends. See pagePolicy there.
+const policy = (previews: string) =>
+  `default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ${`'self' ${previews}`.trim()}; frame-src https:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 
 type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
 type Handler = (url: URL, body: unknown) => unknown;
@@ -56,6 +56,8 @@ export async function startFake(port = 0) {
     owner: { name: "Test User", avatar: { gradient: 2 }, revision: 1 } as Owner,
     /** What later pieces need: "GET /v1/…" and what it answers. */
     routes: new Map<string, Handler>(),
+    /** Matches the origins of previews, such as "https://*.preview.example.test". Empty if Gateway has none. */
+    previews: "",
     /** Nothing answers, as when Gateway is down. */
     offline: false,
     /** Events are lost on their way to the browser. */
@@ -171,7 +173,7 @@ export async function startFake(port = 0) {
     const name = page ? "/index.html" : path;
     const data = await readFile(join(dist, name)).catch(() => undefined);
     if (!data) return { status: 404 };
-    response.writeHead(200, { "Content-Type": types[extname(name)] ?? "", "Content-Security-Policy": policy }).end(data);
+    response.writeHead(200, { "Content-Type": types[extname(name)] ?? "", "Content-Security-Policy": policy(fake.previews) }).end(data);
     return;
   }
 
