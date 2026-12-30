@@ -94,7 +94,6 @@ func open(ctx context.Context, o Options, version string) (*Provider, error) {
 }
 
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,56}$`)
-var commands = regexp.MustCompile(`(^|\s)/(plan|learn|usage|compact)\b`)
 
 func setupProvider(ctx context.Context, o Options, version string) (*Provider, error) {
 	if err := lifecycle.Validate(o.Runtime); err != nil {
@@ -164,9 +163,6 @@ func validateTarget(r adapter.Request) error {
 	}
 	if r.Compaction != (provider.CompactionSettings{}) {
 		return fmt.Errorf("antigravity: compaction is provider managed: %w", provider.ErrInvalidRequest)
-	}
-	if commands.MatchString(r.Input) {
-		return fmt.Errorf("antigravity: ACP command in user input: %w", provider.ErrInvalidRequest)
 	}
 	for _, tool := range r.Tools {
 		if !namePattern.MatchString(tool.Name) || !validSchema(tool.InputSchema) {
@@ -249,9 +245,6 @@ func (p *Provider) Rollback(ctx context.Context, id string) error {
 }
 
 func (p *Provider) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
-	if commands.MatchString(r.Text) {
-		return provider.SteerReceipt{AttemptID: r.Run.AttemptID, MessageID: r.MessageID, State: provider.SteerUnsent}, provider.ErrInvalidRequest
-	}
 	return p.sessions.Steer(ctx, r)
 }
 

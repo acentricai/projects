@@ -38,11 +38,16 @@ export function Chat(props: Props) {
 
 function Existing(props: Props & { member: string }) {
   const { project, route, member } = props;
+  const live = useLiveStore();
   const mailbox = useMailbox(project.id, member);
   const thread = useLive(mailbox.query);
   const missing = route.at === "member" && (thread.error?.code === "not_found" || member === project.manager);
   useEffect(() => {
-    if (missing) replaceRoute({ at: "manager" }, route);
+    if (!missing) return;
+    if (thread.error?.code === "not_found") {
+      live.edit(memberList(project.id), (all) => all?.filter(({ id }) => id !== member));
+    }
+    replaceRoute({ at: "manager" }, route);
   }, [missing]);
   return <Room {...props} mailbox={mailbox} thread={thread} />;
 }

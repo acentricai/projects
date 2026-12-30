@@ -50,8 +50,11 @@ func (p *Provider) InspectRecovery(ctx context.Context, id string) (provider.Rec
 					return nil
 				}
 				if len(h.items) > 0 {
-					if user, ok := h.items[0].(provider.UserMessage); ok && session.Digest(user.Text) == record.PromptID {
-						user.ImageDigest = record.PromptImages
+					if user, ok := h.items[0].(provider.UserMessage); ok {
+						if text, matches := originalPrompt(user.Text, record.PromptID); matches {
+							user.Text = text
+							user.ImageDigest = record.PromptImages
+						}
 						h.items[0] = user
 					}
 				}
@@ -142,7 +145,8 @@ func (h *replay) accept(u update) error {
 		}
 		if u.SessionUpdate == "user_message_chunk" && h.promptIndex < len(h.layouts) {
 			if layout := h.layouts[h.promptIndex]; len(layout) > 0 {
-				if len(part.Text) != layout[h.partIndex].TextBytes {
+				// Layout sizes and digests describe the original bytes, not ACP quoting.
+				if n := layout[h.partIndex].TextBytes; len(part.Text) != n && len(unquotePrompt(part.Text)) != n {
 					h.ambiguous = true
 					return nil
 				}

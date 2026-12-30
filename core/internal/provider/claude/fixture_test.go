@@ -701,6 +701,28 @@ func TestDelayedTool(t *testing.T) {
 	}
 }
 
+// Verbatim prompts disable both slash commands and @file expansion in the
+// real SDK. Check the inference wire, not just our SDK configuration.
+func TestLiteralPrompt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(path, []byte("not-for-inference"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	text := "/compact @" + path
+	start, n := fixture(t, func(_ int, r wire) string {
+		if !strings.Contains(string(r.Messages), text) || strings.Contains(string(r.Messages), "not-for-inference") {
+			t.Error("prompt was expanded")
+		}
+		return "literal"
+	})
+	req := example("literal", text)
+	req.Tools = nil
+	res, err := start().Run(t.Context(), req, provider.Handlers{})
+	if err != nil || res.Text != "literal" || n.Load() != 1 {
+		t.Fatal("prompt was not delivered exactly once", err)
+	}
+}
+
 // LoopFixture is the model endpoint for the cross-package adoption test.
 func LoopFixture(t *testing.T, two, steer bool) func(context.Context, provider.Profile) (provider.Provider, error) {
 	url, _ := fixtureEndpoint(t, func(i int, req wire) string {

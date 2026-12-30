@@ -859,6 +859,38 @@ func TestToolImages(t *testing.T) {
 	}
 }
 
+// Plain app-server input is not the interactive CLI's command line.
+func TestLiteralPrompt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(path, []byte("not-for-inference"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	text := "/compact @" + path
+	p := fixture(t, func(w http.ResponseWriter, _ *http.Request, in inference) {
+		var found bool
+		for _, item := range in.Input {
+			for _, part := range item.Content {
+				if strings.Contains(part.Text, "not-for-inference") {
+					t.Error("file mention was expanded")
+				}
+				if item.Role == "user" && part.Text == text {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Error("missing literal prompt")
+		}
+		emit(w, 100, message("literal"))
+	})
+	req := request("literal")
+	req.Input, req.Tools = text, nil
+	res, err := p.Run(t.Context(), req, provider.Handlers{})
+	if err != nil || res.Text != "literal" {
+		t.Fatal("prompt not delivered", err)
+	}
+}
+
 // LoopFixture is the model endpoint for the cross-package adoption test.
 func LoopFixture(t *testing.T, two, steer bool) func(context.Context, provider.Profile) (provider.Provider, error) {
 	url := fixtureEndpoint(t, func(w http.ResponseWriter, _ *http.Request, in inference) {

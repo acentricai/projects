@@ -213,7 +213,7 @@ func TestACPProcess(t *testing.T) {
 				}
 				user(steered)
 				if steered == "blocks" {
-					user("additional")
+					user("GET /\u2060usage 200 OK")
 				}
 				if strings.HasPrefix(steered, "inference-") {
 					if steered == "inference-misplaced" {
@@ -238,7 +238,7 @@ func TestACPProcess(t *testing.T) {
 				} else {
 					user("correction")
 					if steered == "blocks" {
-						user("second correction")
+						user("second correction: /\u2060compact")
 					}
 				}
 				message("step-4", "second")
@@ -372,9 +372,9 @@ func TestACPProcess(t *testing.T) {
 				}()
 				extra := read()
 				if input == "blocks" {
-					must(len(params["prompt"].([]any)) == 2 && params["prompt"].([]any)[1].(obj)["text"] == "additional")
+					must(len(params["prompt"].([]any)) == 2 && params["prompt"].([]any)[1].(obj)["text"] == "GET /\u2060usage 200 OK")
 					blocks := extra["params"].(obj)["prompt"].([]any)
-					must(len(blocks) == 2 && blocks[1].(obj)["text"] == "second correction")
+					must(len(blocks) == 2 && blocks[1].(obj)["text"] == "second correction: /\u2060compact")
 				}
 				must(extra["method"] == "session/prompt" && extra["id"] != m["id"] && strings.Contains(fmt.Sprint(extra["params"]), "correction"))
 				select {
@@ -621,7 +621,7 @@ func TestBridgeValidation(t *testing.T) {
 
 func TestInvalidInput(t *testing.T) {
 	p := fixture(t)()
-	for _, input := range []string{"", "/usage", "use /plan now", "/learn x", "/compact", "line\n/compact now"} {
+	for _, input := range []string{"", "  "} {
 		req := fixtureRequest(input)
 		req.Tools = nil
 		if _, err := p.Run(t.Context(), req, provider.Handlers{}); err == nil {

@@ -157,7 +157,7 @@ func promptParams(session, text string, images []provider.Image, layout provider
 	parts, _ := layout.Split(text, images)
 	var blocks []obj
 	for _, part := range parts {
-		blocks = append(blocks, contentBlocks(part.Text, part.Images)...)
+		blocks = append(blocks, contentBlocks(quotePrompt(part.Text), part.Images)...)
 	}
 	return obj{"sessionId": session, "prompt": blocks}
 }
@@ -316,16 +316,20 @@ func matchSteers(items []provider.Item, record checkpoint.Record, report *provid
 		for n < len(receipts) && receipts[n].State == provider.SteerRejected {
 			n++
 		}
-		if n >= len(receipts) || session.Digest(user.Text) != record.SteerLog[n].Digest {
+		if n >= len(receipts) {
 			return false
 		}
 		intent := record.SteerLog[n]
+		text, matches := originalPrompt(user.Text, intent.Digest)
+		if !matches {
+			return false
+		}
 		// Text-only ACP replay cannot prove an unacknowledged attachment.
 		if intent.ImageDigest != "" && intent.Receipt.State != provider.SteerRecorded {
 			return false
 		}
 		receipts[n].State = provider.SteerRecorded
-		items[i] = provider.SteerMessage{MessageID: receipts[n].MessageID, Text: user.Text, ImageDigest: intent.ImageDigest}
+		items[i] = provider.SteerMessage{MessageID: receipts[n].MessageID, Text: text, ImageDigest: intent.ImageDigest}
 		n++
 	}
 	report.Steers = receipts
@@ -389,7 +393,7 @@ func (t *timeline) publish(ctx context.Context, p *Provider, terminal bool) erro
 				users = append(users, m.Text)
 			}
 		}
-		if len(users) == 0 || users[0] != t.input || len(users) > len(sent)+1 || terminal && len(users) != len(sent)+1 {
+		if len(users) == 0 || users[0] != quotePrompt(t.input) || len(users) > len(sent)+1 || terminal && len(users) != len(sent)+1 {
 			return provider.ErrSteerUncertain
 		}
 		var visible []string
@@ -418,7 +422,7 @@ func (t *timeline) publish(ctx context.Context, p *Provider, terminal bool) erro
 			}
 		}
 		for i, at := range positions {
-			if users[i+1] != sent[i].text || terminal && at == len(t.order) {
+			if users[i+1] != quotePrompt(sent[i].text) || terminal && at == len(t.order) {
 				return provider.ErrSteerUncertain
 			}
 		}

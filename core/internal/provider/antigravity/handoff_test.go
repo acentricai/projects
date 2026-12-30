@@ -21,7 +21,7 @@ func TestHandoffReplay(t *testing.T) {
 	open := fixture(t)
 	ctx := t.Context()
 	p := open()
-	req := fixtureRequest("interrupt handoff")
+	req := fixtureRequest("/usage and /learn interrupt handoff")
 	history := adaptertest.History()
 	history.Summary = "Prior commands /usage /plan /learn /compact"
 	plan, err := p.PrepareHandoff(req, history, provider.HandoffOptions{})
@@ -41,7 +41,7 @@ func TestHandoffReplay(t *testing.T) {
 	}
 	p = open()
 	raw, err := os.ReadFile(filepath.Join(p.work, "received"))
-	if err != nil || string(raw) != plan.Preview()+req.Input || commands.Match(raw) || strings.Contains(string(raw), "earlier result") {
+	if err != nil || string(raw) != plan.Preview()+"/\u2060usage and /\u2060learn interrupt handoff" || strings.Contains(string(raw), "earlier result") {
 		t.Fatal("bad ACP prompt", err)
 	}
 	if err = os.WriteFile(filepath.Join(p.work, "inspection"), []byte("handoff"), 0600); err != nil {
