@@ -101,9 +101,13 @@ func Run(ctx context.Context, c Config) (err error) {
 	mail := messages.New(log, engine)
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
 	callbacks := commands.Handlers{
-		Environment: git.CommandEnvironment(team.MachineAssigned),
-		Activity:    work(log),
-		Deliver:     native.Deliver,
+		// Setup already belongs to a project, even before a member can use it.
+		Environment: git.CommandEnvironment(func(tx *store.Tx, m id.Machine) (bool, error) {
+			project, err := ms.Project(tx, m)
+			return project != "", err
+		}),
+		Activity: work(log),
+		Deliver:  native.Deliver,
 	}
 	registry := tools.New()
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
