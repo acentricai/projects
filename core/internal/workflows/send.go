@@ -222,12 +222,7 @@ func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject,
 			return sent, err
 		}
 		d.Files = m.Messages.Capture(ctx, d)
-		defer func() {
-			// No reason to doubt a message that was sent. They expire anyway.
-			if err := m.Messages.Discard(ctx, d.Files); err != nil {
-				slog.Warn("unused attachments could not be removed", "error", err)
-			}
-		}()
+		defer m.discard(ctx, d.Files)
 	}
 	err = m.DB.Write(ctx, func(tx *store.Tx) error {
 		who, err := from(tx)
@@ -252,6 +247,14 @@ func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject,
 		return err
 	})
 	return sent, err
+}
+
+// discard removes files that no message has used. An error is no reason to doubt what
+// was sent, and they expire anyway.
+func (m Mail) discard(ctx context.Context, f messages.Files) {
+	if err := m.Messages.Discard(ctx, f); err != nil {
+		slog.Warn("unused attachments could not be removed", "error", err)
+	}
 }
 
 // Deliver appends a message in tx. A direct message to an archived member reopens

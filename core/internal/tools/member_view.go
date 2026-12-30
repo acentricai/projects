@@ -95,10 +95,7 @@ type activity struct {
 func (m Members) activity(tx *store.Tx, list []team.Family) (a activity, err error) {
 	var agents []id.Agent
 	for _, p := range list {
-		agents = append(agents, p.Agent)
-		for _, s := range p.Subagents {
-			agents = append(agents, s.Agent)
-		}
+		agents = append(agents, p.Agents()...)
 	}
 	if a.loops, err = m.Work.Loop.Status(tx, agents); err != nil {
 		return a, err

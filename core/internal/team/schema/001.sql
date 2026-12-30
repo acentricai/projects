@@ -40,6 +40,7 @@ CREATE TABLE members (
  account TEXT NOT NULL,
  archived INTEGER NOT NULL DEFAULT 0,
  created INTEGER NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1, -- Of its name and of the choices of all its agents.
  updated INTEGER NOT NULL DEFAULT 0 -- With anything about it in this module, also a new subagent.
 ) STRICT;
 CREATE INDEX members_project ON members (project);

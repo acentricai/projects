@@ -5,7 +5,7 @@ import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, Membe
 import { Failure, Raw, type Call, type Fake } from "./fake.ts";
 
 const astra: Choice = { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" };
-const ready: MemberMachine = { state: "ready", restartable: true };
+const ready: MemberMachine = { state: "ready", restartable: true, retryable: false };
 
 export const fakeAccount = (id: string, provider: Account["provider"], name: string, email = "user@example.test"): Account => ({
   id,
@@ -67,6 +67,7 @@ export function fakeChat(fake: Fake) {
         busy: false,
         machine: ready,
         unread: 0,
+        revision: 1,
         ...more,
       };
       list(project).splice(1, 0, member);
@@ -96,7 +97,7 @@ export function fakeChat(fake: Fake) {
     if (!owner) throw new Failure("not_found");
     let members = chat.members.get(project);
     if (!members) {
-      members = [{ id: owner.manager, role: "manager", name: "Manager", archived: false, choice: astra, busy: false, machine: ready, unread: 0 }];
+      members = [{ id: owner.manager, role: "manager", name: "Manager", archived: false, choice: astra, revision: 1, busy: false, machine: ready, unread: 0 }];
       chat.members.set(project, members);
     }
     return members;
