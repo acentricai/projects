@@ -21,6 +21,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/hosts"
+	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
@@ -104,9 +105,13 @@ func Run(ctx context.Context, c Config) (err error) {
 	rules := automations.New(db, log, mail, jobs, ms.Ready)
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
 	callbacks := commands.Handlers{
-		Environment: git.CommandEnvironment(team.MachineAssigned),
-		Activity:    work(log),
-		Deliver:     native.Deliver,
+		// Setup already belongs to a project, even before a member can use it.
+		Environment: git.CommandEnvironment(func(tx *store.Tx, m id.Machine) (bool, error) {
+			project, err := ms.Project(tx, m)
+			return project != "", err
+		}),
+		Activity: work(log),
+		Deliver:  native.Deliver,
 	}
 	registry := tools.New()
 	netService := network.New(db, ms, jobs)
@@ -114,6 +119,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterEvents(registry, callers, log); err != nil {
+		return err
+	}
 	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
 		return err
 	}
@@ -136,6 +144,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
+		handlers.Setup(db, ac, ms),
 		handlers.Messages(db, log, engine, mail),
 		handlers.Transcript(db, engine),
 	)
@@ -197,6 +206,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
 	workers := []func() error{
+		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
 		func() error { return jobs.Run(ctx, callbacks) },
 		func() error { rules.Run(ctx); return nil },
 		func() error { return engine.Run(ctx, native) },

@@ -39,3 +39,15 @@ CREATE TABLE machine_defaults (
     boat_key TEXT NOT NULL DEFAULT ''
 ) STRICT;
 INSERT INTO machine_defaults(id) VALUES(1);
+
+-- The immutable build inputs, work checkpoints and active snapshot receipt
+-- move as one record. Only pending work needs a secondary index.
+CREATE TABLE templates (
+    project TEXT PRIMARY KEY,
+    pending INTEGER NOT NULL,
+    body TEXT NOT NULL CHECK(json_valid(body))
+) STRICT;
+CREATE INDEX template_work ON templates(project) WHERE pending=1;
+-- machines.snapshot *is* the allocation lease: set before the first create
+-- request, cleared on environment checkpoint or confirmed removal.
+CREATE INDEX template_leases ON machines(snapshot) WHERE snapshot!='';

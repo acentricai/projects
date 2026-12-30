@@ -9,6 +9,7 @@ system: ## All tests with the real programs.
 contract: ## The provider adapters with their real programs and a scripted model.
 	npm ci --prefix core/internal/provider/claude $(NPM_FLAGS)
 	npm ci --prefix core/internal/provider/claude/testdata/previous $(NPM_FLAGS)
+	npm ci --prefix core/internal/provider/codex/testdata/previous $(NPM_FLAGS)
 	go vet -tags live ./core/internal/provider/...
 	SYSTEM_TESTS=1 go test -count=1 -timeout 10m ./core/internal/provider/...
 
