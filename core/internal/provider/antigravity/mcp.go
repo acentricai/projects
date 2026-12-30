@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -43,8 +42,8 @@ type tools struct {
 	closed      bool
 }
 
-func startTools(c *client, b *turn.Bridge, list []provider.Tool, done <-chan struct{}) (*tools, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+func (p *Provider) startTools(c *client, b *turn.Bridge, list []provider.Tool, done <-chan struct{}) (*tools, error) {
+	ln, err := p.listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
