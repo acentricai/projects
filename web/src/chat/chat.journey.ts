@@ -565,6 +565,16 @@ test("names the account that is signed out, and leads to the account settings", 
   chat.set(chat.manager(), { stop: { reason: "authentication_required", resume: true } });
   await p.getByText("ChatGPT · Work: The provider refused the account. Sign in to it again, then resume.").waitFor();
   assert.equal(await button(p, "Sign in").count(), 1);
+  // A new login does not help if the provider does not accept the account itself.
+  chat.set(chat.manager(), { stop: { reason: "authentication_required", resume: true, account: "on_hold" } });
+  await p
+    .getByText("ChatGPT · Work: ChatGPT doesn’t accept this account because it’s on hold. Choose another account or fix it with ChatGPT.")
+    .waitFor();
+  assert.equal(await button(p, "Sign in").count(), 0);
+  assert.equal(await button(p, "Resume").count(), 1);
+  await shot(p, "manager-account-refused");
+  chat.set(chat.manager(), { stop: { reason: "authentication_required", resume: true } });
+  await button(p, "Sign in").waitFor();
   // It is about the account that was refused, not the one that is chosen for the next message.
   await model(p, "GPT-6.3 Astra").click();
   await option(p, "Claude Opus 5.6").click();

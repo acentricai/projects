@@ -452,6 +452,8 @@ async function run(req) {
             resetsAt: Number.isSafeInteger(reset) && reset > 0 && reset <= 253402300799 ? reset : 0 };
         }
         if (event.error === "authentication_failed") return { type: "login" };
+        const refusal = { account_on_hold: "on_hold", verification_required: "unverified", oauth_org_not_allowed: "not_allowed" }[event.error];
+        if (refusal) return { type: "refused", refusal };
         if (event.error) return { type: "failure" };
         rejected = undefined;
         if (!initialized) return { type: "isolation" };

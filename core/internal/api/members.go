@@ -276,6 +276,9 @@ func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 		}
 		if why := stopped(st); why != "" {
 			m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == "" || st.Waiting == loop.Ready}
+			if why == api.StopSignIn {
+				m.Stop.Account = api.AccountRefusal(st.Refusal)
+			}
 		}
 		m.Busy = !m.Archived && m.Stop == nil && (st.Run != "" || st.Inputs > 0)
 		m.Phase, m.PhaseSince = phase(st)

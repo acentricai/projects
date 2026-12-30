@@ -33,6 +33,7 @@ type event struct {
 	Type, ID, Name, Text, Session, Last string
 	WindowID                            string
 	ResetsAt                            int64
+	Refusal                             provider.Refusal
 	Arguments                           json.RawMessage
 	Usage                               *provider.Usage
 	Context                             struct{ Used, Window, Threshold json.RawMessage }
@@ -278,6 +279,8 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 			fail(errors.Join(ErrTurn, limit))
 		case "login":
 			fail(errors.Join(ErrTurn, ErrLogin))
+		case "refused":
+			fail(errors.Join(ErrTurn, &provider.RefusedError{Refusal: e.Refusal}))
 		case "failure":
 			fail(ErrTurn)
 		default:

@@ -49,14 +49,22 @@ func problemOf(err error) Problem {
 	return ProviderUnavailable
 }
 
+// refusalOf is why the provider does not accept the account, or empty.
+func refusalOf(err error) provider.Refusal {
+	if e, ok := errors.AsType[*provider.RefusedError](err); ok {
+		return e.Refusal
+	}
+	return ""
+}
+
 // halt stops an agent with a problem, and tells its parent or the journal. A resume,
 // a direct input or a commit ends it.
-func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem) error {
+func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem, refusal provider.Refusal) error {
 	var last Problem
 	if err := tx.QueryRow(`SELECT coalesce(max(problem), '') FROM loops WHERE agent=?`, who.Agent).Scan(&last); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO loops(agent, problem) VALUES(?, ?) ON CONFLICT(agent) DO UPDATE SET problem=excluded.problem`, who.Agent, p); err != nil {
+	if _, err := tx.Exec(`INSERT INTO loops(agent, problem, refusal) VALUES(?, ?, ?) ON CONFLICT(agent) DO UPDATE SET problem=excluded.problem, refusal=excluded.refusal`, who.Agent, p, refusal); err != nil {
 		return err
 	}
 	if who.Role == team.Subagent {
@@ -280,8 +288,9 @@ type Status struct {
 	Choice   accounts.Choice // Of that turn.
 	Stuck    bool            // Core cannot settle that turn, and is not looking at it now. See Abandon.
 	Problem  Problem
-	Waiting  Reason // It continues by itself, unless this is Ready. Empty while it is paused.
-	Inputs   int    // Waiting for a turn.
+	Refusal  provider.Refusal // Only with AuthenticationRequired, if a new login would not help.
+	Waiting  Reason           // It continues by itself, unless this is Ready. Empty while it is paused.
+	Inputs   int              // Waiting for a turn.
 
 	Until      time.Time // When it can continue, such as the reset of a limit. Zero if nobody knows.
 	Recovering time.Time // Since when Core looks at the uncertain turn. Zero if it does not right now.
@@ -307,7 +316,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT a.value, coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.kind, ''), coalesce(w.reset, 0),
+	rows, err := tx.Query(`SELECT a.value, coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(l.refusal, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.kind, ''), coalesce(w.reset, 0),
  coalesce(t.run, ''), coalesce(t.state, ''), coalesce(t.account, ''), coalesce(t.model, ''), coalesce(t.reasoning, ''), coalesce(t.persistent, 0), coalesce(r.due, 0), coalesce(r.attempts, 0),
  (SELECT count(*) FROM inputs i WHERE i.agent=a.value AND i.run IS NULL)
  FROM json_each(?) a LEFT JOIN loops l ON l.agent=a.value LEFT JOIN waits w ON w.agent=a.value
@@ -330,7 +339,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 	scanned := make([]row, 0, len(existing))
 	for rows.Next() {
 		r := row{st: Status{Activity: Idle}}
-		if err := rows.Scan(&r.agent, &r.paused, &r.st.Problem, &r.st.Waiting, &r.due, &r.kind, &r.reset,
+		if err := rows.Scan(&r.agent, &r.paused, &r.st.Problem, &r.st.Refusal, &r.st.Waiting, &r.due, &r.kind, &r.reset,
 			&r.st.Run, &r.state, &r.st.Choice.Account, &r.st.Choice.Model, &r.st.Choice.Reasoning, &r.st.Choice.Persistent,
 			&r.repair, &r.tries, &r.st.Inputs); err != nil {
 			return nil, err
@@ -376,6 +385,9 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 			st.Waiting = Ready
 		case st.Waiting == Limit:
 			st.Problem, st.WaitReason = LimitReached, r.kind
+		}
+		if st.Problem != AuthenticationRequired {
+			st.Refusal = "" // Left from an earlier problem.
 		}
 		if st.Paused = r.paused; r.paused {
 			st.Activity, st.Waiting = Paused, ""

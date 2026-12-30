@@ -541,7 +541,7 @@ func TestRepeatedProblem(t *testing.T) {
 	b := w.helper(a)
 	halt := func(x team.Subject, p Problem) {
 		t.Helper()
-		w.write(func(tx *store.Tx) error { return w.loop.halt(tx, x, p) })
+		w.write(func(tx *store.Tx) error { return w.loop.halt(tx, x, p, "") })
 	}
 	w.send(b, "one", team.Direct)
 	_, _, err := w.begin(b, "run")
@@ -574,7 +574,7 @@ func TestChoiceChanged(t *testing.T) {
 	for _, p := range []Problem{SelectionDenied, AuthenticationRequired, ModelUnavailable, ProviderUnavailable, ArchiveUnavailable, ReconciliationRequired, ImagesUnavailable} {
 		a, b := w.member(), w.member()
 		w.write(func(tx *store.Tx) error {
-			return errors.Join(w.loop.halt(tx, a, p), w.loop.halt(tx, b, p), w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}))
+			return errors.Join(w.loop.halt(tx, a, p, ""), w.loop.halt(tx, b, p, ""), w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}))
 		})
 		stays := p == ReconciliationRequired || p == ImagesUnavailable
 		if got := w.status(a).Problem; got == p != stays || w.status(b).Problem != p {
