@@ -275,8 +275,8 @@ func TestProjects(t *testing.T) {
 	check(t, f.db.Read(t.Context(), func(tx *store.Tx) error {
 		all, err := Projects(tx)
 		want := []Project{
-			{ID: f.manager.Project, Name: "One", Timezone: "UTC", Manager: f.manager.Member, Agent: f.manager.Agent, Machine: f.manager.Machine, Revision: 1},
-			{ID: f.otherManager.Project, Name: "Two", Timezone: "UTC", Manager: f.otherManager.Member, Agent: f.otherManager.Agent, Machine: f.otherManager.Machine, Revision: 1},
+			{ID: f.manager.Project, Name: "One", Timezone: "UTC", Manager: f.manager.Member, MemberCount: 2, Agent: f.manager.Agent, Machine: f.manager.Machine, Revision: 1},
+			{ID: f.otherManager.Project, Name: "Two", Timezone: "UTC", Manager: f.otherManager.Member, MemberCount: 1, Agent: f.otherManager.Agent, Machine: f.otherManager.Machine, Revision: 1},
 		}
 		if !reflect.DeepEqual(all, want) {
 			t.Error(all)

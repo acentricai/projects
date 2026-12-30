@@ -118,7 +118,7 @@ func readProject(tx *store.Tx, key id.Project) (api.Project, error) {
 }
 
 func projectView(tx *store.Tx, p team.Project) (api.Project, error) {
-	out := api.Project{ID: p.ID, Name: p.Name, Manager: p.Manager, Timezone: p.Timezone, Revision: p.Revision}
+	out := api.Project{ID: p.ID, Name: p.Name, Manager: p.Manager, MemberCount: p.MemberCount, Timezone: p.Timezone, Revision: p.Revision}
 	if p.Avatar == "" {
 		out.Avatar.Gradient = &p.Gradient
 	} else {
