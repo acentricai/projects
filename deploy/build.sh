@@ -27,7 +27,7 @@ done
     npm run build
 )
 cp -R web/dist "$out/web"
-cp deploy/{projects-*.service,Caddyfile,backup.sh} "$out/"
+cp deploy/{projects-*.service,Caddyfile,manage.sh} "$out/"
 
 tar -C "$out" -czf "$work/payload" .
 # The installer checks the compressed payload before it changes any services.
