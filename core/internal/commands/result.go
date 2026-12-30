@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -192,13 +193,30 @@ func (s *Service) Finished(ctx context.Context, st Status) Receipt {
 	}
 	out.Result.Text += " (" + r.Duration.Round(time.Millisecond).String() + ")"
 	out.Output = s.output(ctx, st)
+	// Inspect the saved listing first. A PID file alone is not a request
+	// to reconnect or wake compute.
+	if slices.ContainsFunc(r.Files, func(file link.CommandFile) bool { return marked(file.Path) }) {
+		images, err := s.images(ctx, st)
+		if err != nil {
+			out.Output += "\n[Could not retrieve shown images.]"
+			out.Result.IsError = true
+		} else {
+			out.Result.Images = images
+		}
+	}
 	if out.Output != "" {
 		out.Result.Text += "\n\n" + out.Output
 	}
 	return out
 }
 
-type Image struct {
-	MIMEType string
-	Data     []byte
+func (s *Service) images(ctx context.Context, st Status) ([]Image, error) {
+	read, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	lease, err := s.machines.AcquireReady(read, st.Machine)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Release()
+	return collect(read, lease.Machine, st.Command)
 }
