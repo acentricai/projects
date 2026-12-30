@@ -195,7 +195,7 @@ test("connects a computer without losing the draft, and chooses it", async () =>
   core.machines.push({ id: core.links[0]!.id, name: "Laptop", os: "linux", arch: "amd64", online: true, available: true });
   core.fake.changed("machine", core.links[0]!.id);
   await button(p, "Machine, Laptop").waitFor();
-  assert.equal(await p.getByRole("dialog").count(), 0);
+  await p.getByRole("dialog").waitFor({ state: "detached" });
   await button(p, "Create project").click();
   await button(p, "Open sidebar").click();
   await button(p, "Project, Atlas").waitFor();
