@@ -10,6 +10,6 @@ import "../ui/settings.css";
 export function ProjectSettings({ project, page, last }: { project: Project; page: SettingsPage; last: boolean }) {
   if (page === "general") return <General project={project} last={last} />;
   if (page === "machines") return <Machines project={project.id} />;
-  if (page === "resources") return <Resources project={project.id} />;
+  if (page === "resources") return <Resources project={project.id} setup={project.setup} />;
   return <Accounts project={project} />;
 }

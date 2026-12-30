@@ -178,12 +178,12 @@ test("a second open picker cannot silently overwrite a size from another tab", a
   await other.getByRole("menuitemradio", { name: /^Extra large/ }).waitFor();
   await button(first, "Machine size, Small").click();
   await first.getByRole("menuitemradio", { name: /^Large/ }).click();
-  await first.getByText("Machine size updated").waitFor();
-  await other.getByText("Machine size changed elsewhere to Large.").waitFor();
+  await first.getByText("Machine size updated", { exact: true }).waitFor();
+  await other.getByText("Machine size changed elsewhere to Large.", { exact: true }).waitFor();
   await other.getByRole("menu").waitFor({ state: "hidden" });
   assert.deepEqual(writes, [{ revision: 1, size: "large" }]);
   await button(other, "Machine size, Large").click();
   await other.getByRole("menuitemradio", { name: /^Extra large/ }).click();
-  await other.getByText("Machine size updated").waitFor();
+  await other.getByText("Machine size updated", { exact: true }).waitFor();
   assert.deepEqual(writes[1], { revision: 2, size: "xlarge" });
 });

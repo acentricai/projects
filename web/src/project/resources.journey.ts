@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { button, journeys, phone, shot } from "../../journeys/browser.ts";
-import { Failure, fakeProject } from "../../journeys/fake.ts";
+import { Failure, fakeProject, LostReply } from "../../journeys/fake.ts";
 import type { CreateResource, EditResource, Resource } from "../api/generated.ts";
 
 const { fake, paired } = journeys();
@@ -124,4 +124,65 @@ test("a stale catalog expansion reloads the list with the current revision", asy
   const p = await paired(server, { path: "/settings/resources" });
   await button(p, "team-docs tools").click();
   await p.getByText("Updated catalog").waitFor();
+});
+
+test("retry the failed setup attempt, not the resource list, and reuse the key if the reply is lost", async () => {
+  const server = await fake();
+  const project = fakeProject("pr-one", "Design");
+  project.setup = { attempt: 0, problem: "allocation" };
+  server.projects = [project];
+  const keys: string[] = [];
+  server.routes.set("GET " + list, () => {
+    if (project.setup?.problem === "allocation") throw new Failure("unavailable");
+    return { ready: !project.setup, resources: [] };
+  });
+  server.routes.set("POST /v1/projects/pr-one/provision", ({ body, key }) => {
+    assert.ok(key);
+    keys.push(key);
+    const attempt = keys.length <= 2 ? 0 : 1;
+    assert.deepEqual(body, { attempt, use_project_setup: false });
+    if (keys.length === 1) {
+      server.offline = true; // Keep Chrome from retrying the connection on its own.
+      throw new LostReply();
+    }
+    project.setup = { attempt: attempt + 1 };
+    return project;
+  });
+  const p = await paired(server, { path: "/settings/resources" });
+  const retry = button(p, "Retry setup");
+  await p.getByText("Couldn’t create the Boat sandbox.").waitFor();
+  await shot(p, "retry-setup");
+  await retry.click();
+  await p.locator(".setting-label").getByText(/Can’t reach your core/).waitFor();
+  server.offline = false;
+  await retry.click();
+  await button(p, "Refresh").waitFor();
+  assert.equal(keys[0], keys[1]);
+  project.setup = { attempt: 1, problem: "setup", reason: "timeout" };
+  server.changed("project", project.id);
+  await p.getByText(/script timed out/).waitFor();
+  await p.setViewportSize(phone);
+  await shot(p, "retry-setup-phone");
+  await retry.click();
+  await button(p, "Refresh").waitFor();
+  assert.notEqual(keys[1], keys[2]);
+  delete project.setup;
+  server.changed("project", project.id);
+  await button(p, "Add resource").waitFor();
+});
+
+test("an open resource menu does not adopt a newer row revision", async () => {
+  const server = await fake();
+  server.projects = [fakeProject("pr-one", "Design")];
+  const row = { ...base };
+  server.routes.set("GET " + list, () => ({ ready: true, resources: [row] }));
+  const p = await paired(server, { path: "/settings/resources" });
+  await button(p, "Actions for team-docs").click();
+  await p.getByRole("menuitem", { name: "Remove" }).waitFor();
+  row.revision++;
+  row.name = "renamed";
+  server.changed("project", "pr-one");
+  await p.locator(".ade-toast").getByText(/changed elsewhere/).waitFor();
+  await p.getByRole("menu").waitFor({ state: "hidden" });
+  await button(p, "Actions for renamed").waitFor();
 });
