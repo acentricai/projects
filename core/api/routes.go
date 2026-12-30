@@ -7,4 +7,6 @@ var Routes = slices.Concat(
 	statusRoutes,
 	changesRoutes,
 	hostRoutes,
+	machineRoutes,
+	CommandRoutes,
 )

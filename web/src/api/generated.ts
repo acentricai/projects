@@ -1,5 +1,14 @@
 // Made by `make types` from core/api. Do not edit.
 
+/** AttachMachine binds a Machine to an already enrolled Host. */
+export interface AttachMachine {
+  host_id: string;
+}
+
+export interface AttachedMachine {
+  id: string;
+}
+
 /**
  * Change says that an object is new, different or gone. The client reads the
  * object to find out which. Numbers only grow. If an object changes several
