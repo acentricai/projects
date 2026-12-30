@@ -64,6 +64,8 @@ func RegisterMembers(r *Registry, m Members) error {
 		add("pause", "ID", "Pause the primary agent. Subagents and dispatched commands continue.", "", false, m.control("paused", true, m.Work.Pause)),
 		add("resume", "ID", "Resume pending work in the primary agent.",
 			"Retries a provider wait immediately. If there is no pending work the agent stays idle. A direct message also clears a pause.", false, m.control("paused", false, m.Work.Resume)),
+		add("abandon", "ID --turn RUN", "Continue without a turn that Core cannot settle.",
+			"Use the stuck_turn that member get shows for the member or one of its subagents. Its messages are delivered again, and the agent hears what the turn did, so that it can check before it repeats anything. The turn may have finished after all, and then its answer is lost. So wait or fix the account first if you can. Refused while something of the turn may still run.", false, m.abandon),
 		add("archive", "ID", "Interrupt the member and its subagents and suspend automations. Keep the Machine and dispatched commands.",
 			"", false, m.control("archived", true, m.Work.Archive)),
 		add("unarchive", "ID", "Reopen the member and its automations. Preserve individual pauses and provider waits.",
@@ -198,6 +200,32 @@ func (m Members) control(field string, value bool, change func(*store.Tx, team.S
 		})
 		return map[string]any{"id": name, field: value}, err
 	}
+}
+
+func (m Members) abandon(ctx context.Context, who workflows.Who, call Call) (any, error) {
+	name, run, err := stuckTurn(call.Args)
+	if err != nil {
+		return nil, err
+	}
+	err = m.Work.Abandon(ctx, func(tx *store.Tx) (team.Subject, error) { return find(tx, who, name) }, run)
+	return map[string]any{"id": name, "abandoned": run}, err
+}
+
+// stuckTurn reads the arguments of a command that abandons a turn.
+func stuckTurn(args []string) (name string, run id.Run, err error) {
+	name, rest, err := target(args)
+	if err != nil {
+		return "", "", err
+	}
+	f := newFlags()
+	turn := f.String("turn", "", "")
+	if err := f.read(rest); err != nil {
+		return "", "", err
+	}
+	if *turn == "" {
+		return "", "", errUsage
+	}
+	return name, id.Run(*turn), nil
 }
 
 // one reads the member that is the only argument.

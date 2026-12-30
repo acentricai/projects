@@ -26,22 +26,23 @@ func TestInspectTurnBoundary(t *testing.T) {
 		want  provider.NativeRunState
 		count int
 		adopt bool
+		ended bool
 	}{
-		{"no history", nil, provider.NativeRunUnknown, 0, false},
-		{"unchanged", []savedTurn{prior}, provider.NativeRunAbsent, 0, false},
-		{"missing baseline", []savedTurn{turn("completed", user, final)}, provider.NativeRunUnknown, 0, false},
-		{"unrelated prompt", []savedTurn{turn("completed", foreign, final), prior}, provider.NativeRunUnknown, 0, false},
-		{"extra prompt", []savedTurn{turn("completed", user, final, foreign), prior}, provider.NativeRunUnknown, 0, false},
-		{"private reasoning", []savedTurn{turn("completed", user, savedItem{Type: "reasoning", Content: []byte(`["private"]`)}, final), prior}, provider.NativeRunCompleted, 2, true},
-		{"commentary only", []savedTurn{turn("completed", user, savedItem{Type: "agentMessage", Text: "checking", Phase: "commentary"}), prior}, provider.NativeRunCompleted, 2, false},
-		{"interrupted with answer", []savedTurn{turn("interrupted", user, final), prior}, provider.NativeRunInterrupted, 2, false},
-		{"in progress", []savedTurn{turn("inProgress", user, final), prior}, provider.NativeRunUnknown, 2, false},
-		{"synthetic failure", []savedTurn{turn("completed", user, savedItem{Type: "dynamicToolCall", ID: "tool", Tool: "lookup", Arguments: []byte("{}"), Status: "failed", ContentItems: []savedBlock{{Type: "inputText", Text: "interrupted"}}}, final), prior}, provider.NativeRunCompleted, 3, false},
+		{"no history", nil, provider.NativeRunUnknown, 0, false, false},
+		{"unchanged", []savedTurn{prior}, provider.NativeRunAbsent, 0, false, false},
+		{"missing baseline", []savedTurn{turn("completed", user, final)}, provider.NativeRunUnknown, 0, false, true},
+		{"unrelated prompt", []savedTurn{turn("completed", foreign, final), prior}, provider.NativeRunUnknown, 0, false, false},
+		{"extra prompt", []savedTurn{turn("completed", user, final, foreign), prior}, provider.NativeRunUnknown, 0, false, true},
+		{"private reasoning", []savedTurn{turn("completed", user, savedItem{Type: "reasoning", Content: []byte(`["private"]`)}, final), prior}, provider.NativeRunCompleted, 2, true, true},
+		{"commentary only", []savedTurn{turn("completed", user, savedItem{Type: "agentMessage", Text: "checking", Phase: "commentary"}), prior}, provider.NativeRunCompleted, 2, false, true},
+		{"interrupted with answer", []savedTurn{turn("interrupted", user, final), prior}, provider.NativeRunInterrupted, 2, false, true},
+		{"in progress", []savedTurn{turn("inProgress", user, final), prior}, provider.NativeRunUnknown, 2, false, false},
+		{"synthetic failure", []savedTurn{turn("completed", user, savedItem{Type: "dynamicToolCall", ID: "tool", Tool: "lookup", Arguments: []byte("{}"), Status: "failed", ContentItems: []savedBlock{{Type: "inputText", Text: "interrupted"}}}, final), prior}, provider.NativeRunCompleted, 3, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			report := recovery.New(b.Record)
 			inspectTurns(&report, b, tc.turns)
-			if report.NativeState != tc.want || len(report.Items) != tc.count || report.CanAdopt != tc.adopt {
+			if report.NativeState != tc.want || len(report.Items) != tc.count || report.CanAdopt != tc.adopt || b.ended(tc.turns) != tc.ended {
 				t.Fatal(report)
 			}
 		})

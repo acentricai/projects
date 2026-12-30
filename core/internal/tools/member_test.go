@@ -451,6 +451,46 @@ func TestMemberLastActivity(t *testing.T) {
 }
 
 // A wait that ends by itself is no error.
+// The Manager continues without a turn of a member, or of one of its subagents.
+func TestMemberAbandon(t *testing.T) {
+	o := newOffice(t)
+	m, other := o.add("a"), o.add("b")
+	var sub team.Subject
+	o.check(o.DB.Write(t.Context(), func(tx *store.Tx) error {
+		first, err := team.Find(tx, o.agent(m))
+		if err == nil {
+			sub, err = o.Work.Team.CreateSubagent(tx, first, team.NewSubagent{Name: "audit"})
+		}
+		return err
+	}))
+	// Only so that the loop has its tools. It starts nothing.
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	o.check(o.loop.Run(stopped, &Native{}))
+	for run, agent := range map[id.Run]id.Agent{"run-first": o.agent(m), "run-sub": sub.Agent} {
+		o.write(`INSERT INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state) VALUES(?,?,'s','scripted',?,'m','',0,'uncertain')`, run, agent, o.account)
+		o.write(`INSERT INTO loops(agent,problem) VALUES(?,'reconciliation_required')`, agent)
+	}
+	stuck := func(first, second id.Run) {
+		t.Helper()
+		if d := o.details(m); d.Stuck != first || len(d.Subagents) != 1 || d.Subagents[0].Stuck != second {
+			t.Fatal(d.Stuck, d.Subagents)
+		}
+	}
+	stuck("run-first", "run-sub")
+	o.call(o.abandon, problem.Invalid, m)
+	o.call(o.abandon, problem.Invalid, m, "--turn", "run-sub", "more")
+	o.call(o.abandon, problem.NotFound, m, "--turn", "other")
+	o.call(o.abandon, problem.NotFound, other, "--turn", "run-sub")
+	stuck("run-first", "run-sub")
+	if out := o.call(o.abandon, nil, m, "--turn", "run-sub"); out.ID != m {
+		t.Fatal(out)
+	}
+	stuck("run-first", "")
+	o.call(o.abandon, nil, m, "--turn", "run-first")
+	stuck("", "")
+}
+
 func TestMemberWaits(t *testing.T) {
 	o := newOffice(t)
 	m := o.add("a", "--message", "Go")

@@ -16,6 +16,7 @@ const (
 // cannot prove whether an external effect happened. Reconcile it separately.
 type RecoveryReport struct {
 	RunID        string         // Empty when no specific attempt is known.
+	Ended        bool           // Nothing of the attempt runs any more. False if that is not known.
 	Steers       []SteerReceipt // Unmatched intents remain uncertain.
 	NativeState  NativeRunState
 	Items        []Item

@@ -41,6 +41,7 @@ type childDetails struct {
 	WaitReason   string       `json:"wait_reason,omitempty"`
 	ActiveChoice *assignment  `json:"active_choice,omitempty"`
 	Error        *failure     `json:"error,omitempty"`
+	Stuck        id.Run       `json:"stuck_turn,omitempty"` // See subagent abandon.
 }
 
 type childPhase struct {
@@ -74,7 +75,7 @@ func detailsOfChild(row childRow, c team.ChildInfo, st loop.Status, jobs []comma
 	if st.Run != "" {
 		out.ActiveChoice = new(assigned(st.Choice))
 	}
-	out.Error = agentFailure(st)
+	out.Error, out.Stuck = agentFailure(st), stuck(st)
 	return out
 }
 

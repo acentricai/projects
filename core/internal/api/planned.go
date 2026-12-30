@@ -9,9 +9,7 @@ import (
 // planned lists routes whose types exist before their handlers, so that web pieces
 // can use them. Whoever adds a handler removes the line here. Core does not start
 // with both. The list must be empty before the first real installation.
-var planned = []string{
-	"POST /v1/projects/{project}/members/{member}/abandon",
-}
+var planned = []string{}
 
 func notYet(patterns []string) Handlers {
 	h := Handlers{}

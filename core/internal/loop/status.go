@@ -255,15 +255,12 @@ func (s *Service) setPhase(slot *slot, p Phase) {
 	}
 }
 
-// show makes screens follow the phases of an agent. They have none of a subagent.
-func (s *Service) show(slot *slot, who team.Subject) {
-	if who.Role == team.Subagent {
-		return
-	}
+// show makes the screens of a member follow what is done for an agent.
+func (s *Service) show(slot *slot, m id.Member) {
 	s.mu.Lock()
-	slot.member = who.Member
+	slot.member = m
 	s.mu.Unlock()
-	s.hint(who.Member)
+	s.hint(m)
 }
 
 // hint announces a phase. Phases are only in memory, and change too often to store.
@@ -282,6 +279,7 @@ type Status struct {
 	Since    time.Time       // Of the phase.
 	Run      id.Run          // The turn that is running or uncertain.
 	Choice   accounts.Choice // Of that turn.
+	Stuck    bool            // Core cannot settle that turn, and is not looking at it now. See Abandon.
 	Problem  Problem
 	Waiting  Reason // It continues by itself, unless this is Ready. Empty while it is paused.
 	Inputs   int    // Waiting for a turn.
@@ -310,12 +308,13 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		var paused bool
 		var state, kind string
 		var due, reset, repair int64
+		var tries int
 		err := tx.QueryRow(`SELECT coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.kind, ''), coalesce(w.reset, 0),
- coalesce(t.run, ''), coalesce(t.state, ''), coalesce(t.account, ''), coalesce(t.model, ''), coalesce(t.reasoning, ''), coalesce(t.persistent, 0), coalesce(r.due, 0),
+ coalesce(t.run, ''), coalesce(t.state, ''), coalesce(t.account, ''), coalesce(t.model, ''), coalesce(t.reasoning, ''), coalesce(t.persistent, 0), coalesce(r.due, 0), coalesce(r.attempts, 0),
  (SELECT count(*) FROM inputs i WHERE i.agent=a.value AND i.run IS NULL)
  FROM (SELECT ? AS value) a LEFT JOIN loops l ON l.agent=a.value LEFT JOIN waits w ON w.agent=a.value
  LEFT JOIN turns t ON t.agent=a.value AND t.state IN ('active', 'uncertain') LEFT JOIN repairs r ON r.run=t.run`, a).
-			Scan(&paused, &st.Problem, &st.Waiting, &due, &kind, &reset, &st.Run, &state, &st.Choice.Account, &st.Choice.Model, &st.Choice.Reasoning, &st.Choice.Persistent, &repair, &st.Inputs)
+			Scan(&paused, &st.Problem, &st.Waiting, &due, &kind, &reset, &st.Run, &state, &st.Choice.Account, &st.Choice.Model, &st.Choice.Reasoning, &st.Choice.Persistent, &repair, &tries, &st.Inputs)
 		if err != nil {
 			return nil, err
 		}
@@ -334,6 +333,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		if at.phase == Recovering && state == "uncertain" {
 			st.Recovering = at.since
 		}
+		st.Stuck = at.phase == "" && hopeless(state, st.Problem, tries)
 		switch {
 		case state == "uncertain" && st.Phase == "" && st.Problem == "":
 			st.Problem, st.Waiting, due = ReconciliationRequired, Recovery, repair

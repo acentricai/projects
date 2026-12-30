@@ -53,6 +53,7 @@ type process struct {
 	kill     func() // Ends it at once: nothing it does afterwards has an effect.
 
 	dead     atomic.Bool
+	leftover atomic.Bool // Something of an interrupted turn still runs.
 	probes   chan<- probe
 	busy     atomic.Int32          // So many leases fail before anything is sent.
 	failure  atomic.Pointer[error] // Of the next turn, before anything is sent.
@@ -223,6 +224,13 @@ func (p *process) WithSelection(ctx context.Context, o accounts.Owner, c account
 
 func (p *process) WithRecovery(ctx context.Context, account id.Account, session string, use func(context.Context, accounts.Repair) error) error {
 	return p.accounts.WithRecovery(ctx, account, session, func(ctx context.Context, r accounts.Repair) error { return use(ctx, repairing{r, p}) })
+}
+
+func (p *process) WithEnded(ctx context.Context, account id.Account, session string, use func(context.Context) error) error {
+	if p.leftover.Load() {
+		return accounts.ErrBusy
+	}
+	return p.accounts.WithEnded(ctx, account, session, use)
 }
 
 func (p *process) PreviewLimits(ctx context.Context, account id.Account, _ accounts.Grants, model string) (accounts.Limits, error) {

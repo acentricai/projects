@@ -142,8 +142,9 @@ func TestSubagentCLI(t *testing.T) {
 	if created.ID == "" || created.Name != "scout" {
 		t.Fatal(created)
 	}
+	var turn *scripted.Turn
 	select {
-	case turn := <-turns:
+	case turn = <-turns:
 		result := turn.Call(provider.ToolCall{ID: "work", Name: "bash", Arguments: json.RawMessage(`{"command":"sleep 20","wait":0}`)})
 		if len(result) != 1 || result[0].IsError {
 			t.Fatal("child dispatch failed", result)
@@ -160,6 +161,32 @@ func TestSubagentCLI(t *testing.T) {
 	check(err)
 	if len(all) != 2 || all[1].Agent != created.ID || invoke(all[1], nil, "list").ExitCode == 0 {
 		t.Fatal("child can manage its own siblings")
+	}
+	// Core cannot settle the turn of the child, and its parent continues without it.
+	if detail.Stuck != "" {
+		t.Fatal("a turn that runs is not stuck", detail.Stuck)
+	}
+	turn.Lose(provider.NativeRunUnknown, "")
+	for detail.Stuck == "" {
+		time.Sleep(time.Millisecond)
+		detail = childDetails{}
+		parse(invoke(st, nil, "get", "scout"), &detail)
+	}
+	if string(detail.Stuck) != turn.Request.RunID {
+		t.Fatal(detail.Stuck)
+	}
+	for _, args := range [][]string{{"abandon", "scout"}, {"abandon", "scout", "--turn", "other"}, {"abandon", "nobody", "--turn", string(detail.Stuck)}} {
+		if invoke(st, nil, args...).ExitCode == 0 {
+			t.Error("accepted", args)
+		}
+	}
+	if got := row("abandon", "scout", "--turn", string(detail.Stuck)); got.ID != created.ID || got.Error != "" {
+		t.Fatal(got)
+	}
+	for next := range turns {
+		if next.Config.ID != turn.Config.ID && strings.Contains(next.Request.Input, "test delegation") {
+			break // The other one is of the parent, which has heard that the child stopped.
+		}
 	}
 	if !row("pause", "scout").Paused || !row("archive", "scout").Archived {
 		t.Fatal("control did not stick")

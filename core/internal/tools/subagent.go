@@ -23,6 +23,7 @@ func RegisterSubagents(r *Registry, c Callers, members workflows.Members) error 
 		{Path: "subagent update", Args: "CHILD [--name NAME] " + selection, Summary: "Rename a subagent or edit its next turn settings. Changing directory requires an idle child.", Details: "Names must be unique among all your subagents, including archived ones. A different model prefers high when available."},
 		{Path: "subagent pause", Args: "CHILD", Summary: "Interrupt this child. Dispatched commands continue."},
 		{Path: "subagent resume", Args: "CHILD", Summary: "Resume a child with its pending inputs."},
+		{Path: "subagent abandon", Args: "CHILD --turn RUN", Summary: "Continue a child without a turn that Core cannot settle.", Details: "Use the stuck_turn that subagent get shows. Its messages are delivered again, and the agent hears what the turn did, so that it can check before it repeats anything. The turn may have finished after all, and then its answer is lost. So wait or fix the account first if you can. Refused while something of the turn may still run."},
 		{Path: "subagent archive", Args: "CHILD", Summary: "Interrupt the subagent and block messages. Keep its transcript and dispatched commands."},
 		{Path: "subagent unarchive", Args: "CHILD", Summary: "Restore the subagent. Preserve any prior pause or provider wait."},
 	}
@@ -75,6 +76,18 @@ func subagent(ctx context.Context, d workflows.Delegation, path string, call Cal
 		} else {
 			child, err = d.UpdateChild(ctx, ref, opts)
 		}
+	case "subagent abandon":
+		_, run, e := stuckTurn(call.Args)
+		if e != nil {
+			return nil, e
+		}
+		err = d.Abandon(ctx, func(tx *store.Tx) (team.Subject, error) {
+			parent, err := d.Resolve(tx)
+			if err == nil {
+				child, err = team.Child(tx, parent, ref)
+			}
+			return child, err
+		}, run)
 	default:
 		if len(args) != 0 {
 			return nil, errUsage
