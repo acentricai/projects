@@ -18,13 +18,12 @@
   max-width: 672px;
   margin-inline: auto;
 }
-/* Keeps .message-actions inside the paint box so content-visibility never clips it. */
+/* Every message has its real height, also off screen. With content-visibility the
+   guessed heights would move the text while someone scrolls up. */
 .message-entry {
   display: flex;
   flex-direction: column;
   padding-bottom: 28px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 96px;
 }
 .message-entry > article {
   position: relative;

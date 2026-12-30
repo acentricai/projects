@@ -2,7 +2,10 @@ package codex
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/acentricai/projects/core/internal/provider"
 )
 
 func (s *server) exited() bool {
@@ -76,11 +79,18 @@ func (p *Provider) restart(ctx context.Context) (*server, error) {
 // checkin runs before the per-session reservation is released. Unsubscribe
 // removes the subscription, but Codex may still retain native memory. Retire
 // the whole worker at the next quiet point once the warm cache overflows.
-func (p *Provider) checkin(key string, s *session) {
+func (p *Provider) checkin(key string, s *session, err *error) {
+	lost := errors.Is(*err, ErrWorkerLost)
 	p.mu.Lock()
+	// Every session on the dead app-server lost its worker. But a late
+	// callback may unwind after checkout installed a new generation. Never
+	// retire that replacement on behalf of an old turn.
 	if s.srv != p.srv {
 		p.mu.Unlock()
 		return
+	}
+	if lost && s.srv.exited() {
+		*err = errors.Join(*err, provider.ErrRuntimeLost)
 	}
 	if s.id != "" && !s.srv.exited() {
 		if !s.discard && len(p.sessions) < p.maxIdle {

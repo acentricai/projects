@@ -26,24 +26,59 @@ type Session struct {
 	devices *Devices
 }
 
+const (
+	queryByToken = `SELECT id, name, created, last_used FROM devices WHERE token=? AND last_used>?`
+	queryByID    = `SELECT id, name, created, last_used FROM devices WHERE id=? AND last_used>?`
+)
+
+// Close frees the prepared session lookup statements.
+func (d *Devices) Close() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var errs []error
+	for _, slot := range []**sql.Stmt{&d.byToken, &d.byID} {
+		if *slot != nil {
+			errs = append(errs, (*slot).Close())
+			*slot = nil
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (d *Devices) prepare(slot **sql.Stmt, query string) (*sql.Stmt, error) {
+	if *slot != nil {
+		return *slot, nil
+	}
+	stmt, err := d.db.Prepare(query)
+	if err != nil {
+		return nil, err
+	}
+	*slot = stmt
+	return stmt, nil
+}
+
 // Enter checks the token of a request. Call Leave when the request has ended.
 func (d *Devices) Enter(ctx context.Context, token string) (*Session, error) {
-	return d.enter(ctx, true, `token=?`, digest(token))
+	return d.enter(ctx, true, &d.byToken, queryByToken, digest(token))
 }
 
 // EnterDevice is for a request that was let in otherwise, on behalf of a device. It
 // does not count as a use of the device.
 func (d *Devices) EnterDevice(ctx context.Context, id string) (*Session, error) {
-	return d.enter(ctx, false, `id=?`, id)
+	return d.enter(ctx, false, &d.byID, queryByID, id)
 }
 
-func (d *Devices) enter(ctx context.Context, use bool, which string, arg any) (*Session, error) {
+func (d *Devices) enter(ctx context.Context, use bool, slot **sql.Stmt, query string, arg any) (*Session, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	stmt, err := d.prepare(slot, query)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now()
 	s := &Session{devices: d}
 	v := &s.Device
-	err := d.db.QueryRow(`SELECT id, name, created, last_used FROM devices WHERE `+which+` AND last_used>?`, arg, idleSince(now)).
+	err = stmt.QueryRow(arg, idleSince(now)).
 		Scan(&v.ID, &v.Name, &v.Created, &v.LastUsed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSignedOut

@@ -30,12 +30,13 @@ type Service struct {
 	ready    func(*store.Tx, id.Machine) (bool, error)
 	changed  chan struct{}
 	sched    chan struct{}
+	clock    func() time.Time
 }
 
 // ready reports provisioning, not whether the Machine is awake. A failed
 // setup is problem.Unavailable, an unfinished one is false without an error.
 func New(db *store.DB, log *events.Log, m *messages.Service, jobs *commands.Service, ready func(*store.Tx, id.Machine) (bool, error)) *Service {
-	return &Service{db, log, m, jobs, ready, make(chan struct{}, 1), make(chan struct{}, 1)}
+	return &Service{db: db, log: log, messages: m, jobs: jobs, ready: ready, changed: make(chan struct{}, 1), sched: make(chan struct{}, 1)}
 }
 
 func (s *Service) wakeSchedule() {
@@ -46,6 +47,13 @@ func (s *Service) wakeSchedule() {
 }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
+
+func (s *Service) now() time.Time {
+	if s.clock != nil {
+		return s.clock().UTC().Truncate(time.Millisecond)
+	}
+	return now()
+}
 
 type Create struct {
 	WebhookSecret *string
@@ -244,7 +252,7 @@ func (a Access) Create(in Create) (Definition, error) {
 		return Definition{}, missing(err)
 	}
 	d.owner, d.Archived = owner, owner.Archived
-	d.CreatedAt = now()
+	d.CreatedAt = a.s.now()
 	d.UpdatedAt = d.CreatedAt
 	data, err := json.Marshal(d.Action)
 	if err != nil {
@@ -288,7 +296,7 @@ func (a Access) Update(key id.Automation, in Patch) (Definition, error) {
 	if !d.normalize() {
 		return Definition{}, ErrInvalid
 	}
-	now := now()
+	now := a.s.now()
 	when := d.When
 	if in.When != nil {
 		when = *in.When

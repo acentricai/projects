@@ -418,7 +418,9 @@ func TestWorkerDeathAfterSavingEffect(t *testing.T) {
 			executed.Add(1)
 			return provider.ToolResult{Text: "saved"}, nil
 		}}
-	if _, err := p.Run(ctx, req, h); !errors.Is(err, ErrWorkerLost) {
+	_, err := p.Run(ctx, req, h)
+	adaptertest.CheckWorkerLoss(t, err, true)
+	if !errors.Is(err, ErrWorkerLost) {
 		t.Fatal("worker loss:", err)
 	}
 	if len(history) != 3 {

@@ -110,7 +110,7 @@ func (p *Provider) Adopt(ctx context.Context, id string, ack provider.Adoption) 
 	return result, nil
 }
 
-func (p *Provider) withPending(ctx context.Context, id string, fn func(context.Context, string, *session, binding) error) error {
+func (p *Provider) withPending(ctx context.Context, id string, fn func(context.Context, string, *session, binding) error) (err error) {
 	ctx, release, err := p.runtime.Begin(ctx, adapter.Request{SessionID: id}, nil)
 	if err != nil {
 		return err
@@ -126,7 +126,7 @@ func (p *Provider) withPending(ctx context.Context, id string, fn func(context.C
 	if err != nil {
 		return err
 	}
-	defer p.checkin(key, s)
+	defer p.checkin(key, s, &err)
 	if err := p.checkExecution(ctx, s.srv); err != nil {
 		return err
 	}

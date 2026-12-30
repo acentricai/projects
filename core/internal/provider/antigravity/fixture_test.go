@@ -555,7 +555,11 @@ func TestInterrupted(t *testing.T) {
 			}
 			req := fixtureRequest(test.input)
 			req.Tools = nil
-			if _, err := p.Run(ctx, req, provider.Handlers{}); !errors.Is(err, test.want) {
+			_, err := p.Run(ctx, req, provider.Handlers{})
+			if test.input == "crash" {
+				adaptertest.CheckWorkerLoss(t, err, false)
+			}
+			if !errors.Is(err, test.want) {
 				t.Fatal(err)
 			}
 			if _, err := p.Run(t.Context(), req, provider.Handlers{}); !errors.Is(err, ErrSessionLost) {
