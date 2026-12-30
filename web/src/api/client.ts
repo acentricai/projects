@@ -10,8 +10,11 @@ type Common = {
   timeout?: number;
 };
 
+/** What follows the "?". Undefined leaves a name out. The generated types do not list these names yet. */
+type Search = Record<string, string | number | boolean | undefined>;
+
 /** What a call to a route needs. TypeScript asks for exactly what the route declares. */
-export type Options<R extends keyof Routes> = Common & ([Params<R>] extends [never]
+export type Options<R extends keyof Routes> = Common & { query?: Search } & ([Params<R>] extends [never]
   ? unknown
   : { params: Record<Params<R>, string> }) &
   (Routes[R] extends { request: infer Body } ? { body: Body } : unknown) &
@@ -58,10 +61,17 @@ export function onSignedOut(f: () => void) {
 
 /** Calls a route of Core, such as call("GET /v1/status", {}). It throws a CallError. */
 export async function call<R extends Calls>(route: R, options: Options<R>): Promise<Part<R, "response">> {
-  const { params, ...rest } = options as Common & { params?: Record<string, string>; body?: unknown; key?: string };
+  const { params, query = {}, ...rest } = options as Common & {
+    params?: Record<string, string>;
+    query?: Search;
+    body?: unknown;
+    key?: string;
+  };
   const [method, path] = route.split(" ") as [string, string];
   const url = path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params?.[name] ?? ""));
-  return request(method, url, rest);
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(query)) if (value !== undefined) search.set(name, String(value));
+  return request(method, search.size ? `${url}?${search}` : url, rest);
 }
 
 /** For what has no route in core/api: Gateway's own addresses. */

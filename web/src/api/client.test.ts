@@ -32,6 +32,13 @@ test("fills in the path, the body and the request key", async () => {
   assert.deepEqual(seen[0]?.init.headers, { "Content-Type": "application/json", "Idempotency-Key": "k" });
 });
 
+test("adds the query and leaves out what is undefined", async () => {
+  const seen = answer(200, "{}");
+  await call("GET /v1/status", { query: { next: "a/b&c", limit: 0, after: undefined } });
+  await call("GET /v1/status", { query: { after: undefined } });
+  assert.deepEqual(seen.map(({ url }) => url), ["/v1/status?next=a%2Fb%26c&limit=0", "/v1/status"]);
+});
+
 test("throws the error of Core", async () => {
   answer(409, `{"code":"conflict","message":"already used"}`);
   await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "conflict" && e.message === "already used");
