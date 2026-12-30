@@ -104,6 +104,14 @@ func (g *Service) AccessURL() string {
 	return g.at.Site + "/settings/connections/applications/" + g.at.ClientID
 }
 
+// Connected is the installation-wide setup check. It reads the same local
+// authorization state as List and does not contact GitHub or refresh tokens.
+func Connected(tx *store.Tx) (bool, error) {
+	var connected bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM github WHERE repo_access=1 AND access_token!='')`).Scan(&connected)
+	return connected, err
+}
+
 // List returns all accounts in command preference order.
 func (g *Service) List(tx *store.Tx) ([]Account, error) {
 	rows, err := tx.Query(`SELECT id, login, repo_access=1 AND access_token!='', picture_version
