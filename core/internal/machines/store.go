@@ -158,6 +158,9 @@ func (s *Service) Status(ctx context.Context, m id.Machine) (Status, error) {
 			st.Online = machine.Info().Online
 			_, ready := s.hosts.Ready(st.Host)
 			st.Ready = st.State == Attached && st.Online && ready
+			if st.State == Attached && !st.Ready && st.Problem == "" {
+				st.Problem = s.fault(st.Host)
+			}
 		} else if st.State == Attached {
 			st.Problem = "registration"
 		}

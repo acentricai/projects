@@ -145,6 +145,8 @@ func memberView(tx *store.Tx, l *loop.Service, who team.Subject) (api.Member, er
 		why = api.StopChecking
 	case st.Waiting == loop.Failure:
 		why = api.StopRetrying
+	case st.Waiting == loop.Ready:
+		why = api.StopReady
 	case st.Problem == loop.LimitReached:
 		why = api.StopLimit
 	case st.Problem == loop.AuthenticationRequired:
@@ -163,7 +165,7 @@ func memberView(tx *store.Tx, l *loop.Service, who team.Subject) (api.Member, er
 		why = api.StopFailed
 	}
 	if why != "" {
-		m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == ""}
+		m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == "" || st.Waiting == loop.Ready}
 	}
 	m.Busy = !m.Archived && m.Stop == nil && (st.Run != "" || st.Inputs > 0)
 	m.Unread, err = messages.Unread(tx, who.Member)

@@ -55,7 +55,7 @@ func Commands(s *commands.Service) Handlers {
 				Env: body.Env, Stdin: body.Stdin, Timeout: timeout,
 			}
 			st, err := s.Start(r.Context(), q, nil)
-			if err == nil && !st.Done() && wait > 0 {
+			if err == nil && !st.Done() && st.Problem != commands.OutcomeUnknown && wait > 0 {
 				st, err = s.Wait(r.Context(), st.ID, wait)
 			}
 			reply(w, r, commandView(st), err)
