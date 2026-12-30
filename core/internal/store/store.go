@@ -78,14 +78,16 @@ func Open(ctx context.Context, dir string, schemas ...Schema) (_ *DB, err error)
 	if err := f.Close(); err != nil {
 		return nil, err
 	}
-	if d.write, err = connect(path, "immediate"); err != nil {
+	if d.write, err = connect(path, "immediate",
+		"busy_timeout(5000)", "auto_vacuum(INCREMENTAL)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)"); err != nil {
 		return nil, err
 	}
 	d.write.SetMaxOpenConns(1)
 	if err := apply(ctx, d.write, append([]Schema{own}, schemas...)); err != nil {
 		return nil, err
 	}
-	if d.read, err = connect(path, "deferred", "query_only(ON)"); err != nil {
+	if d.read, err = connect(path, "deferred",
+		"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)", "query_only(ON)"); err != nil {
 		return nil, err
 	}
 	d.read.SetMaxOpenConns(maxReaders)
@@ -93,8 +95,7 @@ func Open(ctx context.Context, dir string, schemas ...Schema) (_ *DB, err error)
 	return d, d.read.PingContext(ctx)
 }
 
-func connect(path, lock string, more ...string) (*sql.DB, error) {
-	pragmas := append([]string{"busy_timeout(5000)", "journal_mode(WAL)", "synchronous(FULL)", "foreign_keys(ON)"}, more...)
+func connect(path, lock string, pragmas ...string) (*sql.DB, error) {
 	q := url.Values{"mode": {"rw"}, "_txlock": {lock}, "_pragma": pragmas}
 	return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
 }
@@ -291,6 +292,50 @@ func watched(tx *Tx, fn func(*Tx) error) error {
 		}).Stop()
 	}
 	return fn(tx)
+}
+
+// Reclaim returns up to pages freed database pages to the file system, in small
+// writes so active work is not held up. It does nothing if the database has no
+// free pages or does not use incremental auto_vacuum.
+func (d *DB) Reclaim(ctx context.Context, pages int) error {
+	if pages <= 0 {
+		return nil
+	}
+	var mode, free int
+	err := d.Read(ctx, func(tx *Tx) error {
+		if err := tx.QueryRow(`PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+			return err
+		}
+		return tx.QueryRow(`PRAGMA freelist_count`).Scan(&free)
+	})
+	if err != nil || mode != 2 || free == 0 {
+		return err
+	}
+	const step = 64
+	for left := pages; left > 0; {
+		n := min(left, step)
+		var more bool
+		err := d.Write(ctx, func(tx *Tx) error {
+			var before int
+			if err := tx.QueryRow(`PRAGMA freelist_count`).Scan(&before); err != nil || before == 0 {
+				return err
+			}
+			if _, err := tx.Exec(fmt.Sprintf(`PRAGMA incremental_vacuum(%d)`, n)); err != nil {
+				return err
+			}
+			var after int
+			if err := tx.QueryRow(`PRAGMA freelist_count`).Scan(&after); err != nil {
+				return err
+			}
+			more = after > 0 && after < before
+			return nil
+		})
+		if err != nil || !more {
+			return err
+		}
+		left -= n
+	}
+	return nil
 }
 
 // Read runs fn on one consistent snapshot. It never waits for a write.

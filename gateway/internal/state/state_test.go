@@ -32,6 +32,10 @@ func TestOpen(t *testing.T) {
 				t.Fatal(f, info.Mode(), err)
 			}
 		}
+		var av int
+		if err := d.DB.QueryRow(`PRAGMA auto_vacuum`).Scan(&av); err != nil || av != 2 {
+			t.Fatalf("auto_vacuum=%d, err=%v", av, err)
+		}
 		if err := d.Close(); err != nil {
 			t.Fatal(err)
 		}
