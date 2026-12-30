@@ -791,3 +791,36 @@ test("fits a phone", async () => {
   await p.getByRole("combobox", { name: "Search models" }).waitFor();
   await shot(p, "manager-picker-phone");
 });
+
+test("trims a long conversation to the newest 100 messages when leaving", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  chat.page = 60;
+  const manager = chat.manager();
+  for (let i = 1; i <= 120; i++) chat.write(manager, `Note ${i}`);
+
+  const p = await paired(fake);
+  await p.getByText("Note 120", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 60);
+
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Note 1", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 120);
+  assert.equal(await button(p, "Load earlier messages").count(), 0);
+
+  // Leaving trims the kept messages to the newest 100 and keeps earlier history reachable.
+  await button(p, "New member").click();
+  await heading(p, "New member in Default");
+  await button(p, "Manager").click();
+  await p.getByText("Note 120", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 100);
+  assert.equal(await p.getByText("Note 20", { exact: true }).count(), 0);
+  await p.getByText("Note 21", { exact: true }).waitFor();
+
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Note 1", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 120);
+  assert.equal(await button(p, "Load earlier messages").count(), 0);
+});

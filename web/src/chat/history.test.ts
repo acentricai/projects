@@ -53,3 +53,61 @@ test("reads every page, also after a failure in between, and keeps each message 
   assert.deepEqual([numbers(earlier.messages), earlier.older], [[1, 2, 3, 4, 5, 6, 7, 8, 9], false]);
   assert.equal(earlier.messages[2], first.messages[0]); // The same object, so nothing on screen renders again.
 });
+
+test("trims older messages on leave and ignores an in-flight earlier page", async () => {
+  const all = Array.from({ length: 105 }, (_, i) => message(i + 1));
+  const asked: object[] = [];
+  let releaseEarlier: (() => void) | undefined;
+  let holdNextBefore = false;
+  const history = new History(async (cursor) => {
+    asked.push(cursor);
+    if (cursor.before && holdNextBefore) {
+      holdNextBefore = false;
+      await new Promise<void>((resolve) => (releaseEarlier = resolve));
+    }
+    const left = all.filter(({ number }) => (cursor.after ? number > cursor.after : !cursor.before || number < cursor.before));
+    const messages = cursor.after ? left.slice(0, 60) : left.slice(-60);
+    return { member, messages, more: messages.length < left.length };
+  });
+
+  const first = await history.load();
+  assert.equal(first.messages.length, 60);
+  assert.equal(first.older, true);
+  const full = await history.earlier();
+  assert.equal(full.messages.length, 105);
+  assert.equal(full.older, false);
+
+  // Leaving trims to the newest 100 and marks older messages available again.
+  assert.equal(history.trim(), true);
+  assert.equal(history.trim(), false);
+  const trimmed = history.snapshot(member);
+  assert.equal(trimmed.messages.length, 100);
+  assert.equal(trimmed.messages[0]!.number, 6);
+  assert.equal(trimmed.messages.at(-1)!.number, 105);
+  assert.equal(trimmed.older, true);
+
+  // Incremental loads still continue from #end (105).
+  asked.length = 0;
+  all.push(message(106));
+  const next = await history.load();
+  assert.deepEqual(asked, [{ after: 105 }]);
+  assert.equal(next.messages.length, 101);
+  assert.equal(next.older, true);
+
+  // An in-flight earlier() that finishes after leaving cannot re-inflate the thread.
+  holdNextBefore = true;
+  const staleEarlier = history.earlier();
+  assert.ok(releaseEarlier);
+  assert.equal(history.trim(), true);
+  releaseEarlier!();
+  const stale = await staleEarlier;
+  assert.equal(stale.messages.length, 100);
+  assert.equal(stale.messages[0]!.number, 7);
+  assert.equal(stale.older, true);
+
+  // Loading earlier again after returning fetches cleanly before 7.
+  const reloaded = await history.earlier();
+  assert.equal(reloaded.messages.length, 106);
+  assert.equal(reloaded.messages[0]!.number, 1);
+  assert.equal(reloaded.older, false);
+});

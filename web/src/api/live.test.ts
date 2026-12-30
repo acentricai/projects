@@ -329,3 +329,35 @@ test("seed supplies initial value without refetching and refreshAll respects mat
   assert.equal(a.reads.length, 1);
   live.close();
 });
+
+test("patch updates a cached snapshot in place without starting a read", async () => {
+  const live = new Live();
+  const { query, reads } = slow();
+
+  // Patching an uncached query is a no-op and starts no read.
+  live.patch(query, () => "ignored");
+  assert.equal(live.snapshot(query).value, undefined);
+  assert.equal(reads.length, 0);
+
+  let notified = 0;
+  const leave = live.subscribe(query, () => notified++);
+  assert.equal(reads.length, 1);
+  reads[0]!.resolve("full");
+  await settle();
+  assert.equal(live.snapshot(query).value, "full");
+
+  // Patching while subscribed notifies listeners without triggering a read.
+  const beforeNotify = notified;
+  live.patch(query, (v) => v + ":patched");
+  assert.equal(live.snapshot(query).value, "full:patched");
+  assert.equal(notified, beforeNotify + 1);
+  assert.equal(reads.length, 1);
+
+  // Patching after unsubscribing updates the cached snapshot silently without reading.
+  leave();
+  live.patch(query, () => "trimmed");
+  assert.equal(live.snapshot(query).value, "trimmed");
+  assert.equal(notified, beforeNotify + 1);
+  assert.equal(reads.length, 1);
+  live.close();
+});

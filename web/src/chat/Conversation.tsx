@@ -3,7 +3,6 @@ import { Check, Copy, Paperclip } from "lucide-react";
 import type { Message as ChatMessage, MemberRole } from "../api/generated.ts";
 import { ScrollFade, useCopy } from "../ui/index.ts";
 import "./conversation.css";
-import type { Thread } from "./history.ts";
 import { useFollow } from "./use-follow.ts";
 import { useRead } from "./use-read.ts";
 
@@ -11,7 +10,7 @@ import { useRead } from "./use-read.ts";
 export const preloadMarkdown = () => import("./Markdown.tsx").catch(() => ({ default: PlainText }));
 const Reply = lazy(preloadMarkdown);
 
-const PlainText = ({ text }: { text: string }) => <p className="message-text">{text}</p>;
+const PlainText = memo(({ text }: { text: string }) => <p className="message-text">{text}</p>);
 
 /** "11:56 PM" today, then "Yesterday, 11:56 PM", then "Dec 20, 11:56 PM". */
 function sentAt(at: string) {
@@ -66,12 +65,13 @@ const Message = memo(function Message({
 }) {
   const own = m.from === "owner";
   return (
-    <article
-      className={own ? "message-you" : "message-agent"}
-      aria-label={
-        own ? "You" : role === "manager" ? "Manager" : "Member"
-      }
-    >
+    <div className="message-entry">
+      <article
+        className={own ? "message-you" : "message-agent"}
+        aria-label={
+          own ? "You" : role === "manager" ? "Manager" : "Member"
+        }
+      >
       {m.reply && m.reply.number !== previous && (
         <blockquote className="reply-excerpt">{m.reply.excerpt}</blockquote>
       )}
@@ -99,21 +99,26 @@ const Message = memo(function Message({
           ))}
         </div>
       )}
-      <MessageActions text={m.content} at={m.sent_at} />
-    </article>
+        <MessageActions text={m.content} at={m.sent_at} />
+      </article>
+    </div>
   );
 });
 
-export function Conversation({
+export const Conversation = memo(function Conversation({
   project,
-  thread: { member, messages, unread },
+  role,
+  messages,
+  unread,
   lastSent,
   read,
   earlier,
   loadingOlder,
 }: {
   project: string;
-  thread: Thread;
+  role: MemberRole;
+  messages: ChatMessage[];
+  unread: number;
   /** The number of the last message sent from this screen. */
   lastSent: number;
   read: (number: number) => void;
@@ -175,7 +180,7 @@ export function Conversation({
           <Message
             key={message.id}
             project={project}
-            role={member.role}
+            role={role}
             message={message}
             previous={messages[i - 1]?.number}
           />
@@ -183,4 +188,4 @@ export function Conversation({
       </div>
     </ScrollFade>
   );
-}
+});

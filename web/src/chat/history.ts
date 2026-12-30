@@ -27,6 +27,8 @@ export class History {
   #unread = 0;
   // Up to here, messages were reported as read, or a report is on its way.
   #reported = 0;
+  // Bumped by trim() so an in-flight earlier() response cannot re-inflate a left thread.
+  #generation = 0;
 
   constructor(read: Read) {
     this.#read = read;
@@ -49,10 +51,26 @@ export class History {
   }
 
   async earlier() {
+    const generation = this.#generation;
     const page = await this.#read({ before: this.#messages[0]?.number });
+    if (generation !== this.#generation) return this.#thread(page.member);
     this.#older = page.more;
     this.#add(page.messages);
     return this.#thread(page.member);
+  }
+
+  /** Keeps only the newest limit messages when leaving a long conversation. */
+  trim(limit = 100) {
+    this.#generation++;
+    if (this.#messages.length <= limit) return false;
+    this.#messages = this.#messages.slice(-limit);
+    this.#older = true;
+    return true;
+  }
+
+  /** Builds a Thread view from the retained messages and the given member. */
+  snapshot(member: Member): Thread {
+    return this.#thread(member);
   }
 
   sent(message: Message, member: Member) {
