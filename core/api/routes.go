@@ -7,8 +7,11 @@ var Routes = slices.Concat(
 	boatRoutes,
 	statusRoutes,
 	changesRoutes,
+	attachmentRoutes,
 	clientRoutes,
 	hostRoutes,
+	memberRoutes,
+	messageRoutes,
 	ownerRoutes,
 	projectRoutes,
 )

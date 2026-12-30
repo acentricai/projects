@@ -28,6 +28,14 @@ var planned = []string{
 	"PATCH /v1/projects/{project}",
 	"DELETE /v1/projects/{project}",
 	"GET /v1/projects/{project}/avatar/{version}",
+	"GET /v1/projects/{project}/members",
+	"POST /v1/projects/{project}/members",
+	"POST /v1/projects/{project}/members/{member}/resume",
+	"GET /v1/projects/{project}/members/{member}/messages",
+	"POST /v1/projects/{project}/members/{member}/messages",
+	"PUT /v1/projects/{project}/members/{member}/read",
+	"POST /v1/projects/{project}/attachments",
+	"GET /v1/projects/{project}/attachments/{attachment}",
 }
 
 func notYet(patterns []string) Handlers {

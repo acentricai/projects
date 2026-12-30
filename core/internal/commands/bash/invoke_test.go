@@ -20,6 +20,7 @@ import (
 
 type registry struct{ host link.Machine }
 
+func (r registry) Ready(id.Host) (int64, bool)           { return 1, true }
 func (r registry) Machine(id.Host) (link.Machine, error) { return r.host, nil }
 
 func TestBash(t *testing.T) {
