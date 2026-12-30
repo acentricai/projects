@@ -289,3 +289,28 @@ func TestProjects(t *testing.T) {
 		return err
 	}))
 }
+
+func TestAccountRemovalGuard(t *testing.T) {
+	f := newFamily(t)
+	ac := accounts.New(f.db, events.New(), map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
+	defer ac.Close()
+	extra, err := ac.Register(t.Context(), "scripted", "Second", storetest.Dir(t))
+	check(t, err)
+	p := f.manager.Project
+	check(t, f.write(t, func(tx *store.Tx) error {
+		if err := f.s.SetGrants(tx, p, accounts.Grants{extra.ID: {"other": {}}}); err != nil {
+			return err
+		}
+		for _, k := range []id.Account{extra.ID, f.choice.Account} {
+			if used, err := AccountInUse(tx, k); err != nil || !used {
+				t.Errorf("missed grant or assignment: %s %v", k, err)
+			}
+		}
+		return nil
+	}))
+	want(t, f.write(t, func(tx *store.Tx) error { return f.s.SetGrants(tx, p, accounts.Grants{"missing": {"other": {}}}) }), accounts.ErrMissing)
+	want(t, f.write(t, func(tx *store.Tx) error {
+		_, err := f.s.CreateMember(tx, f.manager, NewMember{Name: "New", Machine: "m-new", Choice: accounts.Choice{Account: "missing", Model: "other"}})
+		return err
+	}), accounts.ErrMissing)
+}
