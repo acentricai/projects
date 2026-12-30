@@ -8,6 +8,7 @@ GET /v1/projects/{project}/attachments/{attachment}
 GET /v1/projects/{project}/avatar/{version}
 GET /v1/projects/{project}/members
 GET /v1/projects/{project}/members/{member}/messages
+GET /v1/setup
 GET /v1/status
 PATCH /v1/owner
 PATCH /v1/projects/{project}

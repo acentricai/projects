@@ -186,6 +186,8 @@ export interface EditOwner {
   /** Up to 100 characters. */
   name?: string;
   avatar?: NewAvatar;
+  /** Empty means UTC. An unknown one is "invalid". */
+  timezone?: string;
 }
 
 /**
@@ -349,6 +351,8 @@ export interface Owner {
   /** Empty until setup is finished. */
   name: string;
   avatar: Avatar;
+  /** Such as "Europe/Berlin", or "UTC" until it is set. New projects start with it. */
+  timezone: string;
   /** Goes up with every edit. */
   revision: number;
 }
@@ -394,6 +398,26 @@ export interface SendMessage {
 
 /** Sender is one of the two sides of a conversation. */
 export type Sender = "owner" | "member";
+
+/**
+ * Setup says what a new installation has so far. It reports what Core knows and
+ * contacts nobody. The order of the steps is the client's business.
+ */
+export interface Setup {
+  /** A provider account is connected. */
+  accounts: boolean;
+  /** Boat has a key. */
+  boat: boolean;
+  /** A GitHub account is connected. */
+  github: boolean;
+  /** The owner has a name. */
+  owner: boolean;
+  /**
+   * The project that was created with the key "first-project". It stays here
+   * after that project is deleted. Then new projects need a fresh key.
+   */
+  first_project?: string;
+}
 
 /**
  * StartCommand executes either a Bash script or a program with literal arguments.
@@ -451,5 +475,6 @@ export interface Routes {
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };
   "POST /v1/projects": { key: true; request: CreateProject; response: Project };
+  "GET /v1/setup": { key: false; response: Setup };
   "GET /v1/status": { key: false; response: Status };
 }
