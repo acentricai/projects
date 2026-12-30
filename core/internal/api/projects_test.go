@@ -17,6 +17,7 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
@@ -38,7 +39,7 @@ type projectTest struct {
 
 func projectFixture(t *testing.T) *projectTest {
 	t.Helper()
-	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, team.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, team.Schema, loop.Schema)
 	log := events.New()
 	s := &projectTest{db: db, log: log, mux: http.NewServeMux(), ms: machines.New(db, log, nil), group: team.New(log)}
 	model := scripted.New(nil)
@@ -249,4 +250,108 @@ func TestProjectSettings(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+func TestProjectGrants(t *testing.T) {
+	s := projectFixture(t)
+	engine, err := loop.New(t.Context(), s.db, s.log, s.ac)
+	check(t, err)
+	for pattern, h := range ProjectGrants(s.db, s.ac, s.group, engine) {
+		s.mux.HandleFunc(pattern, h)
+	}
+	var p api.Project
+	s.request(t, "POST", "/v1/projects", "grant", s.in, 200, &p)
+	k := s.in.Manager.Account
+	path := "/v1/projects/" + string(p.ID)
+	var view api.ProjectGrants
+	s.request(t, "GET", path+"/grants", "", nil, 200, &view)
+	if len(view.Grants[k]) != 1 || view.Manager.Reasoning != "high" {
+		t.Fatal("wrong initial grants")
+	}
+	put := func(status int, edit any) api.ProjectGrants {
+		t.Helper()
+		var result api.ProjectGrants
+		url := path + "/accounts/" + string(k)
+		if status == 409 {
+			var conflict struct {
+				Current api.ProjectGrants `json:"current"`
+			}
+			s.request(t, "PUT", url, "", edit, status, &conflict)
+			return conflict.Current
+		}
+		if status != 200 {
+			s.request(t, "PUT", url, "", edit, status, nil)
+			return result
+		}
+		s.request(t, "PUT", url, "", edit, status, &result)
+		return result
+	}
+	current := view.Grants[k]
+	put(400, map[string]any{"before": current})
+	put(400, map[string]any{"before": current, "grants": map[string]any{scripted.Model: nil}})
+	for _, rule := range []api.ModelGrant{{DisabledReasoning: []string{"low", "high"}}, {DisabledReasoning: []string{"low", "low"}}, {DisabledReasoning: []string{"max"}}, {DisablePersistent: true}} {
+		put(400, api.EditProjectGrants{Before: current, Grants: api.AccountGrants{scripted.Model: rule}})
+	}
+	limited := api.AccountGrants{scripted.Model: {DisabledReasoning: []string{"high"}}}
+	save := api.EditProjectGrants{Before: current, Grants: limited}
+	if v := put(409, save); !v.Confirm || v.Manager != view.Manager {
+		t.Fatal("missing warning for the Manager")
+	}
+	save.Confirmed = &s.in.Manager // The owner did not confirm the resolved effort.
+	if !put(409, save).Confirm {
+		t.Fatal("confirmation for a different choice")
+	}
+	save.Confirmed = &view.Manager
+	if put(200, save).Manager != view.Manager {
+		t.Fatal("revocation changed assignment")
+	}
+	if put(409, save).Confirm {
+		t.Fatal("stale grants should not request confirmation")
+	}
+	revoke := api.EditProjectGrants{Before: limited, Grants: api.AccountGrants{}, Confirmed: &view.Manager}
+	removed := put(200, revoke)
+	if len(removed.Grants) != 0 || len(removed.Inactive[k][scripted.Model].DisabledReasoning) != 1 {
+		t.Fatal("inactive controls missing")
+	}
+	put(409, api.EditProjectGrants{Before: api.AccountGrants{}, Grants: current})
+	restored := put(200, api.EditProjectGrants{Before: api.AccountGrants{}, Grants: limited})
+	if len(restored.Inactive) != 0 || len(restored.Grants[k][scripted.Model].DisabledReasoning) != 1 {
+		t.Fatal("wrong restored rule")
+	}
+	s.ac.Close()
+	put(200, api.EditProjectGrants{Before: limited, Grants: limited})
+	put(200, revoke)
+}
+
+func TestProjectGrantChangeDuringValidation(t *testing.T) {
+	s := projectFixture(t)
+	probe := new(modelProbe)
+	probe.during = func() {}
+	ac := accounts.New(s.db, s.log, map[string]accounts.Factory{"test": func(_ context.Context, profile provider.Profile) (provider.Provider, error) {
+		probe.profile = profile
+		return probe, nil
+	}})
+	defer ac.Close()
+	other, err := ac.Register(t.Context(), "test", "test", storetest.Dir(t))
+	check(t, err)
+	engine, err := loop.New(t.Context(), s.db, s.log, ac)
+	check(t, err)
+	for pattern, h := range ProjectGrants(s.db, ac, s.group, engine) {
+		s.mux.HandleFunc(pattern, h)
+	}
+	var p api.Project
+	s.request(t, "POST", "/v1/projects", "grant", s.in, 200, &p)
+	// The account being added was not in use. While a fresh model catalog
+	// is fetched, another owner request revokes the first account.
+	probe.during = func() {
+		check(t, s.db.Write(t.Context(), func(tx *store.Tx) error { return s.group.SetGrants(tx, p.ID, nil) }))
+	}
+	base := "/v1/projects/" + string(p.ID)
+	edit := api.EditProjectGrants{Before: api.AccountGrants{}, Grants: api.AccountGrants{"main": {}}}
+	s.request(t, "PUT", base+"/accounts/"+string(other.ID), "", edit, 409, nil)
+	var view api.ProjectGrants
+	s.request(t, "GET", base+"/grants", "", nil, 200, &view)
+	if len(view.Grants) != 0 {
+		t.Fatal("validated against an old policy")
+	}
 }
