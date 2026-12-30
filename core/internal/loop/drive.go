@@ -222,16 +222,16 @@ func (d *driver) steer(ctx context.Context) (again bool, err error) {
 	if errors.Is(err, errImages) {
 		return false, nil // The next turn reports it. This one can go on.
 	}
-	if err != nil || b.empty() {
+	if err != nil {
 		return false, err
 	}
 	d.mu.Lock()
 	underway, busy := !d.steered.empty(), len(d.calls) > 0
-	if underway && b.direct {
+	if (underway || b.empty()) && b.direct {
 		d.release()
 	}
 	d.mu.Unlock()
-	if underway || busy && !b.direct {
+	if b.empty() || underway || busy && !b.direct {
 		return false, nil // The recorded message, the result of the tool or a direct input wakes us.
 	}
 	st, err := d.session.Status(ctx)

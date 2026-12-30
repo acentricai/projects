@@ -164,6 +164,7 @@ const (
 // Received is an input with its place in the queue.
 type Received struct {
 	Input
+	retry    string
 	Arrival  int64
 	State    State
 	Run      id.Run
@@ -172,7 +173,7 @@ type Received struct {
 	Position int64  // Of its message in the transcript, or zero.
 }
 
-const received = `SELECT i.arrival, i.body, i.at, coalesce(i.run, ''), coalesce(i.head, ''), coalesce(i.attempt, ''), coalesce(e.position, 0),
+const received = `SELECT i.retry, i.arrival, i.body, i.at, coalesce(i.run, ''), coalesce(i.head, ''), coalesce(i.attempt, ''), coalesce(e.position, 0),
  CASE WHEN i.run IS NULL THEN 'waiting' WHEN i.rejected THEN 'rejected' WHEN t.state='uncertain' THEN 'uncertain'
  WHEN t.state IN ('committed', 'adopted') THEN 'delivered' WHEN i.attempt IS NOT NULL AND e.position IS NOT NULL THEN 'recorded' ELSE 'sending' END
  FROM inputs i LEFT JOIN turns t ON t.run=i.run LEFT JOIN transcript e ON e.run=i.run AND e.head=i.head WHERE i.agent=? `
@@ -181,7 +182,7 @@ func scanInput(row interface{ Scan(...any) error }) (Received, error) {
 	var r Received
 	var body string
 	var at int64
-	if err := row.Scan(&r.Arrival, &body, &at, &r.Run, &r.Head, &r.Attempt, &r.Position, &r.State); err != nil {
+	if err := row.Scan(&r.retry, &r.Arrival, &body, &at, &r.Run, &r.Head, &r.Attempt, &r.Position, &r.State); err != nil {
 		return r, err
 	}
 	err := json.Unmarshal([]byte(body), &r.Input)
