@@ -1,10 +1,13 @@
 package loop
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 )
@@ -75,6 +78,42 @@ func TestBusyAccountAtLimit(t *testing.T) {
 	}
 	p.limits <- limits(w.account, accounts.LimitWindow{ID: "week"})
 	w.finish(a, receive(t, w.turns), "done")
+}
+
+// Any other try that ends without an answer counts, so that somebody can give the turn
+// up at some point. The delay gets longer each time.
+func TestTriesWithoutAnswer(t *testing.T) {
+	w, x, _ := cut(t)
+	try := func(err error, attempts int, delay time.Duration) {
+		t.Helper()
+		w.loop.accounts = brokenRepair{w.process, err}
+		began := time.Now().Truncate(time.Millisecond)
+		check(t, w.loop.recover(t.Context(), x.run, &slot{}))
+		var got int
+		var due int64
+		w.read(func(tx *store.Tx) error {
+			return tx.QueryRow(`SELECT attempts, due FROM repairs WHERE run=?`, x.run).Scan(&got, &due)
+		})
+		if left := moment(due).Sub(began); got != attempts || left < delay || left > delay+time.Second {
+			t.Fatal(got, left)
+		}
+		if st := w.status(x.Subject); st.Stuck != (attempts == triesBeforeStuck) {
+			t.Fatal(attempts, st)
+		}
+	}
+	for i := range triesBeforeStuck {
+		try(accounts.ErrBusy, i, busyDelay)
+		try(provider.ErrCapacityExceeded, i+1, failureDelay<<i)
+	}
+}
+
+type brokenRepair struct {
+	*process
+	err error
+}
+
+func (b brokenRepair) WithRecovery(context.Context, id.Account, string, func(context.Context, accounts.Repair) error) error {
+	return b.err
 }
 
 // A computer that was suspended comes back to a later time, and timers do not notice.
