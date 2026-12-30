@@ -1,6 +1,6 @@
 # dropped
 
-Behavior that we do not carry over. Section 8 of [the architecture](../architecture.md) gives the reasons, and lists parts of other entries that are dropped too. This is not a piece to build.
+Behavior that we do not carry over. Section 8 of [the design](https://github.com/acentricai/projects/blob/007d5cbd4a33064435dc79d336696d883265fc42/docs/architecture.md#8-what-to-drop) gives the reasons, and lists parts of other entries that are dropped too. This is not a piece to build.
 
 ## Paths
 
