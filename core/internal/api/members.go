@@ -245,13 +245,13 @@ func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The member's own turn comes from states. Core may have stopped looking at it since,
+	// and then the member would be recovering and stuck at the same time.
 	stuck := map[id.Member][]api.StuckTurn{}
 	for _, t := range left {
-		s := api.StuckTurn{Turn: t.Run}
 		if t.Role == team.Subagent {
-			s.Subagent = label(t.Subject)
+			stuck[t.Member] = append(stuck[t.Member], api.StuckTurn{Turn: t.Run, Subagent: label(t.Subject)})
 		}
-		stuck[t.Member] = append(stuck[t.Member], s)
 	}
 	healths, err := v.machines.Healths(tx, machineIDs)
 	if err != nil {
@@ -266,7 +266,6 @@ func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 		st := states[f.Agent]
 		m := api.Member{
 			ID:       f.Member,
-			Stuck:    stuck[f.Member],
 			Role:     api.MemberRole(f.Role),
 			Name:     f.Name,
 			Archived: f.Archived,
@@ -274,6 +273,10 @@ func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 			Choice:   api.Choice{Account: f.Choice.Account, Model: f.Choice.Model, Reasoning: string(f.Choice.Reasoning), Persistent: f.Choice.Persistent},
 			Unread:   unreads[f.Member],
 		}
+		if st.Stuck {
+			m.Stuck = []api.StuckTurn{{Turn: st.Run}}
+		}
+		m.Stuck = append(m.Stuck, stuck[f.Member]...)
 		if why := stopped(st); why != "" {
 			m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == "" || st.Waiting == loop.Ready}
 			if why == api.StopSignIn {
