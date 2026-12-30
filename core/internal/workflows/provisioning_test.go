@@ -1,0 +1,116 @@
+package workflows
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+func TestProvisioning(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, team.Schema, loop.Schema)
+	log := events.New()
+	ms := machines.New(db, log, nil)
+	ac := accounts.New(db, log, map[string]accounts.Factory{scripted.Model: func(context.Context, provider.Profile) (provider.Provider, error) {
+		return scripted.New(nil), nil
+	}})
+	defer ac.Close()
+	account, err := ac.Register(ctx, scripted.Model, "test", storetest.Dir(t))
+	must(err)
+	engine, err := loop.New(ctx, db, log, ac)
+	must(err)
+	p := Provisioning{Log: log, Machines: ms, Loop: engine}
+	group := team.New(log)
+	var manager, member team.Subject
+	must(db.Write(ctx, func(tx *store.Tx) error {
+		m, err := ms.Attach(tx, id.New[id.Host]())
+		if err != nil {
+			return err
+		}
+		choice := accounts.Choice{Account: account.ID, Model: scripted.Model}
+		manager, err = group.CreateProject(tx, team.NewProject{Name: "test", Manager: team.NewMember{Machine: m, Choice: choice}})
+		if err != nil {
+			return err
+		}
+		if err := ms.Assign(tx, m, manager.Project); err != nil {
+			return err
+		}
+		size, err := team.SandboxSize(tx, manager.Project)
+		if err != nil || size != "small" {
+			return errors.New("wrong initial sandbox size")
+		}
+		m, err = ms.Reserve(tx, machines.Spec{Project: manager.Project, Size: size})
+		if err != nil {
+			return err
+		}
+		member, err = group.CreateMember(tx, manager, team.NewMember{Name: "worker", Machine: m, Choice: choice})
+		if err != nil {
+			return err
+		}
+		return ms.Provision(tx, m)
+	}))
+	// Restart with an outstanding reservation and no installer. This fails
+	// before any external work, and releases a command waiting for readiness.
+	must(ms.Start(ctx, machines.Handlers{Finished: p.Finished, Failed: p.Failed, Prepare: p.Prepare, Setup: p.Setup}))
+	defer ms.Close()
+	for attempt := 1; attempt <= 2; attempt++ {
+		if err := ms.WaitReady(ctx, member.Machine); !errors.Is(err, problem.Unavailable) {
+			t.Fatalf("waiting on a failed Machine: %v", err)
+		}
+		seen, err := ms.Status(ctx, member.Machine)
+		must(err)
+		must(db.Write(ctx, func(tx *store.Tx) error {
+			in, err := engine.Inputs(tx, manager.Agent, 0, 10)
+			if err != nil || len(in) != attempt || in[0].Delivery != team.Notice || !strings.Contains(in[0].Text, string(member.Member)) {
+				return errors.New("expected one creator notice per attempt")
+			}
+			if !errors.Is(ms.OperatorPrepare(tx, member.Machine), problem.Conflict) {
+				return errors.New("operator bypassed member retry")
+			}
+			if err := ms.OperatorPrepare(tx, manager.Machine); err != nil {
+				return err
+			}
+			if attempt == 1 {
+				return p.RetrySetup(tx, member, seen, false)
+			}
+			return p.Finished(tx, member.Machine)
+		}))
+	}
+	must(db.Read(ctx, func(tx *store.Tx) error {
+		all, err := log.Journal(tx, manager.Project, 0, 10)
+		if err != nil {
+			return err
+		}
+		var edges []events.Type
+		for _, e := range all {
+			if e.Member == member.Member && (e.Type == events.MachineUnavailable || e.Type == events.MachineRecovered) {
+				edges = append(edges, e.Type)
+			}
+		}
+		if len(edges) != 2 || edges[0] != events.MachineUnavailable || edges[1] != events.MachineRecovered {
+			return errors.New("expected one outage across attempts, then one recovery")
+		}
+		return nil
+	}))
+}
