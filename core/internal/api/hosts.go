@@ -8,6 +8,7 @@ import (
 	"net/http"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -79,9 +80,10 @@ func Hosts(s *hosts.Service) Handlers {
 
 // ServeInbound is separate from the owner sockets. Every inbound handler
 // must authenticate its own caller.
-func ServeInbound(ctx context.Context, ln net.Listener, p workflows.Personal) error {
+func ServeInbound(ctx context.Context, ln net.Listener, p workflows.Personal, rules *automations.Service) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /machine/connect", p.Hosts.ReverseWebSocket)
 	installerRoutes(mux, p)
+	webhookRoute(mux, rules)
 	return serve(ctx, ln, mux)
 }

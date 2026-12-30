@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
 	handlers "github.com/acentricai/projects/core/internal/api"
+	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/commands"
 	"github.com/acentricai/projects/core/internal/commands/bash"
 	"github.com/acentricai/projects/core/internal/events"
@@ -49,7 +50,7 @@ type Config struct {
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
 	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
-		team.Schema, loop.Schema, messages.Schema)
+		team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	if err != nil {
 		return err
 	}
@@ -100,6 +101,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	mail := messages.New(log, engine)
+	rules := automations.New(db, log, mail, jobs, ms.Ready)
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
 	callbacks := commands.Handlers{
 		Environment: git.CommandEnvironment(team.MachineAssigned),
@@ -112,6 +114,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterAutomations(registry, callers, rules, c.MachineOrigin); err != nil {
+		return err
+	}
 	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
 		return err
 	}
@@ -193,11 +198,12 @@ func Run(ctx context.Context, c Config) (err error) {
 	fault.Point("app/ready")
 	workers := []func() error{
 		func() error { return jobs.Run(ctx, callbacks) },
+		func() error { rules.Run(ctx); return nil },
 		func() error { return engine.Run(ctx, native) },
 		func() error { return server.Serve(ctx, client, operator) },
 	}
 	if inbound != nil {
-		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal) })
+		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal, rules) })
 	}
 	return runTogether(cancel, workers)
 }
