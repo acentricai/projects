@@ -117,6 +117,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterProjects(registry, callers, group); err != nil {
+		return err
+	}
 	if err := tools.RegisterEvents(registry, callers, log); err != nil {
 		return err
 	}
