@@ -168,23 +168,29 @@ func TestAbandonBeforeRun(t *testing.T) {
 	want(t, w.abandon(x.run), problem.Busy)
 }
 
-// While a turn is given up, nothing else happens with the agent.
+// While a turn is given up, nothing else happens with the agent. Afterwards it goes on.
 func TestAbandonAlone(t *testing.T) {
-	w := newWorld(t, nil)
-	a := w.member()
-	w.start()
-	run := w.lose(a, w.ask(a, "one"))
-	reached, release := faulttest.Block(t, "loop/abandon/before-save")
-	done := make(chan error, 1)
-	go func() { done <- w.abandon(run) }()
-	receive(t, reached)
-	want(t, w.abandon(run), problem.Busy)
-	w.resume(a)
-	w.send(a, "two", team.Direct)
-	quiet(t, "a turn started meanwhile", w.turns)
-	release()
-	check(t, receive(t, done))
-	contains(t, "the prompt", receive(t, w.turns).Request.Input, true, "input one", "input two")
+	for _, point := range abandonPoints {
+		t.Run(point, func(t *testing.T) {
+			w := newWorld(t, nil)
+			a := w.member()
+			w.start()
+			run := w.lose(a, w.ask(a, "one"))
+			reached, release := faulttest.Block(t, point)
+			done := make(chan error, 1)
+			go func() { done <- w.abandon(run) }()
+			receive(t, reached)
+			if point == abandonPoints[0] {
+				want(t, w.abandon(run), problem.Busy)
+			}
+			w.resume(a)
+			w.send(a, "two", team.Direct)
+			quiet(t, "a turn started meanwhile", w.turns)
+			release()
+			check(t, receive(t, done))
+			contains(t, "the prompt", receive(t, w.turns).Request.Input, true, "input one", "input two")
+		})
+	}
 }
 
 // Screens hear that a subagent is stuck, and that it continues.
