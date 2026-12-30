@@ -199,11 +199,22 @@ func unchecked(ctx context.Context, err error) error {
 }
 
 // SendAgent sends a message of an agent with files from its Machine. From says who
-// that is, and fails if the agent may not send any more. It is asked again after the
-// files have been read, which can take long.
+// that is, and fails if the agent may not send any more. Reading the files can take
+// long, so afterwards both sender and recipient must still be the same.
 func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject, error), d messages.Draft) (sent messages.Message, err error) {
+	var to team.Recipient
 	if len(d.Attachments) > 0 {
-		if err := m.DB.Read(ctx, func(tx *store.Tx) (err error) { d.From, err = from(tx); return err }); err != nil {
+		replay := false
+		if err := m.DB.Read(ctx, func(tx *store.Tx) (err error) {
+			if d.From, err = from(tx); err != nil {
+				return err
+			}
+			if sent, replay, err = messages.Replay(tx, d); err != nil || replay {
+				return err
+			}
+			to, err = team.Route(tx, d.From, d.To)
+			return err
+		}); err != nil || replay {
 			return sent, err
 		}
 		d.Files = m.Messages.Capture(ctx, d)
@@ -219,8 +230,18 @@ func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject,
 		if err != nil {
 			return err
 		}
-		if len(d.Attachments) > 0 && (who.Agent != d.From.Agent || who.Machine != d.From.Machine) {
-			return problem.Denied.Errorf("the sender has changed")
+		if len(d.Attachments) > 0 {
+			if who.Agent != d.From.Agent || who.Machine != d.From.Machine {
+				return problem.Denied.Errorf("the sender has changed")
+			}
+			// A name can belong to another subagent by now.
+			now, err := team.Route(tx, who, d.To)
+			if err != nil {
+				return err
+			}
+			if now.Agent != to.Agent || now.Delivery != to.Delivery {
+				return problem.Conflict.Errorf("the recipient has changed")
+			}
 		}
 		d.From = who
 		sent, err = m.Deliver(tx, d)

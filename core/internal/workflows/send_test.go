@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"errors"
+	"io"
 	"reflect"
 	"slices"
 	"strings"
@@ -12,8 +13,10 @@ import (
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
@@ -21,6 +24,8 @@ import (
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/linktest"
 )
 
 func check(t *testing.T, err error) {
@@ -87,7 +92,31 @@ type desk struct {
 	old, new     *shop
 	one, two     id.Account
 	member, a, b team.Subject
+	machines     *machines.Service
+	disk         disk
 }
+
+// disk is a Machine on which every path is a file with the same content.
+type disk struct {
+	linktest.Machine
+	reads int
+	read  func() // Runs before a file is read.
+}
+
+func (d *disk) Stat(_ context.Context, path string) (link.FileInfo, error) {
+	return link.FileInfo{Name: path, Size: 4}, nil
+}
+
+func (d *disk) OpenFile(context.Context, string, int64) (io.ReadCloser, error) {
+	d.reads++
+	if d.read != nil {
+		d.read()
+	}
+	return io.NopCloser(strings.NewReader("text")), nil
+}
+
+func (d *desk) Machine(id.Host) (link.Machine, error) { return &d.disk, nil }
+func (d *desk) Ready(id.Host) (int64, bool)           { return 1, true }
 
 func newDesk(t *testing.T) *desk {
 	t.Helper()
@@ -96,7 +125,7 @@ func newDesk(t *testing.T) *desk {
 	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine, nil}
 	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine, nil}
 	homes := map[string]*shop{}
-	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema, hosts.Schema, machines.Schema)
 	d.Log = events.New()
 	d.Accounts = accounts.New(d.DB, d.Log, map[string]accounts.Factory{"scripted": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 		s := homes[p.Home]
@@ -113,10 +142,11 @@ func newDesk(t *testing.T) *desk {
 	}
 	d.one, d.two = register(d.old), register(d.new)
 	d.Team = team.New(d.Log)
+	d.machines = machines.New(d.DB, d.Log, d)
 	var err error
 	d.Loop, err = loop.New(t.Context(), d.DB, d.Log, d.Accounts)
 	check(t, err)
-	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, nil, storetest.Dir(t))
+	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, d.machines, storetest.Dir(t))
 	check(t, err)
 	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
 	member := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
@@ -133,8 +163,10 @@ func newDesk(t *testing.T) *desk {
 		if d.a, err = d.Team.CreateSubagent(tx, d.member, team.NewSubagent{Name: "a", Choice: accounts.Choice{Account: d.one, Model: "both"}}); err != nil {
 			return err
 		}
-		d.b, err = d.Team.CreateSubagent(tx, d.member, team.NewSubagent{Name: "b", Choice: accounts.Choice{Account: d.one, Model: "old"}})
-		return err
+		if d.b, err = d.Team.CreateSubagent(tx, d.member, team.NewSubagent{Name: "b", Choice: accounts.Choice{Account: d.one, Model: "old"}}); err != nil {
+			return err
+		}
+		return d.machines.AttachAt(tx, d.member.Machine, "host")
 	}))
 	return d
 }
@@ -163,11 +195,13 @@ func (d *desk) models() string {
 	return strings.Join(out, " ")
 }
 
-func (d *desk) inputs() int {
+func (d *desk) inputs() int { return d.received(d.member) }
+
+func (d *desk) received(who team.Subject) int {
 	d.t.Helper()
 	var list []loop.Received
 	check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) (err error) {
-		list, err = d.Loop.Inputs(tx, d.member.Agent, 0, 100)
+		list, err = d.Loop.Inputs(tx, who.Agent, 0, 100)
 		return err
 	}))
 	return len(list)
@@ -428,5 +462,58 @@ func TestReopen(t *testing.T) {
 	check(t, err)
 	if !archived(d.member) {
 		t.Fatal("a retry has reopened the member")
+	}
+}
+
+// While the files of a message are read, its recipient gets another name and a new
+// subagent gets the old one. Neither may receive the message.
+func TestRecipientChangesDuringCapture(t *testing.T) {
+	d := newDesk(t)
+	send := func(key, to string) (messages.Message, error) {
+		return d.SendAgent(t.Context(), func(tx *store.Tx) (team.Subject, error) { return team.Find(tx, d.member.Agent) },
+			messages.Draft{To: to, Content: "Files", Key: key, Attachments: []string{"~/note"}})
+	}
+	_, err := send("nobody", "nobody")
+	want(t, err, problem.NotFound)
+	if d.disk.reads != 0 {
+		t.Fatal("read files for nobody")
+	}
+	first, err := send("before", "a")
+	check(t, err)
+
+	var next team.Subject
+	d.disk.read = func() {
+		check(t, d.write(func(tx *store.Tx) (err error) {
+			if _, err = tx.Exec(`UPDATE agents SET name='c' WHERE id=?`, d.a.Agent); err != nil {
+				return err
+			}
+			next, err = d.Team.CreateSubagent(tx, d.member, team.NewSubagent{Name: "a"})
+			return err
+		}))
+	}
+	_, err = send("during", "a")
+	want(t, err, problem.Conflict)
+	d.disk.read = nil
+	if d.received(d.a) != 1 || d.received(next) != 0 {
+		t.Fatal("somebody got the message")
+	}
+	check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
+		var messages, deliveries, files int
+		err := tx.QueryRow(`SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM deliveries), (SELECT count(*) FROM attachments)`).Scan(&messages, &deliveries, &files)
+		if messages != 1 || deliveries != 1 || files != 1 {
+			t.Fatal(messages, deliveries, files)
+		}
+		return err
+	}))
+
+	// A retry of the first message by the ID reads and wakes nothing. By the name it
+	// would now go to somebody else.
+	reads := d.disk.reads
+	again, err := send("before", string(d.a.Agent))
+	check(t, err)
+	_, err = send("before", "a")
+	want(t, err, problem.Conflict)
+	if again.ID != first.ID || d.disk.reads != reads || d.received(d.a) != 1 || d.received(next) != 0 {
+		t.Fatal(again, d.disk.reads)
 	}
 }

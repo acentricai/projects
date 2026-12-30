@@ -235,6 +235,44 @@ func TestAppend(t *testing.T) {
 	}
 }
 
+// A retry may use another address of the same recipient, but a name that belongs to
+// somebody else by now is another request.
+func TestReplayRecipient(t *testing.T) {
+	o := newOffice(t)
+	d := Draft{From: o.member, To: "helper", Content: "Look", Key: "k"}
+	first, err := o.send(d)
+	check(t, err)
+	same := func(to string) {
+		t.Helper()
+		d.To = to
+		if again, err := o.send(d); err != nil || !reflect.DeepEqual(first, again) {
+			t.Fatal(again, err)
+		}
+	}
+	same(string(o.helper.Agent))
+	for _, to := range []string{"manager", "self", "human"} {
+		d.To = to
+		_, err = o.send(d)
+		want(t, err, problem.Conflict)
+	}
+	var next team.Subject
+	check(t, o.write(func(tx *store.Tx) (err error) {
+		if _, err = tx.Exec(`UPDATE agents SET name='old' WHERE id=?`, o.helper.Agent); err != nil {
+			return err
+		}
+		next, err = o.people.CreateSubagent(tx, o.member, team.NewSubagent{Name: "helper"})
+		return err
+	}))
+	d.To = "helper"
+	_, err = o.send(d)
+	want(t, err, problem.Conflict)
+	same("old")
+	same(string(o.helper.Agent))
+	if len(o.inputs(o.helper)) != 1 || len(o.inputs(next)) != 0 || len(o.inputs(o.manager)) != 0 {
+		t.Fatal("a retry woke somebody")
+	}
+}
+
 // The recipient sees who wrote, as it was then, and how to answer.
 func TestMessageStartBlocks(t *testing.T) {
 	o := newOffice(t)

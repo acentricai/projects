@@ -98,15 +98,17 @@ const (
 	maxExcerpt = 160
 )
 
-// digest identifies the request, for retries.
+// digest identifies the request, for retries. The recipient is not part of it,
+// because it can go by a name or an ID, and a name can pass to another agent.
 func (d Draft) digest() ([]byte, error) {
-	request, err := json.Marshal([]any{d.To, d.Content, d.ReplyTo, d.Attachments, d.Also})
+	request, err := json.Marshal([]any{d.Content, d.ReplyTo, d.Attachments, d.Also})
 	sum := sha256.Sum256(request)
 	return sum[:], err
 }
 
 // Replay returns the message that an earlier request with this key stored. A
-// different request under the same key is a conflict. Files are not needed.
+// different request under the same key is a conflict, and so is one that would reach
+// somebody else now. Files are not needed.
 func Replay(tx *store.Tx, d Draft) (Message, bool, error) {
 	want, err := d.digest()
 	if err != nil {
@@ -116,7 +118,11 @@ func Replay(tx *store.Tx, d Draft) (Message, bool, error) {
 	if err != nil || have == nil {
 		return Message{}, false, err
 	}
-	if string(have) != string(want) {
+	to, err := team.Route(tx, d.From, d.To)
+	if err != nil {
+		return Message{}, false, err
+	}
+	if string(have) != string(want) || m.To != to.Address() || m.Delivery != to.Delivery {
 		return Message{}, false, problem.Conflict.Errorf("this request key was already used for a different message")
 	}
 	return m, true, nil
@@ -133,8 +139,8 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 	case len(d.Content) > maxContent:
 		return Message{}, problem.TooLarge.Errorf("a message can have up to 2 MiB of text")
 	}
-	// Before anything else, because names, replies and archives may have changed
-	// since, and its uploads are used up.
+	// Before anything else, because replies and archives may have changed since, and
+	// its uploads are used up.
 	if m, ok, err := Replay(tx, d); ok || err != nil {
 		return m, err
 	}
