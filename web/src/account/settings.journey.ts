@@ -90,7 +90,8 @@ test("searches, edits the profile and gives the focus back", async () => {
   assert.equal(fake.owner.name, "Typing");
   assert.equal(fake.owner.avatar.gradient, 5);
 
-  const buffer = await dialog.getByRole("button", { name: "Gradient 4" }).screenshot();
+  // A 2 × 1 PNG, resized by the picker to a 256 × 256 avatar.
+  const buffer = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADUlEQVR4nGP4zwAE/wEHAAH/4iOeWQAAAABJRU5ErkJggg==", "base64");
   await dialog.getByLabel("Profile image").setInputFiles({ name: "a.png", mimeType: "image/png", buffer });
   await notice(p, "Profile avatar updated");
   const size = await dialog.locator("img.avatar").evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth));

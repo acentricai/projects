@@ -19,8 +19,9 @@ async function workspace(viewport = desktop) {
 
 test("takes no room from the chat while the page loads", async () => {
   const p = await workspace();
+  type SampledWindow = typeof window & { paneWidths: number[] };
   await p.addInitScript(() => {
-    const seen: number[] = ((window as unknown as { seen: number[] }).seen = []);
+    const seen: number[] = ((window as SampledWindow).paneWidths = []);
     const look = () => {
       const pane = document.querySelector("#right");
       if (pane) seen.push(pane.getBoundingClientRect().width);
@@ -29,8 +30,11 @@ test("takes no room from the chat while the page loads", async () => {
     look();
   });
   await p.reload();
-  await p.waitForFunction(() => (window as unknown as { seen: number[] }).seen.length > 20);
-  assert.equal(await p.evaluate(() => Math.max(...(window as unknown as { seen: number[] }).seen)), 0);
+  await button(p, "Open right pane").waitFor();
+  // Keep the samples from startup and watch three more frames after the toggle appears.
+  const ready = await p.evaluate(() => (window as SampledWindow).paneWidths.length);
+  await p.waitForFunction((n) => (window as SampledWindow).paneWidths.length >= n + 3, ready);
+  assert.equal(await p.evaluate(() => Math.max(...(window as SampledWindow).paneWidths)), 0);
 });
 
 test("starts closed; new Browser tabs, neighbor selection and closing the last one", async () => {
