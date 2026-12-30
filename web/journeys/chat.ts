@@ -1,10 +1,11 @@
 // Members, conversations and models, as Core answers. Every member replies to
 // every message, unless a test takes over with `auto = false`.
 import { randomUUID } from "node:crypto";
-import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, Message, Model, SendMessage, Stop } from "../src/api/generated.ts";
+import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, SendMessage, Stop } from "../src/api/generated.ts";
 import { Failure, Raw, type Call, type Fake } from "./fake.ts";
 
 const astra: Choice = { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" };
+const ready: MemberMachine = { state: "ready", restartable: true };
 
 export const fakeAccount = (id: string, provider: Account["provider"], name: string, email = "user@example.test"): Account => ({
   id,
@@ -64,6 +65,7 @@ export function fakeChat(fake: Fake) {
         archived: false,
         choice: astra,
         busy: false,
+        machine: ready,
         unread: 0,
         ...more,
       };
@@ -94,7 +96,7 @@ export function fakeChat(fake: Fake) {
     if (!owner) throw new Failure("not_found");
     let members = chat.members.get(project);
     if (!members) {
-      members = [{ id: owner.manager, role: "manager", name: "Manager", archived: false, choice: astra, busy: false, unread: 0 }];
+      members = [{ id: owner.manager, role: "manager", name: "Manager", archived: false, choice: astra, busy: false, machine: ready, unread: 0 }];
       chat.members.set(project, members);
     }
     return members;
