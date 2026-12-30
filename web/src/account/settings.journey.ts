@@ -136,6 +136,40 @@ test("changes the theme here and in other tabs", async () => {
   await theme(p, "dark");
 });
 
+test("shows a message that arrives just as the time of the last one is up", async () => {
+  const { p, dialog } = await begin();
+  await press(dialog, "Pair device");
+  await dialog.getByText("Use once on a trusted device").waitFor();
+  // The time of the first message is up after the second one is set, and before React draws it.
+  await p.evaluate(() => {
+    let timeUp: () => void;
+    const { setTimeout } = window;
+    window.setTimeout = ((run: () => void, ms?: number) => {
+      if (ms === 3400) timeUp = run;
+      return setTimeout(run, ms);
+    }) as typeof setTimeout;
+    const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+    navigator.clipboard.writeText = async (text) => {
+      await write(text);
+      if (!text.includes("/pair#")) return;
+      const { postMessage } = MessagePort.prototype; // React draws when it gets one.
+      const held: (() => void)[] = [];
+      MessagePort.prototype.postMessage = function (...message: unknown[]) {
+        held.push(() => Reflect.apply(postMessage, this, message));
+      };
+      setTimeout(() => {
+        timeUp();
+        MessagePort.prototype.postMessage = postMessage;
+        for (const send of held) send();
+      });
+    };
+  });
+  await press(dialog, "Copy pairing key");
+  await notice(p, "Pairing key copied");
+  await press(dialog, "Copy pairing link");
+  await notice(p, "Pairing link copied");
+});
+
 test("pairs one more device and disconnects it", async () => {
   const { fake, p, dialog } = await begin();
   await dialog.getByText("This device", { exact: true }).waitFor();
