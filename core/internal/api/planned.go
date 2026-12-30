@@ -12,7 +12,6 @@ import (
 var planned = []string{
 	"GET /v1/projects/{project}/template",
 	"POST /v1/projects/{project}/template",
-	"DELETE /v1/accounts/{account}",
 	"GET /v1/accounts/{account}/models",
 	"GET /v1/accounts/{account}/models/{model}",
 	"GET /v1/projects/{project}/accounts",
