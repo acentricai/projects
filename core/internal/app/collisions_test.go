@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"sync"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/acentricai/projects/core/internal/commands/bash"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
+	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
@@ -25,6 +27,7 @@ import (
 	"github.com/acentricai/projects/core/internal/tools"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/linktest"
+	"github.com/acentricai/projects/internal/link/protocol"
 )
 
 // Real services, private durable state and explicit barriers. Only the model
@@ -56,7 +59,7 @@ func check(t *testing.T, err error) {
 func openSystem(t *testing.T, dir, profile string, play func(*scripted.Turn)) *system {
 	t.Helper()
 	ctx := t.Context()
-	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
+	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
 	check(t, err)
 	t.Cleanup(func() { db.Close() })
 	log := events.New()
@@ -230,4 +233,74 @@ func TestRevokeGrantDuringTurn(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+// A command authenticated on one Host is not a bearer token. After help
+// succeeds, archiving either the caller or its parent must still revoke it.
+func TestCallerLifetime(t *testing.T) {
+	ctx := t.Context()
+	s := openSystem(t, storetest.Dir(t), storetest.Dir(t), func(x *scripted.Turn) { t.Error("unexpected model dispatch"); x.Finish("unexpected") })
+	links, err := hosts.New(s.db, storetest.Dir(t))
+	check(t, err)
+	pub, _, err := ed25519.GenerateKey(nil)
+	check(t, err)
+	var host id.Host
+	var parent, child team.Subject
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		host, err = links.Register(tx, pub)
+		if err != nil {
+			return err
+		}
+		m, err := s.ms.Attach(tx, host)
+		if err != nil {
+			return err
+		}
+		choice := accounts.Choice{Account: s.account, Model: scripted.Model}
+		manager, err := s.group.CreateProject(tx, team.NewProject{Name: "test", Grants: accounts.Grants{s.account: {scripted.Model: {}}}, Manager: team.NewMember{Machine: id.New[id.Machine](), Choice: choice}})
+		if err != nil {
+			return err
+		}
+		parent, err = s.group.CreateMember(tx, manager, team.NewMember{Name: "worker", Machine: m, Choice: choice})
+		if err != nil {
+			return err
+		}
+		child, err = s.group.CreateSubagent(tx, parent, team.NewSubagent{Name: "helper"})
+		if err != nil {
+			return err
+		}
+		return s.engine.Pause(tx, child.Agent)
+	}))
+	registry := tools.New()
+	check(t, tools.RegisterMessages(registry, tools.Callers{DB: s.db, Jobs: s.native.Jobs, Machines: s.ms}, s.native.Mail))
+	s.start(t)
+	st, err := s.native.Jobs.Start(ctx, commands.Spec{Agent: child.Agent, Machine: child.Machine, Kind: commands.Automation, Key: "script", Script: "tools"}, func(*store.Tx) error { return nil })
+	check(t, err)
+	call := string(st.ID) + "." + string(st.Command.ID)
+	try := func(h id.Host, inv string, want int, args ...string) {
+		t.Helper()
+		result, err := registry.Execute(ctx, h, protocol.Request{Invocation: inv, Args: args})
+		check(t, err)
+		if result.ExitCode != want {
+			t.Fatalf("%v: got exit %d, want %d", args, result.ExitCode, want)
+		}
+	}
+	try("another", call, 2, "help", "message", "send")
+	try(host, call+"x", 2, "help", "message", "send")
+	for _, who := range []team.Subject{child, parent} {
+		try(host, call, 0, "help", "message", "send")
+		check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.group.SetArchived(tx, who.Agent, true) }))
+		try(host, call, 2, "message", "send", "parent", "hidden")
+		check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.group.SetArchived(tx, who.Agent, false) }))
+	}
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error { return links.Disconnect(tx, host) }))
+	try(host, call, 2, "help", "message", "send")
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error { _, err := links.Register(tx, pub); return err }))
+	try(host, call, 0, "help", "message", "send")
+	s.host.Finish(st.Command.ID, 0, "")
+	final, err := s.native.Jobs.Wait(ctx, st.ID, 5*time.Second)
+	check(t, err)
+	if !final.Done() {
+		t.Fatal("command still running")
+	}
+	try(host, call, 2, "help", "message", "send")
 }
