@@ -58,7 +58,7 @@ func entries(tx *store.Tx, a id.Agent, w Window, settled bool, limit int) ([]Ent
 		if err := rows.Scan(&e.Position, &at, &e.Session, &e.Provider, &e.Choice.Account, &e.Choice.Model, &e.Choice.Reasoning, &e.Choice.Persistent, &e.Outcome, &e.Final, &event, &origins, &e.Compaction); err != nil {
 			return nil, err
 		}
-		e.At = time.Unix(0, at).UTC()
+		e.At = time.UnixMilli(at).UTC()
 		err := errors.Join(json.Unmarshal([]byte(event), &e.Event), json.Unmarshal([]byte(origins), &e.Origins))
 		if err != nil {
 			return nil, err

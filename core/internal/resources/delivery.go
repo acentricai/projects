@@ -36,7 +36,7 @@ func (s *Service) ServeRevocations(ctx context.Context) {
 				if active[p.id] {
 					continue
 				}
-				if until := time.Until(time.Unix(0, p.due)); until > 0 {
+				if until := time.Until(time.UnixMilli(p.due)); until > 0 {
 					delay = min(delay, until)
 					break
 				}
@@ -123,7 +123,7 @@ func (s *Service) deliver(ctx context.Context, key string, attempts int) {
 			return err
 		}
 		delay := min(time.Minute, time.Second<<min(attempts, 6))
-		_, err := tx.Exec(`UPDATE revocations SET attempts=attempts+1,due=? WHERE id=?`, time.Now().Add(delay).UnixNano(), key)
+		_, err := tx.Exec(`UPDATE revocations SET attempts=attempts+1,due=? WHERE id=?`, time.Now().Add(delay).UnixMilli(), key)
 		return err
 	})
 	if err != nil {

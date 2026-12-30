@@ -113,9 +113,9 @@ type uncertainRun struct {
 
 // scan finds all work from the tables alone. Signals only make it look sooner.
 func (s *Service) scan(ctx context.Context) (f found, err error) {
-	now := time.Now().UnixNano()
+	now := time.Now().UnixMilli()
 	soon := func(due int64) {
-		if at := time.Unix(0, due); f.next.IsZero() || at.Before(f.next) {
+		if at := time.UnixMilli(due); f.next.IsZero() || at.Before(f.next) {
 			f.next = at
 		}
 	}

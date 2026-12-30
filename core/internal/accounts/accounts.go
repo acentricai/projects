@@ -80,7 +80,7 @@ func New(db *store.DB, log *events.Log, providers map[string]Factory) *Service {
 
 // Register adds an existing profile in scripted Core and tests. Managed
 // services choose their own profiles. The path is not stored: do it again after a
-// restart. The same provider and name return the same account.
+// restart, and the same provider and name return the account from before.
 func (s *Service) Register(ctx context.Context, kind, name, home string) (a Account, err error) {
 	if s.dir != "" {
 		return Account{}, errProfile
@@ -99,10 +99,15 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 		return Account{}, errProfile
 	}
 	err = s.db.Write(ctx, func(tx *store.Tx) error {
-		a, err = scan(tx.QueryRow(`SELECT id, provider, name, created, revision, compaction FROM accounts WHERE provider=? AND name=?`, kind, name))
-		switch {
-		case !errors.Is(err, ErrMissing):
+		all, err := List(tx)
+		if err != nil {
 			return err
+		}
+		for _, a = range all {
+			dir, again := s.homes.Load(a.ID)
+			if a.Provider == kind && a.Name == name && (!again || dir == home) {
+				return nil
+			}
 		}
 		a = Account{ID: id.New[id.Account](), Revision: 1, Provider: kind, Name: name, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
 		if _, err := tx.Exec(`INSERT INTO accounts(id, provider, name, created, signed_in) VALUES(?, ?, ?, ?, 1)`,

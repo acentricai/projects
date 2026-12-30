@@ -68,7 +68,7 @@ func (s *Service) recover(ctx context.Context, run id.Run) error {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO repairs(run, due, attempts) VALUES(?, ?, ?) ON CONFLICT(run) DO UPDATE SET due=excluded.due, attempts=excluded.attempts`,
-			run, time.Now().Add(backoff(failureDelay, attempts)).UnixNano(), attempts+1)
+			run, time.Now().Add(backoff(failureDelay, attempts)).UnixMilli(), attempts+1)
 		return errors.Join(err, s.touch(tx, t.Member))
 	})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/events"
@@ -32,7 +33,8 @@ func newAccounts(t *testing.T, open Factory) (*Service, id.Account) {
 
 func register(t *testing.T, s *Service, kind string) id.Account {
 	t.Helper()
-	a, err := s.Register(t.Context(), kind, "Test", storetest.Dir(t))
+	dir := storetest.Dir(t)
+	a, err := s.Register(t.Context(), kind, "Test "+filepath.Base(dir), dir)
 	check(t, err)
 	return a.ID
 }
