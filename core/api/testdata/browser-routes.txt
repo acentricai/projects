@@ -1,6 +1,7 @@
 DELETE /v1/account-logins/{login}
 DELETE /v1/accounts/{account}
 DELETE /v1/projects/{project}
+DELETE /v1/projects/{project}/manager/terminals/{terminal}
 GET /v1/accounts
 GET /v1/accounts/{account}
 GET /v1/accounts/{account}/limits
@@ -16,6 +17,9 @@ GET /v1/projects/{project}/accounts/{account}/models
 GET /v1/projects/{project}/accounts/{account}/models/{model}
 GET /v1/projects/{project}/attachments/{attachment}
 GET /v1/projects/{project}/avatar/{version}
+GET /v1/projects/{project}/manager/ports
+GET /v1/projects/{project}/manager/terminal
+GET /v1/projects/{project}/manager/terminals
 GET /v1/projects/{project}/members
 GET /v1/projects/{project}/members/{member}/messages
 GET /v1/status

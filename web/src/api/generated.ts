@@ -127,6 +127,11 @@ export interface ChangesStart {
   number: number;
 }
 
+/** CheckPreview asks whether something listens on a port. */
+export interface CheckPreview {
+  port: number;
+}
+
 /** Choice is the account, model and settings of an agent. */
 export interface Choice {
   account: string;
@@ -499,6 +504,22 @@ export interface Owner {
   revision: number;
 }
 
+/** Port is a TCP port on which a program on the Manager's Machine listens. */
+export interface Port {
+  port: number;
+  /** Left out if it is not known. */
+  process?: string;
+}
+
+/**
+ * Preview says what access to the port is for. Gateway keeps the Machine with the
+ * access that it gives, and names it with every connection. Then the access does
+ * not carry over to a Machine that the Manager gets later.
+ */
+export interface Preview {
+  machine: string;
+}
+
 export interface PreviewLimits {
   grants: Grants;
   /** Empty for every selectable granted model. */
@@ -602,6 +623,40 @@ export interface Stop {
 
 export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "checking" | "authentication_required" | "selection_denied" | "model_unavailable" | "provider_unavailable" | "archive_unavailable" | "images_unavailable" | "failed";
 
+export interface Terminal {
+  id: string;
+  /** Someone uses it. Connecting to it takes it over. */
+  attached: boolean;
+}
+
+/** TerminalEnd says why the connection to a terminal was closed. */
+export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "unavailable" | "invalid";
+
+export interface TerminalMessage {
+  type: TerminalMessageType;
+  /** With "ready". */
+  id?: string;
+  /** With "exit". Left out is 0. */
+  code?: number;
+}
+
+export type TerminalMessageType = "ready" | "exit";
+
+/** TerminalOpen starts a shell, or connects to one that is running. */
+export interface TerminalOpen {
+  /** Left out starts a new one. */
+  id?: string;
+  cols: number;
+  rows: number;
+}
+
+export interface TerminalResize {
+  /** "resize" */
+  type: string;
+  cols: number;
+  rows: number;
+}
+
 /** Upload is a body that is the file itself, not JSON. */
 export type Upload = Blob;
 
@@ -658,6 +713,10 @@ export interface Routes {
   "GET /v1/projects/{project}/attachments/{attachment}": { key: false };
   "POST /v1/projects/{project}/attachments": { key: false; request: Upload; response: Attachment };
   "GET /v1/projects/{project}/avatar/{version}": { key: false };
+  "GET /v1/projects/{project}/manager/ports": { key: false; response: Port[] };
+  "GET /v1/projects/{project}/manager/terminal": { key: false };
+  "DELETE /v1/projects/{project}/manager/terminals/{terminal}": { key: false };
+  "GET /v1/projects/{project}/manager/terminals": { key: false; response: Terminal[] };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };
   "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
