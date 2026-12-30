@@ -112,6 +112,15 @@ export function Frame({ onExit }: { onExit: () => void }) {
             </Button>
           </header>
           {!settings && current && <Chat key={current.id + path} project={current} route={route} inert={blocked} openAccounts={() => openAccount("accounts")} />}
+          {!settings && projects?.length === 0 && (
+            <div className="no-project">
+              <h1>Create a project to start</h1>
+              <p>Each project has a Manager. Tell it what you want, and it does the work or hires members for it.</p>
+              <Button kind="primary" onClick={() => open({ at: "new-project" })}>
+                Create project
+              </Button>
+            </div>
+          )}
         </div>
         {route.at === "manager" && current && <Pane key={current.id} project={current} blocked={blocked} />}
         {settings && current && (
