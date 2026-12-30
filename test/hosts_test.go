@@ -115,6 +115,7 @@ func TestPersonalMachine(t *testing.T) {
 	}
 	build("v1.2.3")
 	l.boot(t, "core", "-host-releases", versions, "-machine-origin", "http://"+l.address)
+	verifySignout(t, l)
 	home, err := os.MkdirTemp("/tmp", "personal-") // short Unix socket on macOS
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(home) })
@@ -249,4 +250,57 @@ echo $$`}
 	if host("v1.2.4").ID != before.ID || len(list) != 1 || list[0].ID != again.ID || list[0].ID == first.ID {
 		t.Fatal("reinstall did not bind the same Host to the fresh Machine")
 	}
+}
+
+// A command copied before a device was removed must stop working, even
+// without a browser session at the separate installer endpoint.
+func verifySignout(t *testing.T, l *lab) {
+	t.Helper()
+	addr := freeAddress(t)
+	browser := pairedBrowser(t, startGateway(t, addr, filepath.Join(l.dir, "client.sock")), addr)
+	call := func(method, path string, out any) {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+addr+path, nil)
+		check(t, err)
+		if method == "POST" {
+			req.Header.Set(api.KeyHeader, "install")
+		}
+		res, err := browser.Do(req)
+		check(t, err)
+		defer res.Body.Close()
+		if res.StatusCode >= 300 {
+			t.Fatal(res.Status)
+		}
+		if out != nil {
+			check(t, json.NewDecoder(res.Body).Decode(out))
+		}
+	}
+	var link api.MachineLink
+	call("POST", "/v1/machine-links", &link)
+	var links []api.MachineLink
+	call("GET", "/v1/machine-links", &links)
+	if len(links) != 1 || links[0] != link {
+		t.Fatal("browser did not recover its unused link")
+	}
+	_, rest, _ := strings.Cut(link.Command, "Bearer ")
+	token, _, _ := strings.Cut(rest, "'")
+	invoke := func(method, path, body string) int {
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+l.address+"/machine/"+path, strings.NewReader(body))
+		check(t, err)
+		req.Header.Set("Authorization", "Bearer "+token)
+		res, err := http.DefaultClient.Do(req)
+		check(t, err)
+		res.Body.Close()
+		return res.StatusCode
+	}
+	if invoke("GET", "install", "") != 200 || invoke("POST", "register", strings.Repeat(" ", 17<<10)+"{}") != 413 || invoke("POST", "register", "{}") != 400 || invoke("GET", "install", "") != 200 {
+		t.Fatal("invalid submissions must not spend a valid link")
+	}
+	call("DELETE", "/api/session", nil)
+	eventually(t, func() error {
+		if invoke("GET", "install", "") != 401 {
+			return errors.New("link survived device removal")
+		}
+		return nil
+	})
 }
