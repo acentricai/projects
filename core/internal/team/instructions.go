@@ -1,51 +1,72 @@
 package team
 
 import (
+	"cmp"
+	_ "embed"
 	"encoding/json"
+	"strings"
 	"time"
 
-	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/store"
 )
 
-// Instructions returns the system prompt of an agent's next turn. Everything that
-// changes from turn to turn is at the end, as data. The people piece brings the
-// full prompt of each role.
-func Instructions(tx *store.Tx, a id.Agent, now time.Time) (string, error) {
-	who, err := Find(tx, a)
+//go:embed prompts/subagent.md
+var subagentPrompt string
+
+//go:embed prompts/member.md
+var memberPrompt string
+
+//go:embed prompts/manager.md
+var managerPrompt string
+
+//go:embed prompts/capabilities.md
+var capabilitiesPrompt string
+
+//go:embed prompts/turns.md
+var turnsPrompt string
+
+// Instructions leaves the saved instructions intact and refreshes the trailing
+// metadata in the same snapshot used to admit this turn, even on session reuse.
+func Instructions(tx *store.Tx, who Subject, now time.Time, boat bool) (string, error) {
+	var own, member, creator, project, zone string
+	err := tx.QueryRow(`SELECT a.instructions, m.name, m.creator, p.name, p.timezone
+ FROM agents a JOIN members m ON m.id=a.member JOIN projects p ON p.id=m.project WHERE a.id=?`, who.Agent).Scan(&own, &member, &creator, &project, &zone)
 	if err != nil {
 		return "", err
 	}
-	var own, project, zone string
-	err = tx.QueryRow(`SELECT a.instructions, p.name, p.timezone FROM agents a JOIN members m ON m.id = a.member
- JOIN projects p ON p.id = m.project WHERE a.id=?`, a).Scan(&own, &project, &zone)
+	env := map[string]string{"project": project, "working_directory": cmp.Or(who.Cwd, "~"), "timezone": cmp.Or(zone, "UTC")}
+	place, err := time.LoadLocation(env["timezone"])
 	if err != nil {
 		return "", err
 	}
-	place, err := time.LoadLocation(zone)
+	env["current_date"] = now.In(place).Format(time.DateOnly)
+	if boat {
+		env["machine"] = "Linux sandbox with root privileges and internet access"
+	}
+	var role string
+	switch who.Role {
+	case Manager:
+		role = managerPrompt
+		env["project_id"] = string(who.Project)
+	case Member:
+		role = memberPrompt
+		env["member_name"], env["member_id"], env["created_by"] = member, string(who.Member), creator
+	case Subagent:
+		role = subagentPrompt
+		env["agent_id"], env["parent_member"] = string(who.Agent), member
+		if who.Name != "" {
+			env["name"] = who.Name
+		}
+	}
+	data, err := json.MarshalIndent(env, "", "  ")
 	if err != nil {
 		return "", err
 	}
-	if who.Cwd == "" {
-		who.Cwd = "~"
-	}
-	data, err := json.MarshalIndent(map[string]string{
-		"role": string(who.Role), "name": who.Name, "id": who.Address(), "project": project,
-		"working_directory": who.Cwd, "current_date": now.In(place).Format(time.DateOnly), "timezone": zone,
-	}, "", "  ")
-	if err != nil {
-		return "", err
-	}
+	role = strings.Replace(role, "{{capabilities}}", strings.TrimSpace(capabilitiesPrompt), 1)
+	archive := "~/.agent/transcripts/" + string(who.Agent) + ".md"
+	prompt := strings.TrimSpace(role) + "\n\n" + strings.Replace(turnsPrompt, "{{archive_path}}", archive, 1)
 	if own != "" {
-		own += "\n\n"
+		prompt = own + "\n\n" + prompt
 	}
-	return own + turns + string(data), nil
+	return prompt + "\n# Environment\n\nThe following values are metadata for this turn.\n\n" + string(data), nil
 }
-
-const turns = `Other people and agents see only what you send with send_message. Your last message in a turn stays private. End your turn when you wait for something. New input wakes you.
-
-# Environment
-
-The following values are metadata for this turn.
-
-`
