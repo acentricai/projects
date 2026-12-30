@@ -4,6 +4,7 @@ package scripted
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -16,7 +17,7 @@ import (
 // Model is the only model it offers.
 const Model = "scripted"
 
-// Provider keeps its sessions in memory.
+// Provider keeps sessions in memory, optionally backed by a profile.
 type Provider struct {
 	play     func(*Turn)
 	mu       sync.Mutex
@@ -25,6 +26,7 @@ type Provider struct {
 	active   int
 	closed   bool
 	account  string
+	home     string
 }
 
 // New returns a provider that calls play in a goroutine of its own for every
@@ -45,14 +47,19 @@ func (p *Provider) Open(_ context.Context, profile provider.Profile) (provider.P
 func (p *Provider) CreateSession(_ context.Context, c provider.SessionConfig) (provider.Session, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	switch {
-	case c.ID == "" || c.Model != Model || c.Settings.Validate() != nil:
+	if c.ID == "" || c.Model != Model || c.Settings.Validate() != nil {
 		return nil, provider.ErrInvalidRequest
-	case p.sessions[c.ID] != nil:
+	}
+	if _, err := p.find(c.ID); err == nil {
 		return nil, provider.ErrSessionExists
+	} else if !errors.Is(err, provider.ErrSessionNotFound) {
+		return nil, err
 	}
 	c.Revision, c.Settings = 1, cleared(c.Settings)
 	s := &session{p: p, config: c, status: provider.SessionStatus{SessionID: c.ID, State: provider.SessionIdle, Model: c.Model}}
+	if err := s.save(); err != nil {
+		return nil, err
+	}
 	p.sessions[c.ID] = s
 	return s, nil
 }
@@ -60,10 +67,7 @@ func (p *Provider) CreateSession(_ context.Context, c provider.SessionConfig) (p
 func (p *Provider) OpenSession(_ context.Context, id string) (provider.Session, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if s := p.sessions[id]; s != nil {
-		return s, nil
-	}
-	return nil, provider.ErrSessionNotFound
+	return p.find(id)
 }
 
 func (p *Provider) Account(context.Context) (provider.Account, error) {
@@ -146,19 +150,24 @@ func (p *Provider) cancel() {
 }
 
 type session struct {
-	p       *Provider
-	mu      sync.Mutex
-	config  provider.SessionConfig
-	status  provider.SessionStatus
-	turn    *Turn
-	stop    context.CancelFunc
-	report  provider.RecoveryReport // Of the interrupted turn.
-	pending bool                    // A steer waits to be recorded.
+	p        *Provider
+	mu       sync.Mutex
+	config   provider.SessionConfig
+	status   provider.SessionStatus
+	turn     *Turn
+	stop     context.CancelFunc
+	report   provider.RecoveryReport // Of the interrupted turn.
+	active   *provider.InterruptedRun
+	writeErr error // A failed save invalidates this handle until the profile reopens.
+	pending  bool  // A steer waits to be recorded.
 }
 
 func (s *session) Config(context.Context) (provider.SessionConfig, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.writeErr != nil {
+		return provider.SessionConfig{}, s.writeErr
+	}
 	return s.config, nil
 }
 
@@ -173,7 +182,7 @@ func (s *session) update(change func(*provider.SessionConfig)) error {
 	next.Settings = cleared(next.Settings)
 	next.Revision++
 	s.config = next
-	return nil
+	return s.save()
 }
 
 // cleared stores a default as the absence of a choice, like the real adapters.
@@ -215,6 +224,9 @@ func (s *session) UpdateSettings(_ context.Context, x provider.SettingsPatch) er
 func (s *session) Status(context.Context) (provider.SessionStatus, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.writeErr != nil {
+		return provider.SessionStatus{}, s.writeErr
+	}
 	return s.status, nil
 }
 
@@ -248,7 +260,9 @@ func (s *session) Adopt(_ context.Context, a provider.Adoption) (provider.Result
 	}
 	run := s.status.Interrupted
 	s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: run.ConfigRevision, Settings: run.Settings, RunID: a.RunID, FinalSequence: a.FinalSequence, Adopted: true, Steers: s.report.Steers, CompletedAt: time.Now()}
-	s.settle()
+	if err := s.settle(); err != nil {
+		return provider.Result{}, err
+	}
 	return provider.Result{RunID: a.RunID, FinalSequence: a.FinalSequence}, nil
 }
 
@@ -258,12 +272,12 @@ func (s *session) Rollback(context.Context) error {
 	if s.status.Interrupted == nil {
 		return provider.ErrNoRecoveryRequired
 	}
-	s.settle()
-	return nil
+	return s.settle()
 }
 
-func (s *session) settle() {
+func (s *session) settle() error {
 	s.status.State, s.status.Interrupted, s.report = provider.SessionIdle, nil, provider.RecoveryReport{}
+	return s.save()
 }
 
 func (s *session) Steer(_ context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
@@ -282,7 +296,7 @@ func (s *session) Steer(_ context.Context, r provider.SteerRequest) (provider.St
 	return receipt, nil
 }
 
-func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Handlers) (_ provider.Result, err error) {
+func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Handlers) (result provider.Result, err error) {
 	if err := s.p.enter(1); err != nil {
 		return provider.Result{}, err
 	}
@@ -290,6 +304,11 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.mu.Lock()
+	if s.writeErr != nil {
+		err := s.writeErr
+		s.mu.Unlock()
+		return provider.Result{}, err
+	}
 	switch s.status.State {
 	case provider.SessionRunning:
 		s.mu.Unlock()
@@ -299,29 +318,41 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 		return provider.Result{}, provider.ErrSessionLost
 	}
 	config := s.config
-	ref := provider.RunRef{SessionID: config.ID, RunID: r.RunID, AttemptID: "attempt-" + r.RunID}
+	ref := provider.RunRef{SessionID: config.ID, RunID: r.RunID, AttemptID: rand.Text()}
 	t := &Turn{Request: r, Config: config, Steers: make(chan provider.SteerRequest, 1), ctx: ctx, steps: make(chan func(*play) error), ended: make(chan struct{})}
 	s.turn, s.stop, s.pending = t, cancel, false
 	s.status.State, s.status.RunID, s.status.RunRef, s.status.StartedAt = provider.SessionRunning, r.RunID, &ref, time.Now()
+	s.active = &provider.InterruptedRun{ConfigRevision: config.Revision, Settings: config.Settings, RunID: r.RunID, StartedAt: s.status.StartedAt}
+	if err := s.save(); err != nil {
+		s.turn, s.stop, s.active = nil, nil, nil
+		s.status.State, s.status.RunID, s.status.RunRef, s.status.StartedAt = provider.SessionIdle, "", nil, time.Time{}
+		s.mu.Unlock()
+		return provider.Result{}, err
+	}
 	s.mu.Unlock()
 
 	p := &play{session: s, ctx: ctx, handlers: h, run: r.RunID, report: provider.RecoveryReport{
 		RunID: r.RunID, NativeState: provider.NativeRunInterrupted, CanRollback: true, Items: []provider.Item{r.UserMessage()}}}
 	defer func() {
-		close(t.ended)
+		defer close(t.ended)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		started := s.status.StartedAt
+
 		s.turn, s.stop = nil, nil
 		s.status.RunID, s.status.RunRef, s.status.StartedAt = "", nil, time.Time{}
 		if err == nil {
 			s.status.State = provider.SessionIdle
 			s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: config.Revision, Settings: config.Settings, Steers: p.report.Steers, RunID: r.RunID, FinalSequence: p.sequence, CompletedAt: time.Now(), Usage: t.Usage}
-			return
+		} else {
+			s.status.State = provider.SessionRecoveryRequired
+			s.status.Interrupted = s.active
+			s.report = p.report
 		}
-		s.status.State = provider.SessionRecoveryRequired
-		s.status.Interrupted = &provider.InterruptedRun{ConfigRevision: config.Revision, Settings: config.Settings, RunID: r.RunID, StartedAt: started}
-		s.report = p.report
+		s.active = nil
+		if saveErr := s.save(); saveErr != nil {
+			result = provider.Result{}
+			err = errors.Join(err, saveErr, provider.ErrSessionLost)
+		}
 	}()
 	go s.p.play(t)
 	for {
