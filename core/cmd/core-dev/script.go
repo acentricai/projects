@@ -11,6 +11,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -23,12 +24,14 @@ import (
 type script []struct {
 	When  string `json:"when"`
 	Steps []struct {
-		Calls  []provider.ToolCall `json:"calls"`
-		Say    string              `json:"say"`
-		Steer  bool                `json:"steer"` // Wait for input and acknowledge it.
-		Wait   bool                `json:"wait"`  // Hold the turn open until cancelled.
-		Finish string              `json:"finish"`
-		Lost   string              `json:"lost"` // Native answer, but no commit.
+		Calls   []provider.ToolCall `json:"calls"`
+		Say     string              `json:"say"`
+		Steer   bool                `json:"steer"` // Wait for input and acknowledge it.
+		Wait    bool                `json:"wait"`  // Hold the turn open until cancelled.
+		Finish  string              `json:"finish"`
+		Arm     string              `json:"arm"`     // Arm a crash only after earlier steps (e.g. store writes).
+		Missing bool                `json:"missing"` // No native history and no safe rollback.
+		Lost    string              `json:"lost"`    // Native answer, but no commit.
 	} `json:"steps"`
 }
 
@@ -46,7 +49,7 @@ func readScript(path string) (script, error) {
 		ids := map[string]bool{}
 		for _, step := range scene.Steps {
 			n := 0
-			for _, set := range []bool{len(step.Calls) > 0, step.Say != "", step.Steer, step.Wait, step.Finish != "", step.Lost != ""} {
+			for _, set := range []bool{len(step.Calls) > 0, step.Say != "", step.Steer, step.Wait, step.Finish != "", step.Lost != "", step.Missing, step.Arm != ""} {
 				if set {
 					n++
 				}
@@ -88,6 +91,11 @@ func (s script) play(t *scripted.Turn) {
 				return
 			case step.Finish != "":
 				t.Finish(step.Finish)
+				return
+			case step.Arm != "":
+				faulttest.StopAt(step.Arm)
+			case step.Missing:
+				t.Lose(provider.NativeRunUnknown, "")
 				return
 			case step.Lost != "":
 				t.Lose(provider.NativeRunCompleted, step.Lost)
