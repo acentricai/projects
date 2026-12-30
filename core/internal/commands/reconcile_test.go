@@ -126,24 +126,45 @@ func TestCrashRecovery(t *testing.T) {
 }
 
 func TestCommandOfflineStop(t *testing.T) {
-	ctx := t.Context()
-	host := &linktest.Machine{}
-	f := open(t, host, Handlers{})
-	st, err := f.s.Start(ctx, Spec{Key: "stop", Kind: Owner, Machine: f.m, Script: "sleep"}, nil)
-	check(t, err)
-	host.SetOnline(false)
-	check(t, f.s.Stop(ctx, st.ID))
-	f.stop()
-	f.start(t, Handlers{})
-	saved, err := f.s.Wait(ctx, st.ID, 0)
-	check(t, err)
-	if saved.Done() || !saved.StopRequested {
-		t.Fatal(saved)
-	}
-	host.SetOnline(true)
-	done := f.wait(t, st.ID)
-	if done.Command.State != link.Stopped || done.Command.Result.StoppedBy != link.StopRequested || host.Starts() != 1 {
-		t.Fatal(done)
+	for _, tc := range []string{"observing", "recovering"} {
+		t.Run(tc, func(t *testing.T) {
+			ctx := t.Context()
+			host := &linktest.Machine{}
+			f := open(t, host, Handlers{})
+			var reached <-chan struct{}
+			var release func()
+			if tc == "observing" {
+				reached, release = faulttest.Block(t, "commands/observe/before-wait")
+				defer release()
+			}
+			st, err := f.s.Start(ctx, Spec{Key: "stop", Kind: Owner, Machine: f.m, Script: "sleep"}, nil)
+			check(t, err)
+			if tc == "observing" {
+				receive(t, reached)
+			}
+			host.SetOnline(false)
+			check(t, f.s.Stop(ctx, st.ID))
+			if tc == "recovering" {
+				f.stop()
+				reached, release = faulttest.Block(t, "commands/observe/before-wait")
+				f.start(t, Handlers{})
+				defer release()
+				receive(t, reached)
+			}
+			saved, err := f.s.Wait(ctx, st.ID, 0)
+			check(t, err)
+			if saved.Done() || !saved.StopRequested {
+				t.Fatal(saved)
+			}
+			// The stop attempt failed offline. Reconnect before WaitCommand can
+			// find a running job and spend the entire long poll waiting for it.
+			host.SetOnline(true)
+			release()
+			done := f.wait(t, st.ID)
+			if done.Command.State != link.Stopped || done.Command.Result.StoppedBy != link.StopRequested || host.Starts() != 1 {
+				t.Fatal(done)
+			}
+		})
 	}
 }
 
