@@ -55,10 +55,10 @@ type CreateResource struct {
 // credentialed resource requires replacing or explicitly clearing its token.
 type EditResource struct {
 	Revision    int64   `json:"revision"`
-	Name        *string `json:"name,omitempty"`
-	Description *string `json:"description,omitempty"`
-	URL         *string `json:"url,omitempty"`
-	BearerToken *string `json:"bearer_token,omitempty"` // Omit to keep the token, empty to clear it.
+	Name        *string `json:"name,omitzero"`
+	Description *string `json:"description,omitzero"`
+	URL         *string `json:"url,omitzero"`
+	BearerToken *string `json:"bearer_token,omitzero"` // Omit to keep the token, empty to clear it.
 }
 
 // A stale revision gives a conflict. Reload the resource list.
@@ -84,14 +84,14 @@ type ResourceRights struct {
 type ResourceCall struct {
 	Tool        string   `json:"tool"`
 	Args        []string `json:"args,omitempty"`
-	Stdin       *string  `json:"stdin,omitempty"`
-	StdinBase64 *string  `json:"stdin_base64,omitempty"`
+	Stdin       *string  `json:"stdin,omitzero"`
+	StdinBase64 *string  `json:"stdin_base64,omitzero"`
 }
 
 type ResourceResult struct {
 	ExitCode     int     `json:"exit_code"`
-	Stdout       *string `json:"stdout,omitempty"`
-	Stderr       *string `json:"stderr,omitempty"`
+	Stdout       *string `json:"stdout,omitzero"`
+	Stderr       *string `json:"stderr,omitzero"`
 	StdoutBase64 string  `json:"stdout_base64,omitempty"`
 	StderrBase64 string  `json:"stderr_base64,omitempty"`
 }
