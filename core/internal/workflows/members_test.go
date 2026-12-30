@@ -40,7 +40,7 @@ func (d *desk) facts() (out struct{ members, machines, receipts, messages int })
 	return out
 }
 
-func (d *desk) profile(m id.Member) (p team.Profile, c accounts.Choice) {
+func (d *desk) profile(m id.Member) (p team.Family, c accounts.Choice) {
 	d.t.Helper()
 	check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) (err error) {
 		if p, err = team.FindMember(tx, d.member.Project, m); err == nil {

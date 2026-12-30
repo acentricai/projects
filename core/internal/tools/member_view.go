@@ -92,7 +92,7 @@ type activity struct {
 	jobs  map[id.Agent][]commands.Status
 }
 
-func (m Members) activity(tx *store.Tx, list []team.Profile) (a activity, err error) {
+func (m Members) activity(tx *store.Tx, list []team.Family) (a activity, err error) {
 	var agents []id.Agent
 	for _, p := range list {
 		agents = append(agents, p.Agent)
@@ -122,7 +122,7 @@ func (a activity) background(agent id.Agent) bool {
 
 // overview adds up a member with its subagents. The failure of the Machine matters
 // most, then that of the first agent.
-func (a activity) overview(p team.Profile, broken *failure) (overview, *failure) {
+func (a activity) overview(p team.Family, broken *failure) (overview, *failure) {
 	st := a.loops[p.Agent]
 	v := overview{ID: p.Member, Name: p.Name, Active: []string{}, Paused: st.Paused, Archived: p.Archived, WaitingFor: st.Waiting}
 	if broken == nil {
@@ -156,7 +156,7 @@ func label(s team.Subject) string {
 	return string(s.Agent)
 }
 
-func (m Members) lastActive(tx *store.Tx, p team.Profile) (time.Time, error) {
+func (m Members) lastActive(tx *store.Tx, p team.Family) (time.Time, error) {
 	page, err := m.Work.Log.Page(tx, events.Scope{Project: p.Project}, events.Filter{Member: p.Member, Recent: true, Limit: 1})
 	if err != nil || len(page.Events) == 0 {
 		return p.Created, err
@@ -191,7 +191,7 @@ func parseList(args []string) (memberFilter, error) {
 
 // cursor is a position in the order of creation. It stays valid when the member is
 // removed.
-func cursor(p team.Profile) string {
+func cursor(p team.Family) string {
 	return strconv.FormatInt(p.Created.UnixMilli(), 10) + "." + string(p.Member)
 }
 
@@ -315,7 +315,7 @@ func (m Members) get(ctx context.Context, who workflows.Who, call Call) (any, er
 		if err != nil {
 			return err
 		}
-		now, err := m.activity(tx, []team.Profile{p})
+		now, err := m.activity(tx, []team.Family{p})
 		if err != nil {
 			return err
 		}
