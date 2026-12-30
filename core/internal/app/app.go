@@ -139,11 +139,16 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	defer links.Close()
-	exe, err := os.Executable()
-	if err != nil {
-		return err
+	// Deployments place verified Host releases next to the Core binary.
+	releases := c.HostReleases
+	if releases == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		releases = filepath.Join(filepath.Dir(exe), "hosts")
 	}
-	deploy := &hosts.Deployer{Core: links, Dir: filepath.Join(filepath.Dir(exe), "hosts")}
+	deploy := &hosts.Deployer{Core: links, Dir: releases}
 	if err := ms.Start(ctx, machines.Handlers{Commands: jobs, Installer: machines.Deployment{Deployer: deploy}}); err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return nil
