@@ -207,3 +207,39 @@ func TestConnectionOrder(t *testing.T) {
 		}
 	})
 }
+
+func TestDropClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		g := service(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login/device/code":
+				fmt.Fprint(w, `{"device_code":"private","user_code":"TEST-ONLY","verification_uri":"https://github.com/login/device","expires_in":60}`)
+			case "/login/oauth/access_token":
+				fmt.Fprint(w, `{"access_token":"approved","scope":"repo"}`)
+			case "/user":
+				fmt.Fprint(w, `{"id":42,"login":"fixture"}`)
+			}
+		})
+		must(t, g.Start(ctx, "client", ""))
+		synctest.Wait()
+		must(t, g.DropClient(ctx, "other"))
+		if settings(t, g).Login == nil {
+			t.Fatal("wrong client dropped the challenge")
+		}
+		for range 2 {
+			must(t, g.DropClient(ctx, "client"))
+		}
+		time.Sleep(time.Minute)
+		if s := settings(t, g); s.Login != nil || len(s.Accounts) != 0 {
+			t.Fatal("dropped challenge survived")
+		}
+		must(t, g.Start(ctx, "client", ""))
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		must(t, g.DropClient(ctx, "client"))
+		if s := settings(t, g); s.Login != nil || len(s.Accounts) != 1 || !s.Accounts[0].Connected {
+			t.Fatal("drop removed a finished account")
+		}
+	})
+}
