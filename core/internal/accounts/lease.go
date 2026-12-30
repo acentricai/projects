@@ -35,10 +35,6 @@ type Repair interface {
 	Rollback(context.Context) error
 }
 
-// compaction is the policy of every account until the owner can choose one: the
-// provider decides when to compact.
-var compaction provider.CompactionSettings
-
 type key struct {
 	account id.Account
 	session string
@@ -57,7 +53,11 @@ func (s *Service) WithSelection(ctx context.Context, o Owner, c Choice, g Grants
 		return err
 	}
 	return s.withChoice(ctx, c, g, func(ctx context.Context, p provider.Provider, c Choice) error {
-		l := &lease{s: s, p: p, owner: o, choice: c}
+		a, err := s.get(ctx, c.Account)
+		if err != nil {
+			return err
+		}
+		l := &lease{s: s, p: p, owner: o, choice: c, compaction: a.policy()}
 		defer l.end()
 		return use(ctx, l)
 	})
@@ -88,11 +88,12 @@ type hold struct {
 }
 
 type lease struct {
-	s      *Service
-	p      provider.Provider
-	owner  Owner
-	choice Choice
-	keys   []key // Service.mu protects it.
+	s          *Service
+	p          provider.Provider
+	owner      Owner
+	choice     Choice
+	compaction provider.CompactionSettings
+	keys       []key // Service.mu protects it.
 }
 
 // hold marks a session as open until the lease ends.
@@ -137,7 +138,7 @@ func (l *lease) Create(ctx context.Context, c provider.SessionConfig) (provider.
 	if c.Model != "" && c.Model != l.choice.Model {
 		return nil, ErrDenied
 	}
-	c.Model, c.Settings, c.Compaction = l.choice.Model, l.choice.settings(), compaction
+	c.Model, c.Settings, c.Compaction = l.choice.Model, l.choice.settings(), l.compaction
 	h := l.hold(key{l.choice.Account, c.ID})
 	if err := h.enter(ctx); err != nil {
 		return nil, err
@@ -192,8 +193,8 @@ func (l *lease) Open(ctx context.Context, id string) (provider.Session, error) {
 			return nil, err
 		}
 	}
-	if status.State == provider.SessionIdle && c.Compaction != compaction {
-		if err := session.UpdateCompaction(ctx, compaction); err != nil {
+	if status.State == provider.SessionIdle && c.Compaction != l.compaction {
+		if err := session.UpdateCompaction(ctx, l.compaction); err != nil {
 			return nil, err
 		}
 	}
