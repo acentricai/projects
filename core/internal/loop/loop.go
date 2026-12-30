@@ -75,6 +75,7 @@ type Service struct {
 	tools    Tools
 	changed  chan struct{}
 	archives chan struct{} // An archive is due.
+	look     time.Duration // So often it looks at the clock while something is due later. Timers stand still while the computer sleeps.
 
 	mu         sync.Mutex // Only for the fields below. Never held while anything else happens.
 	slots      map[id.Agent]*slot
@@ -110,7 +111,7 @@ type slot struct {
 // looks at them.
 func New(ctx context.Context, db *store.DB, log *events.Log, a Accounts) (*Service, error) {
 	s := &Service{db: db, log: log, accounts: a, changed: make(chan struct{}, 1), slots: map[id.Agent]*slot{}, ended: map[id.Agent]ended{},
-		archives: make(chan struct{}, 1), archivists: map[id.Agent]chan struct{}{}, exports: map[*team.Subject]struct{}{}}
+		archives: make(chan struct{}, 1), look: 30 * time.Second, archivists: map[id.Agent]chan struct{}{}, exports: map[*team.Subject]struct{}{}}
 	return s, db.Write(ctx, func(tx *store.Tx) error {
 		left, err := runs(tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='active'`))
 		if err != nil {

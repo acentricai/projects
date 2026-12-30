@@ -20,6 +20,10 @@ const (
 	limitDelay   = 30 * time.Second // After the first refusal that does not say when to come back.
 	maxDelay     = 15 * time.Minute
 
+	// An account can be in use for a moment, for example while its runtime is replaced.
+	// That is no failure, so this delay stays the same and no attempt counts.
+	busyDelay = 2 * time.Second
+
 	checkTime   = 20 * time.Second // To ask whether a limit is over.
 	explainTime = 10 * time.Second // To ask whether a limit explains a failure.
 )
@@ -136,6 +140,8 @@ func (s *Service) check(ctx context.Context, a id.Agent, slot *slot) error {
 			return nil
 		case err == nil:
 			next = w.after(limits, time.Now())
+		case errors.Is(err, accounts.ErrBusy):
+			next.due = time.Now().Add(busyDelay).UnixMilli()
 		case !permanent(err):
 			next = w.again(time.Now()) // Not knowing does not mean that the limit is over.
 		} // Otherwise the next turn meets the same problem, and reports it.

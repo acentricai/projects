@@ -53,8 +53,9 @@ type process struct {
 	kill     func() // Ends it at once: nothing it does afterwards has an effect.
 
 	dead     atomic.Bool
-	leftover atomic.Bool // Something of an interrupted turn still runs.
-	occupied atomic.Bool // Nobody can open a session to repair it.
+	leftover atomic.Bool  // Something of an interrupted turn still runs.
+	occupied atomic.Bool  // The account is in use, or is being replaced.
+	refused  atomic.Int32 // So often it was.
 	repairs  atomic.Int32
 	probes   chan<- probe
 	busy     atomic.Int32          // So many leases fail before anything is sent.
@@ -221,12 +222,17 @@ func (p *process) WithSelection(ctx context.Context, o accounts.Owner, c account
 	if p.busy.Add(-1) >= 0 {
 		return provider.ErrCapacityExceeded
 	}
+	if p.occupied.Load() {
+		p.refused.Add(1)
+		return accounts.ErrBusy
+	}
 	return p.accounts.WithSelection(ctx, o, c, g, func(ctx context.Context, s accounts.Sessions) error { return use(ctx, lent{s, p}) })
 }
 
 func (p *process) WithRecovery(ctx context.Context, account id.Account, session string, use func(context.Context, accounts.Repair) error) error {
 	p.repairs.Add(1)
 	if p.occupied.Load() {
+		p.refused.Add(1)
 		return accounts.ErrBusy
 	}
 	return p.accounts.WithRecovery(ctx, account, session, func(ctx context.Context, r accounts.Repair) error { return use(ctx, repairing{r, p}) })
@@ -240,6 +246,10 @@ func (p *process) WithEnded(ctx context.Context, account id.Account, session str
 }
 
 func (p *process) PreviewLimits(ctx context.Context, account id.Account, _ accounts.Grants, model string) (accounts.Limits, error) {
+	if p.occupied.Load() {
+		p.refused.Add(1)
+		return accounts.Limits{}, accounts.ErrBusy
+	}
 	limits, failed := make(chan accounts.Limits), make(chan error)
 	p.probes <- probe{account, model, ctx.Done(), limits, failed}
 	select {

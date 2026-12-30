@@ -107,43 +107,27 @@ func TestRefusedAccountRestart(t *testing.T) {
 	w.resting(a, "settled", func(st Status) bool { return st.Problem == AuthenticationRequired && !st.Stuck && st.Run == "" })
 }
 
-// While others still use the refused account, nobody can look at the turn. That is no
-// answer, but Core does not try for ever either.
+// While others still use the refused account, Core cannot look at the turn. That does
+// not count as a try. The turn cannot be given up then, which would not work either.
 func TestRefusedAccountBusy(t *testing.T) {
 	w := newWorld(t, nil)
 	a := w.member()
 	w.start()
-	w.occupied.Store(true)
 	x := w.ask(a, "one")
+	w.occupied.Store(true)
 	w.refuse(x, provider.NativeRunInterrupted)
-	tries := func(n int) {
-		t.Helper()
-		w.wait(a, "tried", func(st Status) bool {
-			var have int
-			w.read(func(tx *store.Tx) error {
-				return tx.QueryRow(`SELECT coalesce(max(attempts), 0) FROM repairs WHERE run=?`, x.Request.RunID).Scan(&have)
-			})
-			return have == n && st.Recovering.IsZero()
-		})
+	w.refusals(2)
+	var tries int
+	w.read(func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT attempts FROM repairs WHERE run=?`, x.Request.RunID).Scan(&tries)
+	})
+	if st := w.status(a); st.Stuck || st.Problem != AuthenticationRequired || tries != 0 {
+		t.Fatal(st, tries)
 	}
-	now := func(attempts int) {
-		w.write(func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE repairs SET due=0, attempts=? WHERE run=?`, attempts, x.Request.RunID)
-			tx.AfterCommit(w.loop.signal)
-			return err
-		})
-	}
-	tries(1)
-	if st := w.status(a); st.Stuck || st.Problem != AuthenticationRequired {
-		t.Fatal(st)
-	}
-	now(triesBeforeStuck - 1)
-	tries(triesBeforeStuck)
-	now(triesBeforeStuck)
-	w.resting(a, "stuck", func(st Status) bool { return st.Stuck && st.Problem == AuthenticationRequired })
+	free := time.Now()
 	w.occupied.Store(false)
-	now(1)
 	w.resting(a, "settled", func(st Status) bool { return st.Problem == AuthenticationRequired && !st.Stuck && st.Run == "" })
+	prompt(t, free)
 }
 
 // A person who resumes the agent, or writes to it, wants Core to look again at once.
@@ -168,7 +152,7 @@ func TestStuckTurnIsTriedAgain(t *testing.T) {
 	w.resting(a, "stuck again", func(st Status) bool { return st.Stuck && st.Problem == ReconciliationRequired })
 	w.occupied.Store(true)
 	w.resume(a)
-	w.wait(a, "tried", func(st Status) bool { n, _ := repair(); return n == 1 && st.Recovering.IsZero() })
+	w.refusals(1)
 	if st := w.status(a); st.Stuck || st.Problem != ReconciliationRequired || st.Waiting != Recovery {
 		t.Fatal("offered before Core has tried again", st)
 	}
