@@ -286,13 +286,13 @@ func TestLoginMayReturn(t *testing.T) {
 		t.Fatal("waited", total)
 	}
 	refuse()
-	stopped := func(st Status) bool { return st.Problem == AuthenticationRequired && st.Inputs == 1 && !st.Stuck }
+	stopped := func(st Status) bool { return st.Problem == AuthenticationRequired && st.Inputs == 1 && st.Run == "" }
 	w.resting(a, "stopped", stopped)
 
 	// A new message tries once.
 	x = w.ask(a, "four")
 	refuse()
-	w.resting(a, "stopped again", func(st Status) bool { return st.Problem == AuthenticationRequired && st.Inputs == 2 })
+	w.resting(a, "stopped again", func(st Status) bool { return st.Problem == AuthenticationRequired && st.Inputs == 2 && st.Run == "" })
 	w.resume(a)
 	w.finish(a, receive(t, w.turns), "third answer")
 	if w.waiting(a) != (wait{}) {
@@ -330,7 +330,7 @@ func TestLoginTriesApart(t *testing.T) {
 	w.start()
 	w.expire(a, time.Now())
 	w.refuse(w.ask(a, "one"), provider.NativeRunInterrupted)
-	w.resting(a, "stopped at once", func(st Status) bool { return st.Problem == AuthenticationRequired })
+	w.resting(a, "stopped at once", func(st Status) bool { return st.Problem == AuthenticationRequired && st.Run == "" })
 }
 
 // Before a turn is sent, and when Core looks at a turn, a refused login gets its tries as
