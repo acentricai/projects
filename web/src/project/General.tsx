@@ -173,8 +173,9 @@ export function General(props: GeneralProps) {
             <AvatarPicker
               avatar={project.avatar}
               label="Project"
-              save={save}
-              update={async (avatar) => (await edit({ avatar })).avatar}
+              save={(avatar) =>
+                save("Project avatar updated", () => edit({ avatar }))
+              }
             >
               <Avatar {...project.avatar} />
             </AvatarPicker>
