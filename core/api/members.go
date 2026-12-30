@@ -1,0 +1,70 @@
+package api
+
+import (
+	"time"
+
+	"github.com/acentricai/projects/core/internal/id"
+)
+
+var memberRoutes = []Route{
+	// The Manager first, then the newest first, also archived ones. With ChangeHeader.
+	{Method: "GET", Path: "/v1/projects/{project}/members", For: Browser, Response: []Member{}},
+	{Method: "POST", Path: "/v1/projects/{project}/members", For: Browser, Key: true, Request: CreateMember{}, Response: Member{}},
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/resume", For: Browser, Response: Member{}},
+}
+
+// Member is a Member or the Manager of a project. The Manager has an ID of its own
+// too, see Project.Manager, and is used in the same routes.
+type Member struct {
+	ID       id.Member  `json:"id"`
+	Role     MemberRole `json:"role"`
+	Name     string     `json:"name"`
+	Archived bool       `json:"archived"`
+	Choice   Choice     `json:"choice"`        // For the next turn.
+	Busy     bool       `json:"busy"`          // A turn runs, or something waits to start one.
+	Stop     *Stop      `json:"stop,omitzero"` // Left out if nothing keeps it from working.
+	Unread   int64      `json:"unread"`        // Message.Number of the newest unread message to the owner. 0 if there is none.
+}
+
+type MemberRole string
+
+const (
+	RoleManager MemberRole = "manager"
+	RoleMember  MemberRole = "member"
+)
+
+// Stop says why a member does not work. Only the reason that matters most is given.
+type Stop struct {
+	Reason StopReason `json:"reason"`
+	Resume bool       `json:"resume"`         // Resuming, or a new message, continues it. Otherwise it continues by itself.
+	Until  time.Time  `json:"until,omitzero"` // When it continues by itself, if that is known.
+}
+
+type StopReason string
+
+const (
+	StopPaused   StopReason = "paused"
+	StopReady    StopReason = "ready"         // What stopped it is over, for example because the choice has changed.
+	StopLimit    StopReason = "limit_reached" // Of the account.
+	StopRetrying StopReason = "retrying"      // The provider failed. It tries again.
+	StopChecking StopReason = "checking"      // It is not known yet how the last turn ended.
+	StopSignIn   StopReason = "authentication_required"
+	StopDenied   StopReason = "selection_denied" // The project does not allow the choice any more.
+	StopModel    StopReason = "model_unavailable"
+	StopProvider StopReason = "provider_unavailable"
+	StopArchive  StopReason = "archive_unavailable" // The conversation could not be saved for another account.
+	StopImages   StopReason = "images_unavailable"
+	StopFailed   StopReason = "failed" // Anything else.
+)
+
+// CreateMember starts a member with its first message. Its name is the beginning of
+// that message. The answer comes before its Machine is ready.
+//
+// "denied" means that the choice is not allowed or not offered any more, "invalid"
+// also that an attachment has expired or was sent already, and "busy" that the
+// project itself is still being set up.
+type CreateMember struct {
+	Content     string          `json:"content"`               // Up to 2 MiB.
+	Attachments []id.Attachment `json:"attachments,omitempty"` // Up to 256.
+	Choice      Choice          `json:"choice"`
+}
