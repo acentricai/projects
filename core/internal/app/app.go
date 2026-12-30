@@ -106,7 +106,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
-	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Messages: mail,
+	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Loop: engine, Messages: mail,
 		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post}
 	callbacks := commands.Handlers{
