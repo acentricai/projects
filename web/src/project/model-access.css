@@ -1,0 +1,154 @@
+/* Which models of an account a project may use. */
+.account-label {
+  display: grid;
+  gap: 2px;
+  line-height: 20px;
+  font-weight: 440;
+}
+.account-label span,
+.account-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-identity,
+.account-count {
+  font: 400 13px/20px var(--sans);
+  color: var(--muted);
+}
+.account-count {
+  max-width: 45%;
+}
+.model-row {
+  border-top: var(--stroke);
+  background: color-mix(in srgb, var(--app) 28%, var(--surface));
+}
+.model-line {
+  padding: 0 20px;
+  gap: 16px;
+}
+.model-details,
+.model-static {
+  min-height: 50px;
+  padding: 12px 0;
+  text-align: left;
+  white-space: normal;
+  gap: 10px;
+}
+.model-details:hover {
+  color: var(--ink);
+}
+.model-details:focus-visible {
+  outline-offset: -2px;
+}
+.model-details > svg.lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  transition: transform var(--ui);
+}
+.model-details[aria-expanded="true"] > svg.lucide {
+  transform: rotate(90deg);
+}
+.model-details:hover > svg.lucide {
+  color: var(--ink);
+}
+.model-static {
+  padding-left: 24px;
+}
+.model-name {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.model-name .muted {
+  font-size: 12px;
+}
+.model-switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  border-radius: 999px;
+  background: var(--key);
+  transition: background-color var(--ui);
+}
+.model-switch::before {
+  content: "";
+  position: absolute;
+  inset: -6px -4px;
+}
+.model-switch::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--app);
+  transition: transform var(--ui);
+}
+.model-switch[aria-checked="true"] {
+  background: var(--ink);
+}
+.model-switch[aria-checked="true"]::after {
+  transform: translateX(14px);
+}
+.model-controls {
+  padding: 2px 20px 18px 44px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font: 400 13px/20px var(--sans);
+  color: var(--secondary);
+}
+.model-option {
+  gap: 16px;
+}
+.effort-options {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.effort-options button {
+  background: var(--app);
+  color: var(--secondary);
+  border: var(--stroke);
+  border-radius: var(--radius-control);
+  padding: 0 8px;
+  height: 28px;
+  font-size: 12px;
+  gap: 4px;
+}
+.effort-options button[aria-pressed="true"] {
+  background: var(--key);
+  color: var(--ink);
+}
+.effort-options button[aria-pressed="true"]:disabled {
+  opacity: 0.8;
+}
+.effort-options svg.lucide {
+  width: 13px;
+  height: 13px;
+}
+.effort-options button:hover {
+  border-color: var(--ring);
+}
+@container (width < 620px) {
+  .model-line,
+  .model-controls {
+    padding-inline: 16px;
+  }
+  .model-option:has(.effort-options) {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+@container (width < 470px) {
+  .model-line {
+    font-size: 13px;
+  }
+}
