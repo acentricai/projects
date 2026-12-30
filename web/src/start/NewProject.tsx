@@ -10,7 +10,6 @@ import {
   Button,
   Input,
   ProviderMark,
-  useToast,
   Welcome,
   WelcomeForm,
   type AvatarLook,
@@ -26,14 +25,12 @@ const png = "data:image/png;base64,";
 
 /** The screen at /new: a name, the accounts and models, and the Manager. The draft lives only here. */
 export function NewProject() {
-  const notify = useToast();
   const live = useLiveStore();
-  const { create, busy: creating, ready } = useCreation();
+  const { create, busy, ready } = useCreation();
   const access = useModelAccess();
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState<AvatarLook>(() => ({ gradient: Math.floor(Math.random() * 6) }));
-  const [drawing, setDrawing] = useState(false);
   /** The account and the model whose settings are open. */
   const [editing, setEditing] = useState("");
   const [controls, setControls] = useState("");
@@ -43,7 +40,6 @@ export function NewProject() {
   const machines = useLive(personalMachines);
   const chosen = machines.value?.find(({ id }) => id === place.machine);
   const unavailable = !!place.machine && (!!machines.error || !chosen?.available);
-  const busy = creating || drawing;
   const title = name.trim();
   const account = access.accounts.find(({ id }) => id === editing);
   const { manager } = access;
@@ -149,14 +145,7 @@ export function NewProject() {
               <AvatarPicker
                 label="Project"
                 avatar={avatar}
-                update={async ({ gradient, picture }) => (picture ? { picture: png + picture } : { gradient })}
-                save={(_, change) => {
-                  setDrawing(true);
-                  change()
-                    .then(setAvatar)
-                    .catch((error: unknown) => notify(explain(error), true))
-                    .finally(() => setDrawing(false));
-                }}
+                save={({ gradient, picture }) => setAvatar(picture ? { picture: png + picture } : { gradient })}
               >
                 {mark}
               </AvatarPicker>
@@ -207,10 +196,10 @@ export function NewProject() {
           <Button
             kind="primary"
             type="submit"
-            busy={creating}
+            busy={busy}
             disabled={busy || (step === 3 && (unavailable || !ready)) || (step === 1 ? !title : !account && !canContinue)}
           >
-            {creating ? "Creating project…" : step === 3 ? "Create project" : account ? "Done" : "Continue"}
+            {busy ? "Creating project…" : step === 3 ? "Create project" : account ? "Done" : "Continue"}
           </Button>
           {!account && (
             <Button kind="ghost" disabled={busy} onClick={back}>

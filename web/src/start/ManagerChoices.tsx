@@ -52,7 +52,8 @@ export function ManagerChoices({ access, busy, place, setPlace, machines, unavai
             ...(machines.value ?? []).map((m) => ({
               id: m.id,
               label: m.name,
-              detail: machineDetails(m, projects?.find(({ id }) => id === m.project)?.name),
+              detail:
+                machineDetails(m, projects?.find(({ id }) => id === m.project)?.name) + (m.online ? "" : " · Offline"),
               disabled: !m.available || machines.failed,
             })),
           ]}
