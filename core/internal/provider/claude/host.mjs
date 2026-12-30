@@ -451,6 +451,7 @@ async function run(req) {
           return { type: "limit", windowID: typeof window === "string" && /^[a-z0-9_]{1,64}$/.test(window) ? window : "",
             resetsAt: Number.isSafeInteger(reset) && reset > 0 && reset <= 253402300799 ? reset : 0 };
         }
+        if (event.error === "authentication_failed") return { type: "login" };
         if (event.error) return { type: "failure" };
         rejected = undefined;
         if (!initialized) return { type: "isolation" };

@@ -276,6 +276,8 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 				limit.ResetsAt = time.Unix(e.ResetsAt, 0).UTC()
 			}
 			fail(errors.Join(ErrTurn, limit))
+		case "login":
+			fail(errors.Join(ErrTurn, ErrLogin))
 		case "failure":
 			fail(ErrTurn)
 		default:

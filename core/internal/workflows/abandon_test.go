@@ -18,6 +18,9 @@ func TestAbandonAndMove(t *testing.T) {
 	d.has(d.b, "uncertain")
 	check(t, d.write(func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO loops(agent,problem) VALUES(?,?) ON CONFLICT(agent) DO UPDATE SET problem=excluded.problem`, d.b.Agent, loop.AuthenticationRequired)
+		if err == nil { // Core has tried.
+			_, err = tx.Exec(`INSERT INTO repairs(run,attempts) VALUES(?,5)`, "r-"+d.b.Agent)
+		}
 		return err
 	}))
 	// Only so that the loop has its tools. It starts nothing.

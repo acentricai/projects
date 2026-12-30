@@ -64,20 +64,28 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 		if open, err := unsettled(tx, t.Agent); err != nil || !open {
 			return err
 		}
-		if !transient(failure) && !errors.Is(failure, provider.ErrRecoveryChanged) && !errors.Is(failure, provider.ErrNoRecoveryRequired) {
-			reason := ReconciliationRequired
-			if permanent(failure) {
-				reason = problemOf(failure)
-			}
-			return s.halt(tx, t.Subject, reason)
-		}
 		var attempts int
-		if err := tx.QueryRow(`SELECT coalesce(max(attempts), 0) FROM repairs WHERE run=?`, run).Scan(&attempts); err != nil {
+		var stopped bool
+		if err := tx.QueryRow(`SELECT (SELECT coalesce(max(attempts), 0) FROM repairs WHERE run=?), EXISTS(SELECT 1 FROM loops WHERE agent=? AND problem<>'')`, run, t.Agent).Scan(&attempts, &stopped); err != nil {
 			return err
 		}
-		_, err := tx.Exec(`INSERT INTO repairs(run, due, attempts) VALUES(?, ?, ?) ON CONFLICT(run) DO UPDATE SET due=excluded.due, attempts=excluded.attempts`,
-			run, time.Now().Add(backoff(failureDelay, attempts)).UnixMilli(), attempts+1)
-		return errors.Join(err, s.touch(tx, t.Project, t.Member))
+		next, due := attempts+1, time.Now().Add(backoff(failureDelay, attempts)).UnixMilli()
+		answered := !transient(failure) && !errors.Is(failure, provider.ErrRecoveryChanged) && !errors.Is(failure, provider.ErrNoRecoveryRequired)
+		if answered {
+			// More tries are no use until somebody acts, also after a restart.
+			next, due = max(next, triesBeforeStuck), 0
+		}
+		if _, err := tx.Exec(`INSERT INTO repairs(run, due, attempts) VALUES(?, ?, ?) ON CONFLICT(run) DO UPDATE SET due=excluded.due, attempts=excluded.attempts`, run, due, next); err != nil {
+			return err
+		}
+		if !answered || stopped {
+			return s.touch(tx, t.Project, t.Member) // An earlier problem says more, see failed.
+		}
+		reason := ReconciliationRequired
+		if permanent(failure) {
+			reason = problemOf(failure)
+		}
+		return s.halt(tx, t.Subject, reason)
 	})
 }
 

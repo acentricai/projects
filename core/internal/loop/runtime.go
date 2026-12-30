@@ -162,9 +162,10 @@ func (s *Service) scan(ctx context.Context) (f found, err error) {
 				f.ready = append(f.ready, a)
 			}
 		}
-		// Also of paused and archived agents. A problem needs somebody to act first.
+		// Also of paused and archived agents. With a problem, such as a refused account,
+		// Core only looks until it knows whether it can settle the turn.
 		rows, err = tx.Query(`SELECT t.agent, t.run, coalesce(r.due, 0) FROM turns t LEFT JOIN repairs r ON r.run=t.run
- LEFT JOIN loops l ON l.agent=t.agent WHERE t.state IN ('active', 'uncertain') AND t.state='uncertain' AND coalesce(l.problem, '')=''`)
+ LEFT JOIN loops l ON l.agent=t.agent WHERE t.state IN ('active', 'uncertain') AND t.state='uncertain' AND (coalesce(l.problem, '')='' OR coalesce(r.attempts, 0)<?)`, triesBeforeStuck)
 		if err != nil {
 			return err
 		}

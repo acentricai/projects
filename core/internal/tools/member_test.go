@@ -470,6 +470,7 @@ func TestMemberAbandon(t *testing.T) {
 	for run, agent := range map[id.Run]id.Agent{"run-first": o.agent(m), "run-sub": sub.Agent} {
 		o.write(`INSERT INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state) VALUES(?,?,'s','scripted',?,'m','',0,'uncertain')`, run, agent, o.account)
 		o.write(`INSERT INTO loops(agent,problem) VALUES(?,'reconciliation_required')`, agent)
+		o.write(`INSERT INTO repairs(run,attempts) VALUES(?,5)`, run) // Core has tried.
 	}
 	stuck := func(first, second id.Run) {
 		t.Helper()

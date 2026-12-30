@@ -316,6 +316,10 @@ func TestACPProcess(t *testing.T) {
 				must(os.WriteFile("received", []byte(input), 0600) == nil)
 				os.Exit(17)
 			}
+			if input == "refused" {
+				send(obj{"id": m["id"], "error": obj{"code": -32000, "message": "Authentication required"}})
+				continue
+			}
 			if strings.HasPrefix(input, "inference-") {
 				if input != "inference-early" {
 					message("step-1", "par")
@@ -748,5 +752,33 @@ func TestCacheWriteUsage(t *testing.T) {
 	}
 	if got := sumUsage(first, (&counts{InputTokens: new(int64(2))}).usage()); got.CacheWriteTokens != nil {
 		t.Fatal("missing counter inferred from another turn")
+	}
+}
+
+// The login is refused after the prompt was sent. The turn is over then, and can be
+// rolled back.
+func TestRefusedLogin(t *testing.T) {
+	start := fixture(t)
+	p, ctx := start(), t.Context()
+	h := provider.Handlers{OnToolCall: func(context.Context, provider.ToolCall) (provider.ToolResult, error) {
+		return provider.ToolResult{Text: "found"}, nil
+	}}
+	first := fixtureRequest("resume")
+	if _, err := p.Run(ctx, first, h); err != nil {
+		t.Fatal(err)
+	}
+	r := fixtureRequest("refused")
+	if _, err := p.Run(ctx, r, h); !errors.Is(err, ErrLogin) || !errors.Is(err, ErrSessionLost) {
+		t.Fatal(err)
+	}
+	p.Close()
+	p = start()
+	defer p.Close()
+	report, err := p.InspectRecovery(ctx, r.SessionID)
+	if err != nil || report.CanAdopt || !report.CanRollback || !report.Ended {
+		t.Fatal(report, err)
+	}
+	if err := p.Rollback(ctx, r.SessionID); err != nil {
+		t.Fatal(err)
 	}
 }
