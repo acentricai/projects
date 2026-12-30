@@ -32,9 +32,8 @@ func (s Members) Resume(tx *store.Tx, who team.Subject) error {
 }
 
 // Delete removes a member for good, with its subagents, conversation, automations
-// and Machine. Its events stay. Only the owner can do this, and only while nothing
-// of the member runs, so that no turn or command is left without an agent. The
-// sandbox is removed later, even if Core stops now.
+// and Machine. Its events stay. Only the owner can do this. Turns and exports
+// must finish first. Commands end with the sandbox, even if Core stops now.
 func (s Members) Delete(tx *store.Tx, who team.Subject) error {
 	if who.Role != team.Member {
 		return problem.Denied.Errorf("only members can be deleted")
@@ -43,19 +42,16 @@ func (s Members) Delete(tx *store.Tx, who team.Subject) error {
 	if err != nil {
 		return err
 	}
-	states, err := s.Loop.Status(tx, member.Agents())
-	if err != nil {
+	if err := s.Loop.CheckExports(tx, member.Project, member.Member); err != nil {
 		return err
 	}
-	for _, st := range states {
-		if st.Run != "" || st.Phase != "" {
-			return problem.Busy.Errorf("the member or a subagent works. Archive the member first and wait for the turn to end")
-		}
-	}
-	if err := s.Machines.Remove(tx, who.Machine); err != nil {
+	if err := s.Loop.CheckDeleting(tx, member.Agents()); err != nil {
 		return err
 	}
-	return errors.Join(network.Release(tx, who.Machine), s.Team.DeleteMember(tx, who))
+	if err := s.Machines.RemoveSandbox(tx, member.Machine, member.Project); err != nil {
+		return err
+	}
+	return errors.Join(network.Release(tx, member.Machine), s.Team.DeleteMember(tx, member.Subject))
 }
 
 // RetrySetup prepares the Machine of a member again after a failure, see

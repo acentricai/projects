@@ -70,16 +70,9 @@ func restartReason(code string) string {
 // No active or idle power operation can race a stop or accidentally resume
 // RAM. Drain outside the writer. New leases are blocked by state=restarting.
 func (s *Service) restart(r record) {
-	s.mu.Lock()
-	c := s.cycles[r.ID]
-	if c != nil {
-		c.draining = true
-		c.notify()
-	}
-	s.mu.Unlock()
-	if c != nil {
+	if done := s.drainPower(r.ID); done != nil {
 		fault.Point("machines/restart/draining")
-		<-c.done
+		<-done
 	}
 	if s.life.Err() != nil {
 		return
