@@ -15,13 +15,16 @@ import (
 	handlers "github.com/acentricai/projects/core/internal/api"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault"
+	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/tools"
 )
 
 // Config is what differs between installations.
 type Config struct {
-	State  string // Private directory with the database and operator.sock.
-	Client string // Path of client.sock. Its directory decides who can reach it.
+	Inbound string // Optional loopback IP:port behind Caddy.
+	State   string // Private directory with the database and operator.sock.
+	Client  string // Path of client.sock. Its directory decides who can reach it.
 }
 
 // Run starts Core and returns after ctx ends and everything has stopped.
@@ -30,17 +33,22 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema)
+	db, err := store.Open(ctx, c.State, events.Schema, hosts.Schema)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	log := events.New()
+	links, err := hosts.New(db, c.State)
+	if err != nil {
+		return err
+	}
 
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
 		handlers.Clients(),
+		handlers.Hosts(links),
 	)
 	if err != nil {
 		return err
@@ -56,9 +64,34 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	defer client.Close()
+	var inbound net.Listener
+	if c.Inbound != "" {
+		address, _, err := net.SplitHostPort(c.Inbound)
+		if err != nil || !net.ParseIP(address).IsLoopback() {
+			return errors.New("inbound listener requires a loopback IP and port")
+		}
+		inbound, err = net.Listen("tcp", c.Inbound)
+		if err != nil {
+			return err
+		}
+		defer inbound.Close()
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := links.Start(ctx, hosts.Endpoints{Tools: tools.Serve}); err != nil {
+		return err
+	}
+	defer links.Close()
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
-	return server.Serve(ctx, client, operator)
+	if inbound == nil {
+		return server.Serve(ctx, client, operator)
+	}
+	stopped := make(chan error, 1)
+	go func() { defer cancel(); stopped <- handlers.ServeInbound(ctx, inbound, links) }()
+	err = server.Serve(ctx, client, operator)
+	cancel()
+	return errors.Join(err, <-stopped)
 }
 
 // listen replaces the socket of an earlier run. The lock on the state directory

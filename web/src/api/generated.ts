@@ -66,6 +66,10 @@ export interface CommandResult {
   files: CommandFile[];
 }
 
+export interface CoreKey {
+  public_key: string;
+}
+
 /**
  * CreateProject makes a project with its Manager. The answer comes before the
  * Machine is ready.
@@ -135,6 +139,31 @@ export type ErrorCode = "invalid" | "denied" | "not_found" | "conflict" | "too_l
  * left out is not allowed.
  */
 export type Grants = Record<string, Record<string, ModelGrant>>;
+
+export interface HostRegistered {
+  id: string;
+}
+
+/**
+ * HostRegistration accepts the record printed by host init. The bind address
+ * is not a trusted dial target; only the operator supplies the Boat endpoint.
+ */
+export interface HostRegistration {
+  id: string;
+  public_key: string;
+  mode: string;
+  address?: string;
+  endpoint?: string;
+}
+
+export interface HostStatus {
+  id: string;
+  online: boolean;
+  ready: boolean;
+  generation: number;
+  version?: string;
+  problem?: string;
+}
 
 /** ModelGrant allows a model, except for some settings. */
 export interface ModelGrant {
