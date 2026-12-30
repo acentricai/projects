@@ -3,7 +3,6 @@ import { Check, Copy, Paperclip } from "lucide-react";
 import type { Message as ChatMessage, MemberRole } from "../api/generated.ts";
 import { ScrollFade, useCopy } from "../ui/index.ts";
 import "./conversation.css";
-import type { Thread } from "./history.ts";
 import { useFollow } from "./use-follow.ts";
 import { useRead } from "./use-read.ts";
 
@@ -11,7 +10,7 @@ import { useRead } from "./use-read.ts";
 export const preloadMarkdown = () => import("./Markdown.tsx").catch(() => ({ default: PlainText }));
 const Reply = lazy(preloadMarkdown);
 
-const PlainText = ({ text }: { text: string }) => <p className="message-text">{text}</p>;
+const PlainText = memo(({ text }: { text: string }) => <p className="message-text">{text}</p>);
 
 /** "11:56 PM" today, then "Yesterday, 11:56 PM", then "Dec 20, 11:56 PM". */
 function sentAt(at: string) {
@@ -66,12 +65,13 @@ const Message = memo(function Message({
 }) {
   const own = m.from === "owner";
   return (
-    <article
-      className={own ? "message-you" : "message-agent"}
-      aria-label={
-        own ? "You" : role === "manager" ? "Manager" : "Member"
-      }
-    >
+    <div className="message-entry" data-message={m.number}>
+      <article
+        className={own ? "message-you" : "message-agent"}
+        aria-label={
+          own ? "You" : role === "manager" ? "Manager" : "Member"
+        }
+      >
       {m.reply && m.reply.number !== previous && (
         <blockquote className="reply-excerpt">{m.reply.excerpt}</blockquote>
       )}
@@ -99,21 +99,26 @@ const Message = memo(function Message({
           ))}
         </div>
       )}
-      <MessageActions text={m.content} at={m.sent_at} />
-    </article>
+        <MessageActions text={m.content} at={m.sent_at} />
+      </article>
+    </div>
   );
 });
 
-export function Conversation({
+export const Conversation = memo(function Conversation({
   project,
-  thread: { member, messages, unread },
+  role,
+  messages,
+  unread,
   lastSent,
   read,
   earlier,
   loadingOlder,
 }: {
   project: string;
-  thread: Thread;
+  role: MemberRole;
+  messages: ChatMessage[];
+  unread: number;
   /** The number of the last message sent from this screen. */
   lastSent: number;
   read: (number: number) => void;
@@ -124,21 +129,90 @@ export function Conversation({
   const last = messages.at(-1)!;
   const { handlers, follow } = useFollow(column, last.number);
   useRead(column, unread, read);
-  const anchor = useRef<{ first: number; height: number; top: number } | null>(
-    null,
-  );
+  const anchor = useRef<{ number: number; offset: number } | null>(null);
+  const releaseAnchor = useRef<(() => void) | null>(null);
   const first = messages[0]!.number;
   useLayoutEffect(() => {
-    const el = column.current?.parentElement;
+    const col = column.current;
+    const el = col?.parentElement;
     const before = anchor.current;
-    if (before && el && first !== before.first) {
-      el.scrollTop = before.top + el.scrollHeight - before.height;
-      anchor.current = null;
-    }
+    if (!before || !col || !el || first === before.number) return;
+    anchor.current = null;
+    const target = col.querySelector<HTMLElement>(
+      `[data-message="${before.number}"]`,
+    );
+    if (!target) return;
+
+    let expectedTop = el.scrollTop;
+    let frame = 0;
+    let quiet = 0;
+
+    const pin = () => {
+      const delta =
+        target.getBoundingClientRect().top -
+        el.getBoundingClientRect().top -
+        before.offset;
+      if (Math.abs(delta) > 0.5) {
+        el.scrollTop += delta;
+        expectedTop = el.scrollTop;
+        return true;
+      }
+      return false;
+    };
+
+    const stop = () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("wheel", stop);
+      el.removeEventListener("touchmove", stop);
+      el.removeEventListener("pointerdown", stop);
+      el.removeEventListener("keydown", stop);
+      if (releaseAnchor.current === stop) releaseAnchor.current = null;
+    };
+
+    const onScroll = () => {
+      const atBottom = el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+      if (!atBottom && Math.abs(el.scrollTop - expectedTop) > 1) stop();
+    };
+
+    const settle = () => {
+      if (pin()) {
+        quiet = 0;
+        frame = requestAnimationFrame(settle);
+      } else if (++quiet < 3) {
+        frame = requestAnimationFrame(settle);
+      } else {
+        frame = 0;
+      }
+    };
+
+    // Content-visibility entries near the viewport switch from estimated to real
+    // heights after layout; keep the previous first message pinned until scroll.
+    const observer = new ResizeObserver(() => {
+      if (pin() && !frame) {
+        quiet = 0;
+        frame = requestAnimationFrame(settle);
+      }
+    });
+
+    pin();
+    observer.observe(col);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("wheel", stop, { passive: true });
+    el.addEventListener("touchmove", stop, { passive: true });
+    el.addEventListener("pointerdown", stop, { passive: true });
+    el.addEventListener("keydown", stop);
+    releaseAnchor.current = stop;
+    frame = requestAnimationFrame(settle);
+    return stop;
   }, [first]);
   useLayoutEffect(() => {
     // A send from another device must not pull us out of scrollback.
-    if (lastSent) follow();
+    if (lastSent) {
+      releaseAnchor.current?.();
+      follow();
+    }
   }, [lastSent]);
   return (
     <ScrollFade
@@ -159,12 +233,20 @@ export function Conversation({
             className="chat-earlier"
             disabled={loadingOlder}
             onClick={() => {
-              const el = column.current!.parentElement!;
-              anchor.current = {
-                first,
-                height: el.scrollHeight,
-                top: el.scrollTop,
-              };
+              releaseAnchor.current?.();
+              const col = column.current!;
+              const el = col.parentElement!;
+              const target = col.querySelector<HTMLElement>(
+                `[data-message="${first}"]`,
+              );
+              if (target) {
+                anchor.current = {
+                  number: first,
+                  offset:
+                    target.getBoundingClientRect().top -
+                    el.getBoundingClientRect().top,
+                };
+              }
               earlier();
             }}
           >
@@ -175,7 +257,7 @@ export function Conversation({
           <Message
             key={message.id}
             project={project}
-            role={member.role}
+            role={role}
             message={message}
             previous={messages[i - 1]?.number}
           />
@@ -183,4 +265,4 @@ export function Conversation({
       </div>
     </ScrollFade>
   );
-}
+});

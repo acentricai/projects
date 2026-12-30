@@ -791,3 +791,89 @@ test("fits a phone", async () => {
   await p.getByRole("combobox", { name: "Search models" }).waitFor();
   await shot(p, "manager-picker-phone");
 });
+
+test("trims a long conversation to the newest 100 messages when leaving", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  chat.page = 60;
+  const manager = chat.manager();
+  for (let i = 1; i <= 120; i++) chat.write(manager, `Note ${i}`);
+
+  const p = await paired(fake);
+  await p.getByText("Note 120", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 60);
+
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Note 1", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 120);
+  assert.equal(await button(p, "Load earlier messages").count(), 0);
+
+  // Leaving trims the kept messages to the newest 100 and keeps earlier history reachable.
+  await button(p, "New member").click();
+  await heading(p, "New member in Default");
+  await button(p, "Manager").click();
+  await p.getByText("Note 120", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 100);
+  assert.equal(await p.getByText("Note 20", { exact: true }).count(), 0);
+  await p.getByText("Note 21", { exact: true }).waitFor();
+
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Note 1", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 120);
+  assert.equal(await button(p, "Load earlier messages").count(), 0);
+});
+
+test("keeps the reader place across layout when prepending full pages of short or tall messages", async () => {
+  const settle = (p: Page) =>
+    p.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                requestAnimationFrame(() => setTimeout(resolve, 150)),
+              ),
+            ),
+          ),
+        ),
+    );
+
+  // Page 1 (oldest 50): 7-line tall messages; Page 2 (middle 50): 1-line short messages; Page 3 (newest 50): 1-line messages.
+  const { fake, chat } = await two();
+  chat.auto = false;
+  chat.page = 50;
+  const manager = chat.manager();
+  const sevenLines = (i: number) => Array.from({ length: 7 }, (_, l) => `Tall ${i} line ${l + 1}`).join("\n");
+  for (let i = 1; i <= 50; i++) chat.write(manager, sevenLines(i));
+  for (let i = 51; i <= 150; i++) chat.write(manager, `Short ${i}`);
+
+  const p = await paired(fake);
+  await p.getByText("Short 150", { exact: true }).waitFor();
+  assert.equal(await said(p, "You").count(), 50);
+
+  // Prepend 50 one-line messages and check the previous first message after layout settles.
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await settle(p);
+  const firstShort = p.getByText("Short 101", { exact: true });
+  const beforeShort = (await firstShort.boundingBox())!.y;
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Short 51", { exact: true }).waitFor();
+  await settle(p);
+  const afterShort = (await firstShort.boundingBox())!.y;
+  assert.ok(Math.abs(afterShort - beforeShort) < 2, `short page jumped: ${beforeShort} -> ${afterShort}`);
+
+  // Scroll to top, prepend 50 seven-line messages, and check the previous first message after layout settles.
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await settle(p);
+  const firstMid = p.getByText("Short 51", { exact: true });
+  const beforeTall = (await firstMid.boundingBox())!.y;
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Tall 50 line 1", { exact: false }).waitFor();
+  await settle(p);
+  const afterTall = (await firstMid.boundingBox())!.y;
+  assert.ok(Math.abs(afterTall - beforeTall) < 2, `tall page jumped: ${beforeTall} -> ${afterTall}`);
+  assert.equal(await said(p, "You").count(), 150);
+  assert.equal(await button(p, "Load earlier messages").count(), 0);
+});

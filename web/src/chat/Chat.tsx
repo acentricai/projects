@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { call, CallError, explain } from "../api/client.ts";
 import type { Account, Choice, Member, Stop } from "../api/generated.ts";
 import type { Snapshot } from "../api/live.ts";
@@ -13,12 +13,12 @@ import { Composer } from "./Composer.tsx";
 import { Conversation, preloadMarkdown } from "./Conversation.tsx";
 import type { Mailbox, Thread } from "./history.ts";
 import { MachineNotice } from "./MachineNotice.tsx";
-import { StuckNotice } from "./StuckNotice.tsx";
 import { memberList } from "./members.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { allows, sameChoice, useModels } from "./models.ts";
 import type { ChatRoute } from "./Sidebar.tsx";
 import { useDraft, useMailbox } from "./state.tsx";
+import { StuckNotice } from "./StuckNotice.tsx";
 import { Working } from "./Working.tsx";
 
 type Props = {
@@ -45,6 +45,14 @@ function Existing(props: Props & { member: string }) {
   useEffect(() => {
     void preloadMarkdown();
   }, []);
+  useEffect(
+    () => () => {
+      if (mailbox.history.trim()) {
+        live.patch(mailbox.query, (last) => last && mailbox.history.snapshot(last.member));
+      }
+    },
+    [live, mailbox],
+  );
   useEffect(() => {
     if (!missing) return;
     if (thread.error?.code === "not_found") {
@@ -94,19 +102,139 @@ function refusedText(account?: Account) {
   return (account ? accountLabel(account) + ": " : "") + "The provider refused the account. Sign in to it again, then resume.";
 }
 
-/** Messages and composer. Without a mailbox, sending creates the member. */
+/** Messages and composer. Keeps composer state in RoomFooter so typing never re-renders Conversation. */
 function Room({ project, route, inert, openAccounts, mailbox, thread: { value: thread, error } }: Props & { mailbox?: Mailbox; thread: Snapshot<Thread> }) {
+  const live = useLiveStore();
+  const notify = useToast();
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const loadingOlderRef = useRef(false);
+  const mounted = useRef(true);
+  const [lastSent, setLastSent] = useState(0);
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const member = thread?.member;
+  const isNew = !mailbox;
+  const memberId = route.at === "member" ? route.member : project.manager;
+
+  const earlier = useCallback(async () => {
+    if (!mailbox || loadingOlderRef.current) return;
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    try {
+      const next = await mailbox.history.earlier();
+      if (mounted.current) live.edit(mailbox.query, () => next);
+    } catch (error) {
+      const code = error instanceof CallError ? error.code : undefined;
+      if (code === "not_found") {
+        live.refresh(memberList(project.id));
+        live.refresh(mailbox.query);
+      }
+      if (code !== "signed_out") {
+        notify(
+          explain(error, {
+            not_found: "This member no longer exists.",
+          }),
+          true,
+        );
+      }
+    } finally {
+      loadingOlderRef.current = false;
+      if (mounted.current) setLoadingOlder(false);
+    }
+  }, [live, mailbox, notify, project.id]);
+
+  /** Reports a message as read. Core hears it again only if it still calls the message unread. */
+  const read = useCallback(
+    (number: number) => {
+      if (!mailbox?.history.report(number)) return;
+      void (async () => {
+        try {
+          await call("PUT /v1/projects/{project}/members/{member}/read", { params: { project: project.id, member: memberId }, body: { number } });
+          const seen = (m: Member) => (m.unread <= number ? { ...m, unread: 0 } : m);
+          live.edit(memberList(project.id), (all) => all?.map((m) => (m.id === memberId ? seen(m) : m)));
+        } catch {
+          setTimeout(() => {
+            mailbox.history.reportFailed(number);
+            live.edit(mailbox.query, (last) => last && { ...last, unread: 0 }); // This also reads again.
+          }, 5000);
+        }
+      })();
+    },
+    [live, mailbox, memberId, project.id],
+  );
+
+  return (
+    <section className="project-chat" aria-label={route.at === "manager" ? "Manager" : "Member"} inert={inert}>
+      {thread?.messages.length ? (
+        <Conversation
+          project={project.id}
+          role={thread.member.role}
+          messages={thread.messages}
+          unread={thread.unread}
+          lastSent={lastSent}
+          read={read}
+          earlier={thread.older ? earlier : undefined}
+          loadingOlder={loadingOlder}
+        />
+      ) : (
+        <div className="project-chat-welcome">
+          {(isNew || member) && (
+            <>
+              <span className="welcome-mark">
+                <img src={mark} width="44" height="44" alt="" />
+              </span>
+              <h1>
+                {isNew ? "New member in " + project.name : member?.role === "member" ? member.name : "Start your work in " + project.name}
+              </h1>
+            </>
+          )}
+        </div>
+      )}
+      <RoomFooter
+        project={project}
+        route={route}
+        mailbox={mailbox}
+        member={member}
+        error={error}
+        openAccounts={openAccounts}
+        onSent={setLastSent}
+      />
+    </section>
+  );
+}
+
+/** Composer, model picker, status notices, and draft state, isolated from Conversation renders. */
+function RoomFooter({
+  project,
+  route,
+  mailbox,
+  member,
+  error,
+  openAccounts,
+  onSent,
+}: {
+  project: Project;
+  route: ChatRoute;
+  mailbox?: Mailbox;
+  member?: Member;
+  error?: CallError;
+  openAccounts: () => void;
+  onSent: (number: number) => void;
+}) {
   const live = useLiveStore();
   const notify = useToast();
   const input = useRef<HTMLTextAreaElement>(null);
   const [pickerOpen, showPicker] = useState(false);
   const [resuming, setResuming] = useState(false);
-  const [loadingOlder, setLoadingOlder] = useState(false);
-  const [lastSent, setLastSent] = useState(0);
   const { value: members } = useLive(memberList(project.id));
   const models = useModels(project.id);
 
-  const member = thread?.member;
   const isNew = !mailbox;
   const params = { project: project.id, member: route.at === "member" ? route.member : project.manager };
   const [draft, update] = useDraft(project.id, isNew ? "new" : params.member);
@@ -179,23 +307,27 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
     const sent = () => update({ text: "", files: [], choice: undefined, before: undefined, sending: false, attempt: undefined });
     try {
       for (const file of files.slice(attachments.length)) {
-        const { id } = await call("POST /v1/projects/{project}/attachments", {
-          params,
+        const uploaded = await call("POST /v1/projects/{project}/attachments", {
+          params: { project: project.id },
           query: { name: file.name },
           body: file,
           timeout: 180_000,
         });
-        attachments.push(id);
+        attachments.push(uploaded.id);
       }
-      if (!mailbox || !member) {
-        const created = await call("POST /v1/projects/{project}/members", { params, key, body: { content, attachments, choice } });
+      if (isNew) {
+        const created = await call("POST /v1/projects/{project}/members", {
+          params: { project: project.id },
+          key,
+          body: { choice, content, attachments },
+        });
         sent();
         live.edit(memberList(project.id), (all) => {
-          if (!all || all.some(({ id }) => id === created.id)) return all;
-          return [...all.filter(({ role }) => role === "manager"), created, ...all.filter(({ role }) => role !== "manager")];
+          const rest = all?.filter(({ id }) => id !== created.id) ?? [];
+          return rest[0]?.role === "manager" ? [rest[0], created, ...rest.slice(1)] : [created, ...rest];
         });
         replaceRoute({ at: "member", project: project.id, member: created.id }, route);
-      } else {
+      } else if (mailbox && member) {
         const change = draft.before && draft.choice && { before: draft.before, next: draft.choice };
         const message = await call("POST /v1/projects/{project}/members/{member}/messages", {
           params,
@@ -206,7 +338,7 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
         live.edit(mailbox.query, (last) =>
           mailbox.history.sent(message, { ...(last?.member ?? member), choice, busy: true, archived: false, stop: undefined }),
         );
-        setLastSent(message.number);
+        onSent(message.number);
       }
     } catch (error) {
       const code = error instanceof CallError ? error.code : undefined;
@@ -240,59 +372,8 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
     }
   }
 
-  async function earlier() {
-    if (!mailbox || loadingOlder) return;
-    setLoadingOlder(true);
-    try {
-      const thread = await mailbox.history.earlier();
-      live.edit(mailbox.query, () => thread);
-    } catch (error) {
-      failed(error);
-    } finally {
-      setLoadingOlder(false);
-    }
-  }
-
-  /** Reports a message as read. Core hears it again only if it still calls the message unread. */
-  async function read(number: number) {
-    if (!mailbox?.history.report(number)) return;
-    try {
-      await call("PUT /v1/projects/{project}/members/{member}/read", { params, body: { number } });
-      const seen = (member: Member) => (member.unread <= number ? { ...member, unread: 0 } : member);
-      live.edit(memberList(project.id), (all) => all?.map((member) => (member.id === params.member ? seen(member) : member)));
-    } catch {
-      setTimeout(() => {
-        mailbox.history.reportFailed(number);
-        live.edit(mailbox.query, (last) => last && { ...last, unread: 0 }); // This also reads again.
-      }, 5000);
-    }
-  }
-
   return (
-    <section className="project-chat" aria-label={route.at === "manager" ? "Manager" : "Member"} inert={inert}>
-      {thread?.messages.length ? (
-        <Conversation
-          project={project.id}
-          thread={thread}
-          lastSent={lastSent}
-          read={(number) => void read(number)}
-          earlier={thread.older ? earlier : undefined}
-          loadingOlder={loadingOlder}
-        />
-      ) : (
-        <div className="project-chat-welcome">
-          {(isNew || member) && (
-            <>
-              <span className="welcome-mark">
-                <img src={mark} width="44" height="44" alt="" />
-              </span>
-              <h1>
-                {isNew ? "New member in " + project.name : member?.role === "member" ? member.name : "Start your work in " + project.name}
-              </h1>
-            </>
-          )}
-        </div>
-      )}
+    <>
       {/* Its room is always there, so nothing moves. It changes too often to be read out each time. */}
       {!isNew && (
         <div className="chat-now" role="status" aria-live="off">
@@ -368,6 +449,6 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
           />
         }
       />
-    </section>
+    </>
   );
 }

@@ -90,6 +90,13 @@ export class Live {
     entry.stale = false;
   }
 
+  /** Updates a cached snapshot in place without triggering a read. */
+  patch<T>(query: Query<T>, change: (value: T | undefined) => T | undefined) {
+    const entry = this.#entries.get(query.key);
+    if (!entry || entry.snapshot.value === undefined) return;
+    this.#show(entry, { ...entry.snapshot, value: change(entry.snapshot.value as T) });
+  }
+
   /** Shows the result of a change at once. Reads that began earlier are ignored. */
   edit<T>(query: Query<T>, change: (value: T | undefined) => T | undefined) {
     const entry = this.#entry(query);

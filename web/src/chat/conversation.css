@@ -2,7 +2,7 @@
   /* The chat can be narrow in a wide window, so messages size to it. */
   container: conversation / inline-size;
   flex: 1;
-  padding: 20px 34px 28px;
+  padding: 20px 34px 0;
   outline: none;
   /* The browser's own correction would jump ahead of the glide. */
   overflow-anchor: none;
@@ -14,11 +14,19 @@
 .conversation-column {
   display: flex;
   flex-direction: column;
-  gap: 32px;
+  gap: 4px;
   max-width: 672px;
   margin-inline: auto;
 }
-.conversation-column > article {
+/* Keeps .message-actions inside the paint box so content-visibility never clips it. */
+.message-entry {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 28px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+}
+.message-entry > article {
   position: relative;
   animation: ade-fade var(--panel) var(--smooth) backwards;
 }
@@ -98,7 +106,7 @@ article:hover > .message-actions,
     opacity: 1;
   }
   .conversation-column {
-    gap: 48px;
+    gap: 20px;
   }
 }
 .chat-earlier,
@@ -106,6 +114,9 @@ article:hover > .message-actions,
   color: var(--secondary);
   font-size: 13px;
   margin: 0 auto;
+}
+.chat-earlier {
+  margin-bottom: 28px;
 }
 .chat-earlier:hover,
 .chat-problem button {
