@@ -160,6 +160,9 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode le
 		if state != Attached && !(state == SettingUp && (mode == setupLog || mode == networkSource || key != "" && key == attempt)) {
 			return problem.Unavailable.Errorf("Machine is not ready")
 		}
+		if reason := explain(s.fault(l.host)); reason != "" {
+			return problem.Unavailable.Errorf("Machine is not answering. %s", reason)
+		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if l.token != "" && (s.life == nil || s.life.Err() != nil) {
