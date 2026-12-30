@@ -27,6 +27,7 @@ const (
 	ProviderUnavailable    Problem = "provider_unavailable"
 	HandoffUnsupported     Problem = "handoff_unsupported"
 	LimitReached           Problem = "limit_reached"
+	ImagesUnavailable      Problem = "images_unavailable" // The stored images are not the ones that arrived.
 )
 
 func problemOf(err error) Problem {
@@ -37,6 +38,8 @@ func problemOf(err error) Problem {
 		return AuthenticationRequired
 	case errors.Is(err, provider.ErrModel), errors.Is(err, provider.ErrUnsupported):
 		return ModelUnavailable
+	case errors.Is(err, errImages):
+		return ImagesUnavailable
 	case errors.Is(err, errHandoff):
 		return HandoffUnsupported
 	case errors.Is(err, ErrUnsettled), errors.Is(err, provider.ErrSessionLost):

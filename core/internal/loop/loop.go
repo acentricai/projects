@@ -55,6 +55,7 @@ var (
 	ErrUnsettled = errors.New("a turn is not settled")
 
 	errChanged = errors.New("the agent changed before the turn was sent") // Look again.
+	errImages  = errors.New("the stored images of an input are not the ones that arrived")
 	errHandoff = errors.New("continuing with another account, model or tools is not supported yet")
 )
 

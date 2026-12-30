@@ -8,7 +8,6 @@ import (
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/fault"
-	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 )
@@ -39,7 +38,7 @@ func (s *Service) drive(ctx context.Context, a admission, p plan, slot *slot) er
 		return err
 	}
 	fault.Point("loop/begin/after-save")
-	d := driver{s: s, slot: slot, turn: p.turn, saved: a.choice, session: p.session, calls: map[string]*call{}, returned: map[string]Evidence{}}
+	d := newDriver(s, slot, p.turn, a.choice, p.session)
 	s.setPhase(slot, Inference)
 	result := make(chan error, 1)
 	go func() {
@@ -95,10 +94,16 @@ type driver struct {
 	closed  bool // The provider takes no more input. Only used by steer.
 
 	mu        sync.Mutex
+	last      uint64              // The sequence of the last event. An earlier one is a repetition.
+	seen      map[string]bool     // The IDs of all calls so far. None can be used again.
 	calls     map[string]*call    // Stored and without a stored result.
 	returned  map[string]Evidence // Results that the provider has not confirmed yet.
 	steered   batch               // On its way until it is recorded or refused.
 	releasing bool                // A direct input waits behind the open tools.
+}
+
+func newDriver(s *Service, slot *slot, t turn, saved accounts.Choice, session provider.Session) *driver {
+	return &driver{s: s, slot: slot, turn: t, saved: saved, session: session, seen: map[string]bool{}, calls: map[string]*call{}, returned: map[string]Evidence{}}
 }
 
 type call struct {
@@ -110,23 +115,31 @@ func (d *driver) event(ctx context.Context, e provider.Event) error {
 	if e.RunID != string(d.turn.run) {
 		return ErrConflict
 	}
+	asked, isCall := e.Item.(provider.ToolCall)
 	d.mu.Lock()
-	steered := d.steered
+	steered, repeated, reused := d.steered, e.Sequence <= d.last, isCall && d.seen[asked.ID]
 	d.mu.Unlock()
+	if reused && !repeated {
+		return ErrConflict // Before the tool can run a second time.
+	}
 	fault.Point("loop/event/before-save")
 	if err := d.s.save(ctx, func(tx *store.Tx) error { return record(tx, d.turn.Agent, e, steered) }); err != nil {
 		return err
 	}
 	fault.Point("loop/event/after-save")
+	if repeated {
+		return nil // Its effects have happened.
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	d.last = e.Sequence
 	switch item := e.Item.(type) {
 	case provider.ToolCall:
 		c := &call{release: make(chan struct{})}
 		if d.releasing {
 			close(c.release)
 		}
-		d.calls[item.ID] = c
+		d.calls[item.ID], d.seen[item.ID] = c, true
 		d.s.setPhase(d.slot, ToolsRunning)
 	case provider.ToolFinished:
 		delete(d.calls, item.CallID)
@@ -199,17 +212,22 @@ func (d *driver) steer(ctx context.Context) (again bool, err error) {
 	if d.closed {
 		return false, nil
 	}
-	var some, direct bool
-	if err := d.s.db.Read(ctx, func(tx *store.Tx) (err error) { some, direct, err = waiting(tx, d.turn.Agent); return err }); err != nil || !some {
+	// All decisions are about this message. What arrives from now on wakes us again.
+	var b batch
+	err = d.s.db.Read(ctx, func(tx *store.Tx) (err error) { b, err = load(tx, d.turn.Agent, false); return err })
+	if errors.Is(err, errImages) {
+		return false, nil // The next turn reports it. This one can go on.
+	}
+	if err != nil || b.empty() {
 		return false, err
 	}
 	d.mu.Lock()
 	underway, busy := !d.steered.empty(), len(d.calls) > 0
-	if underway && direct {
+	if underway && b.direct {
 		d.release()
 	}
 	d.mu.Unlock()
-	if underway || busy && !direct {
+	if underway || busy && !b.direct {
 		return false, nil // The recorded message, the result of the tool or a direct input wakes us.
 	}
 	st, err := d.session.Status(ctx)
@@ -220,14 +238,10 @@ func (d *driver) steer(ctx context.Context) (again bool, err error) {
 		return false, err
 	case st.RunRef == nil || st.RunRef.RunID != string(d.turn.run) || st.RunRef.SessionID != d.turn.session:
 		return true, nil
-	case !direct && (st.PendingToolCalls > 0 || st.State == provider.SessionWaitingForTools):
+	case !b.direct && (st.PendingToolCalls > 0 || st.State == provider.SessionWaitingForTools):
 		return true, nil
 	}
 	ref := *st.RunRef
-	var b batch
-	if err := d.s.db.Read(ctx, func(tx *store.Tx) (err error) { b, err = load(tx, d.turn.Agent, false); return err }); err != nil || b.empty() {
-		return false, err
-	}
 	err = d.s.db.Write(ctx, func(tx *store.Tx) error { return bindSteer(tx, d.turn, d.saved, ref, b) })
 	if errors.Is(err, errChanged) {
 		return false, nil // For the next turn.
@@ -247,7 +261,7 @@ func (d *driver) steer(ctx context.Context) (again bool, err error) {
 	switch receipt.State {
 	case provider.SteerPending, provider.SteerAccepted, provider.SteerRecorded:
 		d.mu.Lock()
-		if direct && !d.steered.empty() {
+		if b.direct && !d.steered.empty() {
 			d.release()
 		}
 		d.mu.Unlock()
@@ -271,10 +285,4 @@ func (d *driver) steer(ctx context.Context) (again bool, err error) {
 		return false, nil
 	}
 	return false, errors.Join(provider.ErrSteerUncertain, err)
-}
-
-// waiting says whether an agent has inputs without a turn, and a direct one.
-func waiting(tx *store.Tx, a id.Agent) (some, direct bool, err error) {
-	err = tx.QueryRow(`SELECT count(*)>0, coalesce(max(json_extract(body, '$.delivery')='direct'), 0) FROM inputs WHERE agent=? AND run IS NULL`, a).Scan(&some, &direct)
-	return some, direct, err
 }

@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -434,7 +435,8 @@ func TestCommitBeatsCancel(t *testing.T) {
 	equal(t, "states", states(w.inputs(a)), Delivered)
 }
 
-// A provider that asks for a tool without a stored call, or twice, is broken.
+// A provider that asks for a tool without a stored call, or twice, is broken. It may
+// repeat an event if the answer was lost. That does not allow the call again.
 func TestToolNeedsStoredCall(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -444,17 +446,161 @@ func TestToolNeedsStoredCall(t *testing.T) {
 	w.send(a, "one", team.Direct)
 	x, _, err := w.begin(a, "run")
 	check(t, err)
-	d := driver{s: w.loop, slot: &slot{wake: make(chan struct{}, 1)}, turn: x, calls: map[string]*call{}, returned: map[string]Evidence{}}
+	d := newDriver(w.loop, &slot{wake: make(chan struct{}, 1)}, x, w.choice(), nil)
 	c := provider.ToolCall{ID: "c", Name: "test", Arguments: json.RawMessage("{}")}
+	event := func(sequence uint64, item provider.Item) error {
+		return d.event(ctx, provider.Event{RunID: "run", Sequence: sequence, Item: item})
+	}
 	_, err = d.tool(ctx, c)
 	want(t, err, provider.ErrProtocol)
-	want(t, d.event(t.Context(), provider.Event{RunID: "other", Sequence: 1, Item: c}), ErrConflict)
-	check(t, d.event(t.Context(), provider.Event{RunID: "run", Sequence: 1, Item: c}))
+	want(t, d.event(ctx, provider.Event{RunID: "other", Sequence: 1, Item: c}), ErrConflict)
+	check(t, event(1, c))
+	check(t, event(1, c))
 	go func() { close((<-w.tools.(gates)).done) }()
-	_, err = d.tool(ctx, c)
+	result, err := d.tool(ctx, c)
 	check(t, err)
-	_, err = d.tool(ctx, c)
-	want(t, err, provider.ErrProtocol)
+	refused := func(when string) {
+		t.Helper()
+		if _, err := d.tool(ctx, c); !errors.Is(err, provider.ErrProtocol) {
+			t.Fatal("the tool ran again", when, err)
+		}
+	}
+	refused("without an event")
+	check(t, event(1, c))
+	refused("after the event was repeated")
+	want(t, event(2, c), ErrConflict)
+	refused("after its ID was used again")
+	check(t, event(2, provider.ToolFinished{CallID: "c", Result: result}))
+	check(t, event(1, c))
+	refused("after its result")
+	want(t, event(3, c), ErrConflict)
+	refused("after its result, with its ID used again")
+	if n := len(w.transcript(a)); n != 3 {
+		t.Fatal("stored", n)
+	}
+}
+
+// The answer to a recorded steer was lost, and the next one is on its way when the
+// provider repeats the event.
+func TestRepeatedSteerEvent(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.send(a, "one", team.Direct)
+	x, _, err := w.begin(a, "run")
+	check(t, err)
+	d := newDriver(w.loop, &slot{wake: make(chan struct{}, 1)}, x, w.choice(), nil)
+	steer := func(key string) provider.SteerMessage {
+		t.Helper()
+		w.send(a, key, team.Direct)
+		b, err := w.steer(x, "attempt")
+		check(t, err)
+		d.steered = b
+		return provider.SteerMessage{MessageID: key, Text: b.text}
+	}
+	event := func(sequence uint64, item provider.Item) {
+		t.Helper()
+		check(t, d.event(t.Context(), provider.Event{RunID: "run", Sequence: sequence, Item: item}))
+	}
+	two := steer("two")
+	event(1, two)
+	three := steer("three")
+	event(1, two)
+	event(2, three)
+}
+
+// A direct input arrives between the look at the queue and the steer. Whether the
+// tools must stop waiting depends on what was sent, not on an earlier look.
+func TestDirectJoinsNotice(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.send(a, "start", team.Direct)
+	x := receive(t, w.turns)
+	asked, answer := make(chan struct{}), make(chan struct{})
+	w.asked.Store(&question{asked, answer})
+	w.send(a, "notice", team.Notice)
+	receive(t, asked)
+	w.send(a, "direct", team.Direct)
+	close(answer)
+	first := receive(t, x.Steers)
+	receive(t, called(t, w, x, "one").release)
+	x.Record(first)
+	if first.MessageID != "notice" {
+		t.Fatal(first)
+	}
+	if !strings.Contains(first.Text, "input direct") {
+		x.Record(receive(t, x.Steers))
+	}
+	x.Finish("done")
+	w.settled(a)
+}
+
+// The direct input does not fit into the next message. Until it is its turn, the
+// notices before it are still only notices, and wait for the tool.
+func TestDirectBehindFullBatch(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.send(a, "start", team.Direct)
+	x := receive(t, w.turns)
+	tool := called(t, w, x, "one")
+	full := message("full", team.Notice)
+	for range maxImages {
+		full.Images = append(full.Images, provider.Image{MIMEType: "image/png", Data: []byte("x")})
+	}
+	direct := message("direct", team.Direct)
+	direct.Images = full.Images[:1]
+	w.write(func(tx *store.Tx) error {
+		return errors.Join(w.loop.Enqueue(tx, a.Agent, full), w.loop.Enqueue(tx, a.Agent, direct))
+	})
+	quiet(t, "notices interrupted a tool", x.Steers)
+	quiet(t, "notices released a tool", tool.release)
+	close(tool.done)
+	x.Record(receive(t, x.Steers))
+	x.Record(receive(t, x.Steers))
+	x.Finish("done")
+	w.settled(a)
+}
+
+// Stored images that are not the ones that arrived are never sent. They do not
+// disturb a running turn, and a fresh one says what is wrong.
+func TestDamagedImages(t *testing.T) {
+	for what, damage := range map[string]string{
+		"other bytes": `[{"MIMEType":"image/png","Data":"eA=="}]`,
+		"no image":    `[]`,
+		"nonsense":    `nonsense`,
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newWorld(t, nil)
+			a := w.member()
+			w.start()
+			w.send(a, "start", team.Direct)
+			x := receive(t, w.turns)
+			bad := message("bad", team.Direct)
+			bad.Images = []provider.Image{{MIMEType: "image/png", Data: []byte("good")}}
+			w.write(func(tx *store.Tx) error {
+				if err := w.loop.Enqueue(tx, a.Agent, message("before", team.Direct)); err != nil {
+					return err
+				}
+				if err := w.loop.Enqueue(tx, a.Agent, bad); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE inputs SET images=? WHERE key='bad'`, []byte(damage))
+				return err
+			})
+			before := receive(t, x.Steers)
+			if strings.Contains(before.Text, "input bad") || len(before.Images) != 0 {
+				t.Fatal(before)
+			}
+			x.Record(before)
+			quiet(t, "sent damaged images", x.Steers)
+			quiet(t, "damaged images ended a turn", x.Done())
+			x.Finish("done")
+			w.stopped(a, ImagesUnavailable)
+			quiet(t, "started a turn with damaged images", w.turns)
+			equal(t, "states", states(w.inputs(a)), Delivered, Delivered, Waiting)
+		})
+	}
 }
 
 // A member works while a turn runs. A crash ends the work, and recovery is none.

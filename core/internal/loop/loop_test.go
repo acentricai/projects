@@ -48,7 +48,11 @@ type process struct {
 	busy     atomic.Int32 // So many leases fail before anything is sent.
 	refusal  atomic.Pointer[provider.LimitError]
 	unsteady atomic.Pointer[provider.SteerReceipt]
+	asked    atomic.Pointer[question]
 }
+
+// question holds the next answer about the status of a session.
+type question struct{ asked, answer chan struct{} }
 
 func check(t *testing.T, err error) {
 	t.Helper()
@@ -182,6 +186,14 @@ func (c conversation) Run(ctx context.Context, r provider.RunRequest, h provider
 		return provider.Result{}, limit
 	}
 	return c.Session.Run(ctx, r, h)
+}
+
+func (c conversation) Status(ctx context.Context) (provider.SessionStatus, error) {
+	if q := c.p.asked.Swap(nil); q != nil {
+		close(q.asked)
+		<-q.answer
+	}
+	return c.Session.Status(ctx)
 }
 
 func (c conversation) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
