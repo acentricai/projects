@@ -13,17 +13,24 @@ type Props = {
   onChange: (machine?: MemberMachine) => void;
 };
 
+function offline({ since }: MemberMachine) {
+  if (!since) return "is offline";
+  const at = new Date(since);
+  const today = at.toDateString() === new Date().toDateString();
+  return "has been offline since " + at.toLocaleString([], today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" });
+}
+
 /**
  * Says that the setup of the Machine failed, and starts it again. Or that the Machine
- * hangs, and restarts it after a question. Or that the owner's own computer is offline.
+ * hangs, and restarts it after a question. Or that the Machine is offline.
  * Other states are no fault: a sandbox sleeps when nobody needs it.
  */
 export function MachineNotice({ project, member, machine, onChange }: Props) {
   const notify = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  // A computer connects again by itself after a restart of Core.
-  const away = useLasting(machine.state === "offline" && !machine.restartable, 5000);
+  // A computer connects again by itself after a restart of Core. A sandbox needs time to wake.
+  const away = useLasting(machine.state === "offline" && !machine.idle, machine.restartable ? 60_000 : 5000);
   const pending = useRef<{ request: string; key: string }>(undefined);
   // The next failure is a new request, also if the answer to the last one was lost.
   useEffect(() => {
@@ -87,7 +94,7 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
   if (away)
     return (
       <div className="chat-problem flex" role="status">
-        {machine.reason || "The computer is offline. You can still send messages."}
+        {machine.reason || `The ${machine.restartable ? "Machine" : "computer"} ${offline(machine)}. You can still send messages.`}
       </div>
     );
   if (machine.state === "restarting")
