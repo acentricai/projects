@@ -15,11 +15,14 @@ var Schema = store.Schema{Module: "events", Files: files}
 
 // Log writes both records and wakes their readers.
 type Log struct {
-	mu   sync.Mutex
-	next chan struct{}
+	mu    sync.Mutex
+	next  chan struct{}
+	hints hints
 }
 
-func New() *Log { return &Log{next: make(chan struct{})} }
+func New() *Log {
+	return &Log{next: make(chan struct{}), hints: hints{listeners: map[*Hints]struct{}{}, recent: map[Change]bool{}}}
+}
 
 // Next returns a channel that closes after the next commit with something new.
 // Get it before reading, so that nothing falls in between.

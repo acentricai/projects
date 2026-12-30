@@ -33,7 +33,7 @@ func readTurn(tx *store.Tx, run id.Run) (turn, error) {
 // recover looks at the session of an uncertain turn. This also works if the agent
 // is paused or may no longer use the model, because nothing here can run a model
 // or a tool.
-func (s *Service) recover(ctx context.Context, run id.Run) error {
+func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 	var t turn
 	// Serialize with CheckDeleting. A stale scan can take the slot after a
 	// deletion checks it; under the writer it then finds no turn to recover.
@@ -43,6 +43,7 @@ func (s *Service) recover(ctx context.Context, run id.Run) error {
 		}
 		return err
 	}
+	s.show(slot, t.Subject)
 	probe, cancel := context.WithTimeout(ctx, probeTime)
 	defer cancel()
 	failure := s.accounts.WithRecovery(probe, t.choice.Account, t.session, func(ctx context.Context, session accounts.Repair) error {
