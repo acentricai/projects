@@ -109,7 +109,7 @@ type automationRun struct {
 	Finished time.Time       `json:"finished_at,omitzero"`
 	Message  string          `json:"message,omitempty"`
 	LogPath  string          `json:"log_path,omitempty"`
-	Data     json.RawMessage `json:"data,omitempty"`
+	Data     json.RawMessage `json:"data,omitzero"`
 }
 
 func runView(f automations.Firing) automationRun {

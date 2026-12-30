@@ -2,6 +2,7 @@ package tools
 
 import (
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -97,6 +98,32 @@ func TestAutomationTriggerCLI(t *testing.T) {
 	detail := call(nil, "history", nil, d.ID, "r1").(automationRun)
 	if detail.Member != string(mgr.Member) || string(detail.Data) != "1" {
 		t.Fatal("missing data")
+	}
+	// Empty JSON values are still data. Only a summary omits the field.
+	data := func(v any) string {
+		t.Helper()
+		r, err := jsonResult(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var row map[string]json.RawMessage
+		if err := json.Unmarshal(r.Stdout, &row); err != nil {
+			t.Fatal(err)
+		}
+		return string(row["data"])
+	}
+	if data(short) != "" || data(hist.Runs[0]) != "" {
+		t.Fatal("summary contains run data")
+	}
+	for _, payload := range []string{`{}`, `[]`, `""`, `null`} {
+		var stdin []byte
+		if payload != `{}` {
+			stdin = []byte(payload)
+		} // No input defaults to {}.
+		run := call(nil, "run", stdin, d.ID).(automationRun)
+		if got := data(call(nil, "history", nil, d.ID, run.ID)); got != payload {
+			t.Errorf("got data %q, want %q", got, payload)
+		}
 	}
 	call(nil, "disable", nil, d.ID)
 	call(nil, "delete", nil, d.ID)
