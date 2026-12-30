@@ -1,5 +1,7 @@
-import { createContext, useCallback, useContext, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Choice } from "../api/generated.ts";
+import { useLive } from "../api/useLive.ts";
+import { projectList } from "../data/projects.ts";
 import { openMailbox, type Mailbox } from "./history.ts";
 
 /** What the person has not sent yet. A reload loses it. */
@@ -32,6 +34,12 @@ class ChatStore {
     for (const listener of this.#listeners) listener();
   }
 
+  /** Forgets what belongs to projects that are gone. */
+  keep(projects: string[]) {
+    for (const map of [this.#drafts, this.#mailboxes])
+      for (const key of map.keys()) if (!projects.includes(key.split("/")[0]!)) map.delete(key);
+  }
+
   mailbox(project: string, member: string) {
     const key = project + "/" + member;
     let mailbox = this.#mailboxes.get(key);
@@ -45,6 +53,10 @@ const Store = createContext<ChatStore | null>(null);
 /** Holds drafts and conversations. It stays while the person visits settings or creates a project. */
 export function ChatState({ children }: { children: ReactNode }) {
   const [store] = useState(() => new ChatStore());
+  const { value: projects } = useLive(projectList);
+  useEffect(() => {
+    if (projects) store.keep(projects.map(({ id }) => id));
+  }, [store, projects]);
   return <Store.Provider value={store}>{children}</Store.Provider>;
 }
 
