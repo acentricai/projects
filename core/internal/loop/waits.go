@@ -257,7 +257,7 @@ func (s *Service) explain(ctx context.Context, a admission, failure error) error
 		return failure
 	}
 	l, err := s.accounts.PreviewLimits(ctx, a.choice.Account, a.grants, a.choice.Model)
-	if err != nil || l.Account != a.choice.Account {
+	if err != nil {
 		return failure
 	}
 	for _, x := range l.Windows {

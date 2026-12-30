@@ -584,4 +584,13 @@ func TestChoiceChanged(t *testing.T) {
 	if w.waiting(a) != (wait{}) || w.waiting(b).reason != Failure {
 		t.Fatal(w.waiting(a), w.waiting(b))
 	}
+	// This limit is over already, so nothing has to continue the agent.
+	w.write(func(tx *store.Tx) error {
+		return w.loop.hold(tx, a, w.choice(), &provider.LimitError{Kind: provider.RateLimit})
+	})
+	w.expire(a, time.Unix(0, 0))
+	w.write(func(tx *store.Tx) error { return w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}) })
+	if w.waiting(a) != (wait{}) {
+		t.Fatal(w.waiting(a))
+	}
 }
