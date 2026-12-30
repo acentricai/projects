@@ -37,12 +37,13 @@ type ManagedMachine struct {
 	stops   []m.CommandID
 	stopMu  sync.Mutex
 
-	mu       sync.Mutex
-	selected *Client
-	status   Status
-	changed  chan struct{}
-	refresh  chan struct{}
-	workers  sync.WaitGroup
+	installMu sync.Mutex
+	mu        sync.Mutex
+	selected  *Client
+	status    Status
+	changed   chan struct{}
+	refresh   chan struct{}
+	workers   sync.WaitGroup
 }
 
 var _ m.Machine = (*ManagedMachine)(nil)
@@ -134,19 +135,30 @@ func (h *ManagedMachine) install(c *Client) bool {
 	if c.Info().ID != h.id || c.session.Peer().ID != h.pin.ID || c.session.LocalPeerID() != h.local.Peer().ID {
 		return false
 	}
+	// The writer may ask for Status while holding a transaction. Serialize
+	// competing handoffs, but never take that writer lock under h.mu.
+	h.installMu.Lock()
+	defer h.installMu.Unlock()
+	if old := h.client(); old != nil && old.Info().Online {
+		return false
+	}
+	if h.ctx.Err() != nil || !c.Info().Online {
+		return false
+	}
+	info := c.Info()
+	previous := h.Status().Info
+	info.Online = previous.Online
+	var storageErr error
+	if info != previous {
+		storageErr = h.save(h.ctx, func(e *State) { e.Info = info })
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.ctx.Err() != nil || !c.Info().Online {
 		return false
 	}
-	if old := h.selected; old != nil && old.Info().Online {
-		return false
-	}
-
-	info := c.Info()
-	info.Online = h.status.Info.Online
-	if info != h.status.Info {
-		h.status.StorageError = h.save(h.ctx, func(e *State) { e.Info = info })
+	if info != previous {
+		h.status.StorageError = storageErr
 	}
 	h.selected = c
 	h.status.Info = c.Info()

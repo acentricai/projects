@@ -11,6 +11,7 @@ import (
 
 const (
 	ToolsPath = "/v1/tools"
+	Pong      = "pong\n"
 	MaxData   = 16 << 20
 	// Allow room for base64 encoding and the argument vector.
 	MaxWire = 24 << 20
