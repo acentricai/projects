@@ -170,3 +170,40 @@ func TestIdentityOnlyUpgrade(t *testing.T) {
 		}
 	}
 }
+
+func TestConnectionOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		g := service(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.Header.Get("Authorization") {
+			case "Bearer first":
+				fmt.Fprint(w, `{"id":42,"login":"first"}`)
+			case "Bearer second":
+				fmt.Fprint(w, `{"id":43,"login":"second"}`)
+			case "Bearer third":
+				fmt.Fprint(w, `{"id":44,"login":"third"}`)
+			default:
+				t.Error("unexpected authorization")
+			}
+		})
+		add := func(name string) string {
+			id, err := g.save(ctx, grant{Scope: "repo", AccessToken: name}, "")
+			must(t, err)
+			return id
+		}
+		first, second, third := add("first"), add("second"), add("third")
+		if add("first") != first {
+			t.Fatal("identity duplicated")
+		}
+		if err := g.Disconnect(ctx, first, third); err == nil {
+			t.Fatal("accepted stale successor")
+		}
+		if env, err := g.Environment(ctx); err != nil || env["GH_TOKEN"] != "first" {
+			t.Fatal("wrong account on tie", err)
+		}
+		must(t, g.Disconnect(ctx, first, second))
+		if env, err := g.Environment(ctx); err != nil || env["GH_TOKEN"] != "second" {
+			t.Fatal("disconnected credential still exported", err)
+		}
+	})
+}

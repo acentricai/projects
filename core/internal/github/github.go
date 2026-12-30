@@ -47,10 +47,11 @@ type Service struct {
 
 func New(ctx context.Context, db *store.DB, log *events.Log, at Endpoints) *Service {
 	life, stop := context.WithCancel(ctx)
-	return &Service{db: db, log: log, renewing: make(chan struct{}, 1), at: at, life: life, stop: stop, http: &http.Client{
+	client := &http.Client{
 		Timeout:       15 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	}
+	return &Service{db: db, log: log, at: at, http: client, life: life, stop: stop, renewing: make(chan struct{}, 1)}
 }
 
 // Recover ends any grant whose single-use refresh was interrupted. Never
@@ -106,7 +107,7 @@ func (g *Service) AccessURL() string {
 // List returns all accounts in command preference order.
 func (g *Service) List(tx *store.Tx) ([]Account, error) {
 	rows, err := tx.Query(`SELECT id, login, repo_access=1 AND access_token!='', picture_version
- FROM github ORDER BY connected_at,rowid`)
+		FROM github ORDER BY connected_at,rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +140,9 @@ func (g *Service) Picture(ctx context.Context, version string) ([]byte, string, 
 func (g *Service) Disconnect(ctx context.Context, account, next string) error {
 	return g.db.Write(ctx, func(tx *store.Tx) error {
 		r, err := tx.Exec(`DELETE FROM github WHERE id=? AND (
- SELECT id FROM github WHERE id!=? AND repo_access=1 AND access_token!=''
- ORDER BY connected_at,rowid LIMIT 1)=?`, account, account, next)
+			SELECT id FROM github WHERE id!=? AND repo_access=1 AND access_token!=''
+			ORDER BY connected_at,rowid LIMIT 1
+		)=?`, account, account, next)
 		if err != nil {
 			return err
 		}

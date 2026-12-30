@@ -115,15 +115,17 @@ func (g *Service) token(ctx context.Context, id, rejected string) (string, error
 	}
 	ctx = context.WithoutCancel(ctx)
 	fault.Point("github/refresh/before-send")
-	var next grant
+	// An omitted scope keeps the original permissions. An explicit empty
+	// scope does not.
+	next := grant{Scope: "repo"}
 	err = g.post(ctx, "/login/oauth/access_token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}, &next)
 	fault.Point("github/refresh/after-send")
-	if err != nil || next.AccessToken == "" || next.Scope != "" && !validGrantScopes(next.Scope) {
+	if err != nil || next.AccessToken == "" || !validGrantScopes(next.Scope) {
 		return "", g.end(ctx, id, access)
 	}
 	err = g.db.Write(ctx, func(tx *store.Tx) error {
 		return updateCurrent(tx, `UPDATE github SET access_token=?, refresh_token=?, expires_at=?, refreshing=0
- WHERE id=? AND access_token=? AND refreshing=1`, next.AccessToken, next.RefreshToken, next.expiry(), id, access)
+			WHERE id=? AND access_token=? AND refreshing=1`, next.AccessToken, next.RefreshToken, next.expiry(), id, access)
 	})
 	if err != nil {
 		return "", err
@@ -177,16 +179,16 @@ func (g *Service) save(ctx context.Context, from grant, account string) (string,
 		var err error
 		if account != "" {
 			err = tx.QueryRow(`UPDATE github SET login=?, access_token=?, refresh_token=?, expires_at=?, repo_access=1, refreshing=0
- WHERE id=? AND user_id=? RETURNING id`, u.Login, from.AccessToken, from.RefreshToken, from.expiry(), account, u.ID).Scan(&id)
+				WHERE id=? AND user_id=? RETURNING id`, u.Login, from.AccessToken, from.RefreshToken, from.expiry(), account, u.ID).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errIdentity
 			}
 		} else {
 			err = tx.QueryRow(`INSERT INTO github (id, user_id, login, connected_at, access_token, refresh_token, expires_at, repo_access)
- VALUES (?,?,?,?,?,?,?,1)
- ON CONFLICT (user_id) DO UPDATE SET login=excluded.login, access_token=excluded.access_token,
- refresh_token=excluded.refresh_token, expires_at=excluded.expires_at, repo_access=1, refreshing=0
- RETURNING id`, newID(), u.ID, u.Login, time.Now().UnixMilli(), from.AccessToken, from.RefreshToken, from.expiry()).Scan(&id)
+				VALUES (?,?,?,?,?,?,?,1)
+				ON CONFLICT (user_id) DO UPDATE SET login=excluded.login, access_token=excluded.access_token,
+					refresh_token=excluded.refresh_token, expires_at=excluded.expires_at, repo_access=1, refreshing=0
+				RETURNING id`, newID(), u.ID, u.Login, time.Now().UnixMilli(), from.AccessToken, from.RefreshToken, from.expiry()).Scan(&id)
 		}
 		if err != nil {
 			return err

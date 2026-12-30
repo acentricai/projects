@@ -94,7 +94,10 @@ func (g *Service) Start(ctx context.Context, label, account string) error {
 		return problem.Conflict.Errorf("a GitHub sign-in is already in progress")
 	}
 	life, cancel := context.WithCancel(g.life)
-	a := &signIn{label: label, cancel: cancel, done: make(chan struct{}), view: Login{ID: newID(), Account: account, Status: "starting"}}
+	a := &signIn{
+		label: label, cancel: cancel, done: make(chan struct{}),
+		view: Login{ID: newID(), Account: account, Status: "starting"},
+	}
 	g.latest = a
 	g.tasks.Go(func() {
 		defer close(a.done)
@@ -154,7 +157,8 @@ func (g *Service) signIn(ctx context.Context, a *signIn) error {
 	if err := g.post(ctx, "/login/device/code", url.Values{"scope": {scopes}}, &device); err != nil {
 		return err
 	}
-	if device.Code == "" || device.UserCode == "" || device.VerificationURI != "https://github.com/login/device" || device.ExpiresIn <= 0 || device.ExpiresIn > 3600 {
+	if device.Code == "" || device.UserCode == "" || device.VerificationURI != "https://github.com/login/device" ||
+		device.ExpiresIn <= 0 || device.ExpiresIn > 3600 {
 		return errors.New("invalid GitHub device challenge")
 	}
 	life, cancel := context.WithTimeout(ctx, time.Duration(device.ExpiresIn)*time.Second)
