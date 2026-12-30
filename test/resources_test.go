@@ -1,12 +1,17 @@
 package test
 
 import (
+	"bufio"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -105,5 +110,63 @@ func TestResourceCLI(t *testing.T) {
 	l.waitFor(t, path, "committed", "revoke-passed")
 	if calls.Load() != 1 {
 		t.Error("wrong call count")
+	}
+}
+
+// The standalone loopback example and Core share no wire definitions.
+func TestResourceURL(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	binary := filepath.Join(l.dir, "example")
+	check(t, exec.CommandContext(t.Context(), "go", "build", "-o", binary, "../dev/resource").Run())
+	token := rand.Text()
+	example := exec.CommandContext(t.Context(), binary, "-port=0")
+	example.Env = []string{"RESOURCE_TOKEN=" + token}
+	stdout, err := example.StdoutPipe()
+	check(t, err)
+	check(t, example.Start())
+	t.Cleanup(func() {
+		if example.ProcessState == nil {
+			example.Process.Kill()
+			example.Wait()
+		}
+	})
+	address, err := bufio.NewReader(stdout).ReadString('\n')
+	check(t, err)
+	l.script(t, `[]`)
+	path := l.create(t, l.attach(t, l.install(t)))
+	project, _, _ := strings.Cut(path, "/members/")
+	r := api.CreateResource{Name: "sample", URL: "http://" + strings.TrimSpace(address), BearerToken: token}
+	var row api.Resource
+	check(t, l.request(t, "POST", project+"/resources", "register", r, &row))
+	item := project + "/resources/" + string(row.ID)
+	l.crash(t)
+	l.script(t, `[]`)
+	var detail api.ResourceDetail
+	check(t, l.request(t, "GET", item, "", nil, &detail))
+	if len(detail.Tools) != 2 || !detail.Resource.HasBearerToken || detail.Manager != (api.ResourceRights{}) {
+		t.Fatal("wrong saved registration")
+	}
+	var who api.ResourceResult
+	check(t, l.request(t, "POST", item+"/call", "owner", api.ResourceCall{Tool: "whoami"}, &who))
+	var caller map[string]string
+	if who.Stdout == nil || json.Unmarshal([]byte(*who.Stdout), &caller) != nil || caller["role"] != "human" || caller["project_id"] == "" || len(caller) != 2 {
+		t.Fatal("wrong owner identity")
+	}
+	binaryInput := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\xff\x00\x01\x02", 65536)))
+	var copy api.ResourceResult
+	check(t, l.request(t, "POST", item+"/call", "copy", api.ResourceCall{Tool: "copy", StdinBase64: &binaryInput}, &copy))
+	if copy.ExitCode != 0 || copy.StdoutBase64 != binaryInput {
+		t.Fatal("binary stream changed")
+	}
+	check(t, example.Process.Kill())
+	_ = example.Wait()
+	if l.request(t, "POST", item+"/refresh", "", api.ResourceRevision{Revision: row.Revision}, nil) == nil {
+		t.Fatal("refresh while offline")
+	}
+	var tools []api.ResourceTool
+	check(t, l.request(t, "GET", item+"/tools?revision=1", "", nil, &tools))
+	if len(tools) != 2 {
+		t.Fatal("lost cached help")
 	}
 }
