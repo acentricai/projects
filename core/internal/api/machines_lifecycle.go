@@ -18,8 +18,11 @@ func machineView(st machines.Status) api.MachineStatus {
 	if st.Size != "" {
 		out.Provider = "boat"
 		out.Capabilities = append(out.Capabilities, "delete_environment", "auto_wake")
+		if st.State == machines.Attached {
+			out.Capabilities = append(out.Capabilities, "restart")
+		}
 	}
-	if st.State == machines.Attached && st.Problem == "" {
+	if st.State == machines.Attached && (st.Ready || st.Problem == "") {
 		out.Capabilities = append(out.Capabilities, "commands", "files", "terminals", "ports")
 		if st.Networked {
 			out.Capabilities = append(out.Capabilities, "network")

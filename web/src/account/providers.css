@@ -1,0 +1,51 @@
+.profile-accounts .account-header[aria-expanded="true"] {
+  border-bottom: var(--stroke);
+}
+.provider-menu .sidebar-item {
+  height: 34px;
+  gap: 10px;
+}
+@container (width < 660px) {
+  .profile-accounts .account-count {
+    max-width: 30%;
+  }
+  .profile-accounts .settings-row:has(.token-setting) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .profile-accounts .settings-row .token-setting {
+    width: 100%;
+  }
+}
+@container (width < 490px) {
+  .profile-accounts .account-header {
+    gap: 8px;
+    padding-inline: 14px;
+  }
+  .profile-accounts .profile-actions > .flex {
+    flex-wrap: wrap;
+  }
+}
+.token-setting.ade-input:focus-within {
+  border-color: var(--ring);
+}
+.token-setting input {
+  outline: none;
+}
+.token-setting .muted {
+  font-size: 13px;
+}
+@container (width < 470px) {
+  .profile-accounts .account-count {
+    max-width: 100%;
+  }
+  .profile-accounts .account-header {
+    row-gap: 2px;
+  }
+}
+@container (width < 335px) {
+  .profile-accounts > .between {
+    flex-wrap: wrap;
+  }
+}
