@@ -15,20 +15,32 @@ import (
 // Assignment returns what an agent should use next, what its project allows, and
 // a number that changes with either. Compare the number again after slow work.
 func Assignment(tx *store.Tx, a id.Agent) (accounts.Choice, accounts.Grants, int64, error) {
-	var c accounts.Choice
-	var p id.Project
-	var revision int64
-	err := tx.QueryRow(`SELECT m.account, a.model, a.reasoning, a.persistent, m.project, a.revision + p.revision
+	c, p, revision, err := agentChoice(tx, a)
+	if err != nil {
+		return accounts.Choice{}, nil, 0, err
+	}
+	g, err := Grants(tx, p)
+	return c, g, revision, err
+}
+
+// AgentChoice returns what an agent should use next and its assignment revision,
+// without scanning or unmarshaling project grants.
+func AgentChoice(tx *store.Tx, a id.Agent) (accounts.Choice, int64, error) {
+	c, _, revision, err := agentChoice(tx, a)
+	return c, revision, err
+}
+
+func agentChoice(tx *store.Tx, a id.Agent) (c accounts.Choice, p id.Project, revision int64, err error) {
+	err = tx.QueryRow(`SELECT m.account, a.model, a.reasoning, a.persistent, m.project, a.revision + p.revision
  FROM agents a JOIN members m ON m.id = a.member JOIN projects p ON p.id = m.project WHERE a.id=?`, a).
 		Scan(&c.Account, &c.Model, &c.Reasoning, &c.Persistent, &p, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = problem.NotFound.Errorf("there is no such agent")
 	}
 	if err != nil {
-		return accounts.Choice{}, nil, 0, err
+		return accounts.Choice{}, "", 0, err
 	}
-	g, err := Grants(tx, p)
-	return c, g, revision, err
+	return c, p, revision, nil
 }
 
 // Grants returns the models that a project may use.

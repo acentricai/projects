@@ -89,19 +89,20 @@ func (m Mail) SendOwner(ctx context.Context, msg OwnerMessage) (sent messages.Me
 			if d.From, err = team.Resolve(tx, team.Owner(msg.Project)); err != nil {
 				return err
 			}
+			if err := d.Validate(); err != nil {
+				return err
+			}
+			var replay bool
+			if sent, replay, err = messages.Replay(tx, d); err != nil || replay {
+				return err
+			}
 			if plan.next != nil {
-				_, replay, err := messages.Sent(tx, d.From, d.Key)
-				if err != nil {
+				if err := m.move(tx, msg.To, plan); err != nil {
+					stale = errors.Is(err, team.ErrChanged)
 					return err
 				}
-				if !replay {
-					if err := m.move(tx, msg.To, plan); err != nil {
-						stale = errors.Is(err, team.ErrChanged)
-						return err
-					}
-				}
 			}
-			sent, err = m.Deliver(tx, d)
+			sent, err = m.deliver(tx, d, nil, true)
 			return err
 		})
 		if !stale {
@@ -236,6 +237,7 @@ func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject,
 		if err != nil {
 			return err
 		}
+		var routed *team.Recipient
 		if len(d.Attachments) > 0 {
 			if who.Agent != d.From.Agent || who.Machine != d.From.Machine {
 				return problem.Denied.Errorf("the sender has changed")
@@ -248,9 +250,10 @@ func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject,
 			if now.Agent != to.Agent || now.Delivery != to.Delivery {
 				return problem.Conflict.Errorf("the recipient has changed")
 			}
+			routed = &now
 		}
 		d.From = who
-		sent, err = m.Deliver(tx, d)
+		sent, err = m.deliver(tx, d, routed, false)
 		return err
 	})
 	return sent, err
@@ -267,20 +270,34 @@ func (m Mail) discard(ctx context.Context, f messages.Files) {
 // Deliver appends a message in tx. A direct message to an archived member reopens
 // it, but nothing reopens a subagent.
 func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) {
-	if _, replay, err := messages.Sent(tx, d.From, d.Key); err != nil {
-		return messages.Message{}, err
-	} else if !replay {
-		to, err := team.Route(tx, d.From, d.To)
-		if err != nil {
+	return m.deliver(tx, d, nil, false)
+}
+
+func (m Mail) deliver(tx *store.Tx, d messages.Draft, routed *team.Recipient, checked bool) (messages.Message, error) {
+	if !checked {
+		if err := d.Validate(); err != nil {
 			return messages.Message{}, err
 		}
-		if to.Archived && to.Delivery == team.Direct && (to.Role == team.Member || to.Role == team.Manager) {
-			if err := m.Reopen(tx, to.Subject); err != nil {
-				return messages.Message{}, err
-			}
+		if sent, replay, err := messages.Replay(tx, d); err != nil || replay {
+			return sent, err
 		}
 	}
-	return m.Messages.Append(tx, d)
+	var to team.Recipient
+	if routed != nil {
+		to = *routed
+	} else {
+		var err error
+		if to, err = team.Route(tx, d.From, d.To); err != nil {
+			return messages.Message{}, err
+		}
+	}
+	if to.Archived && to.Delivery == team.Direct && (to.Role == team.Member || to.Role == team.Manager) {
+		if err := m.Reopen(tx, to.Subject); err != nil {
+			return messages.Message{}, err
+		}
+		to.Archived = false
+	}
+	return m.Messages.AppendTo(tx, d, to)
 }
 
 // Reopen continues an archived member, or one subagent. A subagent that was archived

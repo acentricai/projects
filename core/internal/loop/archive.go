@@ -36,10 +36,17 @@ func (s *Service) compacted(ctx context.Context, run id.Run) error {
 
 // archiveCompacted asks for the archive after a turn that had a summary commits.
 func (s *Service) archiveCompacted(tx *store.Tx, run id.Run) error {
-	_, err := tx.Exec(`INSERT INTO archives(agent, through) SELECT e.agent, max(e.position) FROM transcript e JOIN boundaries b ON b.position=e.position WHERE e.run=? GROUP BY e.agent
+	res, err := tx.Exec(`INSERT INTO archives(agent, through) SELECT e.agent, max(e.position) FROM transcript e JOIN boundaries b ON b.position=e.position WHERE e.run=? GROUP BY e.agent
  ON CONFLICT(agent) DO UPDATE SET through=max(through, excluded.through)`, run)
-	tx.AfterCommit(func() { pulse(s.archives) })
-	return err
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n > 0 {
+		tx.AfterCommit(func() { pulse(s.archives) })
+	}
+	return nil
 }
 
 // archiveHistory writes the archive now. It does so even if it was written before,

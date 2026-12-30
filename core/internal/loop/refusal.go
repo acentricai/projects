@@ -16,7 +16,7 @@ import (
 // input, it remains pending until its turn commits, including across restart.
 func (s *Service) refusedInput(ctx context.Context, a admission, p plan, stored bool) error {
 	return s.save(ctx, func(tx *store.Tx) error {
-		if _, _, revision, err := team.Assignment(tx, a.Agent); err != nil || revision != a.revision {
+		if _, revision, err := team.AgentChoice(tx, a.Agent); err != nil || revision != a.revision {
 			return err
 		}
 		if stored {

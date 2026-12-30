@@ -252,7 +252,7 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 			}
 			return nil
 		}
-		if _, _, revision, err := team.Assignment(tx, a.Agent); err != nil || revision != a.revision {
+		if _, revision, err := team.AgentChoice(tx, a.Agent); err != nil || revision != a.revision {
 			return err
 		}
 		if paused, err := isPaused(tx, a.Agent); err != nil || paused {

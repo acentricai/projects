@@ -1,9 +1,7 @@
 package loop
 
 import (
-	"database/sql"
 	"encoding/json"
-	"errors"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -130,16 +128,23 @@ func (s *Service) Enqueue(tx *store.Tx, to id.Agent, in Input) error {
 	if err != nil {
 		return err
 	}
-	var old string
-	err = tx.QueryRow(`SELECT body FROM inputs WHERE agent=? AND key=?`, to, in.Key).Scan(&old)
-	switch {
-	case err == nil && old != string(body):
-		return problem.Conflict.Errorf("the input %s already exists with other contents", in.Key)
-	case err == nil || !errors.Is(err, sql.ErrNoRows):
+	res, err := tx.Exec(`INSERT INTO inputs(agent, key, body, images, at) VALUES(?, ?, ?, ?, ?) ON CONFLICT(agent, key) DO NOTHING`, to, in.Key, string(body), images, in.At.UnixMilli())
+	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO inputs(agent, key, body, images, at) VALUES(?, ?, ?, ?, ?)`, to, in.Key, string(body), images, in.At.UnixMilli()); err != nil {
+	n, err := res.RowsAffected()
+	if err != nil {
 		return err
+	}
+	if n == 0 {
+		var old string
+		if err := tx.QueryRow(`SELECT body FROM inputs WHERE agent=? AND key=?`, to, in.Key).Scan(&old); err != nil {
+			return err
+		}
+		if old != string(body) {
+			return problem.Conflict.Errorf("the input %s already exists with other contents", in.Key)
+		}
+		return nil
 	}
 	if in.Delivery == team.Direct {
 		if err := release(tx, to, false); err != nil {

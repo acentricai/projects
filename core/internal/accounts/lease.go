@@ -2,6 +2,7 @@ package accounts
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 
 	"github.com/acentricai/projects/core/internal/id"
@@ -174,14 +175,35 @@ func (l *lease) Open(ctx context.Context, id string) (provider.Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = l.s.db.Write(ctx, func(tx *store.Tx) error {
+	var needSettle bool
+	err = l.s.db.Read(ctx, func(tx *store.Tx) error {
 		if err := checkOwner(tx, k, l.owner, l.choice.Model); err != nil || h.settled {
 			return err
 		}
-		return settleUsage(tx, k, l.choice.Model, status)
+		var run string
+		err := tx.QueryRow(`SELECT run FROM usage WHERE account=? AND session=? AND completed_at IS NULL`, k.account, k.session).Scan(&run)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		needSettle = (status.LastCommitted != nil && status.LastCommitted.RunID == run) || status.State == provider.SessionIdle
+		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	if needSettle {
+		err = l.s.db.Write(ctx, func(tx *store.Tx) error {
+			if err := checkOwner(tx, k, l.owner, l.choice.Model); err != nil || h.settled {
+				return err
+			}
+			return settleUsage(tx, k, l.choice.Model, status)
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 	h.settled = true
 	if want := l.choice.settings(); status.State == provider.SessionIdle && c.Settings != want {
