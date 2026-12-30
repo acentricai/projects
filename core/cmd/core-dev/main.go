@@ -18,6 +18,7 @@ func main() {
 	var c app.Config
 	flag.StringVar(&c.State, "state", "", "private directory for the database and operator.sock")
 	flag.StringVar(&c.Client, "client", "", "path of the socket for Gateway")
+	flag.StringVar(&c.Inbound, "inbound", "", "loopback IP:port for incoming Machine connections")
 	stopAt := flag.String("stop-at", "", "kill Core when it reaches this crash point")
 	flag.Parse()
 	faulttest.StopAt(*stopAt)

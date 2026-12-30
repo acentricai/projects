@@ -1,25 +1,13 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { call } from "./api/client.ts";
-import type { Status } from "./api/generated.ts";
-
-function App() {
-  const [status, setStatus] = useState<Status>();
-  const [problem, setProblem] = useState("");
-  useEffect(() => {
-    call("GET /v1/status", {}).then(setStatus, (e: Error) => setProblem(e.message));
-  }, []);
-  if (problem) return <p>Core does not answer: {problem}</p>;
-  if (!status) return <p>Connecting…</p>;
-  return (
-    <p>
-      Core {status.version} runs since {new Date(status.started_at).toLocaleString()}.
-    </p>
-  );
-}
+import { App } from "./app/App.tsx";
+import { ToastProvider } from "./ui/index.ts";
+import "./ui/theme.ts";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ToastProvider>
+      <App />
+    </ToastProvider>
   </StrictMode>,
 );

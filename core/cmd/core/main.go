@@ -16,6 +16,7 @@ func main() {
 	var c app.Config
 	flag.StringVar(&c.State, "state", "", "private directory for the database and operator.sock")
 	flag.StringVar(&c.Client, "client", "", "path of the socket for Gateway")
+	flag.StringVar(&c.Inbound, "inbound", "", "loopback IP:port for incoming Machine connections")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

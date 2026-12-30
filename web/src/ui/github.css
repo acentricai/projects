@@ -1,0 +1,15 @@
+.github-picture {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--key);
+  overflow: hidden;
+}
+.github-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

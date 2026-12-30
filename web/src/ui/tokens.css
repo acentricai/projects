@@ -1,0 +1,80 @@
+:root {
+  --app: #0a0a0a;
+  --surface: #171717;
+  --card: #171717;
+  --rail: #0f0f10;
+  --active: #1f1f22;
+  --key: #262626;
+  --ink: #fafafa;
+  --subtle: #e5e5e5;
+  --secondary: #a3a3a3;
+  --muted: #8a8a8a;
+  --line: #ffffff1a;
+  --soft: #ffffff14;
+  --ring: #52525b;
+  --danger: #f87171;
+  --primary: var(--ink);
+  --on-primary: var(--app);
+  --info: #3b82f6;
+  --ok: #4ade80;
+  --sans: "Geist Variable", system-ui, sans-serif;
+  --mono: "Geist Mono Variable", ui-monospace, monospace;
+  --hair: 0.5px;
+  --stroke: var(--hair) solid var(--line);
+  --radius-xs: 4px;
+  --radius-control: 6px;
+  --radius-frame: 8px;
+  --radius-menu: 10px;
+  --radius-panel: 12px;
+  --control: 28px;
+  --input: 32px;
+  --toolbar: 44px;
+  --shadow-sm: 0 1px 2px #0000000d;
+  --shadow-menu: 0 20px 25px -5px #0000001a, 0 8px 10px -6px #0000001a;
+  --shadow-modal: 0 24px 80px -16px rgb(0 0 0/0.35);
+  --smooth: cubic-bezier(0.16, 1, 0.3, 1);
+  --out: cubic-bezier(0, 0, 0.2, 1);
+  --speed: 1;
+  --theme-duration: calc(400ms * var(--speed));
+  --theme-ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --fast: calc(150ms * var(--speed));
+  --base: calc(200ms * var(--speed));
+  --enter: calc(240ms * var(--speed));
+  --panel: calc(300ms * var(--speed));
+  --rise: calc(380ms * var(--speed));
+  --step: calc(40ms * var(--speed));
+  --ui: var(--base) var(--smooth);
+  --slide: var(--panel) var(--smooth);
+  color-scheme: dark;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
+  --app: #fff;
+  --surface: #f4f4f5;
+  --card: #fff;
+  --rail: #fafafa;
+  --active: #f0f0f1;
+  --key: #e5e7eb;
+  --ink: #09090b;
+  --secondary: #52525b;
+  --muted: #71717a;
+  --subtle: #3f3f46;
+  --line: #0000001a;
+  --ring: #a1a1aa;
+  --danger: #ef4444;
+  --soft: #0000000f;
+  --ok: #188652;
+}
+@media (max-resolution: 1.49dppx) {
+  :root {
+    --hair: 1px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) {
+    --speed: 0 !important;
+  }
+}
+:root[data-motion="reduce"] {
+  --speed: 0 !important;
+}

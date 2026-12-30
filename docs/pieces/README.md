@@ -29,7 +29,8 @@ Every part of the work has a file here: what it does, which paths belong to it, 
 | You add | Put it in |
 |---|---|
 | A route | `core/api/<module>.go` for the types and the route, one line in `core/api/routes.go`, the handler in `core/internal/api/<module>.go`. Then run `make types`. If browsers may call it, add it to `core/api/testdata/browser-routes.txt`. |
-| A table | `core/internal/<module>/schema/001.sql`. Until the first real installation we edit these files. Delete your development database (`make clean`) afterwards. |
+| Types for a route that others need before its handler | The same without the handler, and a line in `core/internal/api/planned.go`. The route answers `unavailable` until its handler exists. |
+| A table | `core/internal/<module>/schema/001.sql`. Until the first real installation we edit these files. Delete your development database (`make clean`) afterwards. For later changes, see "Schema files" in the architecture. |
 | An operation that changes several modules | `core/internal/workflows/<operation>.go` |
 | An error a caller can act on | `problem.NotFound.Errorf("there is no member %s", id)` |
 | A request that must not happen twice | `store.Replay` and `store.Save`, with the request key from the caller |

@@ -1,0 +1,127 @@
+import { PanelLeft } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { AccountSettings } from "../account/index.tsx";
+import { useLive } from "../api/useLive.ts";
+import { Chat, Sidebar } from "../chat/index.tsx";
+import { projectList } from "../data/projects.ts";
+import { Pane } from "../pane/index.tsx";
+import { ProjectSettings } from "../project/index.tsx";
+import { NewProject } from "../start/index.tsx";
+import { Button } from "../ui/index.ts";
+import "./frame.css";
+import { ProfileMenu } from "./ProfileMenu.tsx";
+import { ProjectMenu } from "./ProjectMenu.tsx";
+import { navigate, parseRoute, replaceRoute, usePath, type Route } from "./route.ts";
+import { currentProject, rememberProject, useRememberedProject } from "./selection.ts";
+import { SettingsTabs } from "./SettingsTabs.tsx";
+import { useLogout } from "./useLogout.ts";
+
+const narrow = window.matchMedia("(max-width: 700px)");
+
+/** The sidebar and the current screen beside it. */
+export function Frame({ onExit }: { onExit: () => void }) {
+  const path = usePath();
+  const route = parseRoute(path);
+  const remembered = useRememberedProject();
+  const { value: projects } = useLive(projectList);
+  const current = currentProject(projects ?? [], route, remembered);
+  // Without its project, the address of a member means nothing.
+  const lost = !!projects && ("project" in route ? route.project !== current?.id : path.startsWith("/projects/"));
+
+  useEffect(() => {
+    if (lost) replaceRoute({ at: "manager" });
+    else if (current && "project" in route && current.id !== remembered) rememberProject(current.id);
+  }, [lost, path, current?.id, remembered]);
+
+  const [mobile, setMobile] = useState(narrow.matches);
+  const [desktopOpen, setDesktopOpen] = useState(true);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const { leaving, leave } = useLogout(onExit);
+  const sidebarOpen = mobile ? drawerOpen : desktopOpen;
+  const toggle = useRef<HTMLButtonElement>(null);
+  const profile = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    function resize() {
+      setMobile(narrow.matches);
+      setDrawerOpen(false);
+    }
+    narrow.addEventListener("change", resize);
+    return () => narrow.removeEventListener("change", resize);
+  }, []);
+
+  function dismissDrawer() {
+    setDrawerOpen(false);
+    toggle.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (!drawerOpen || accountOpen) return;
+    function escape(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) dismissDrawer();
+    }
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [drawerOpen, accountOpen]);
+
+  function open(to: Route) {
+    navigate(to);
+    if (mobile) dismissDrawer();
+  }
+
+  function choose(id: string) {
+    rememberProject(id);
+    if ("project" in route && id !== current?.id) open({ at: "manager" });
+    else if (mobile) dismissDrawer();
+  }
+
+  if (route.at === "new-project") return <NewProject />;
+
+  const settings = route.at === "settings";
+  const blocked = drawerOpen || accountOpen;
+  return (
+    <div className="home" data-mobile={mobile || undefined} data-settings={settings || undefined}>
+      <aside id="sidebar" key={mobile ? "drawer" : "sidebar"} aria-label="Left sidebar" inert={!sidebarOpen}>
+        {projects && <ProjectMenu projects={projects} current={current} choose={choose} open={open} />}
+        {!settings && current && (
+          <Sidebar key={current.id} project={current} route={route} visible={sidebarOpen} open={open} />
+        )}
+        {settings && <SettingsTabs page={current && route.page} open={open} />}
+        <ProfileMenu ref={profile} openSettings={() => setAccountOpen(true)} leaving={leaving} leave={leave} />
+      </aside>
+      <main aria-label={settings ? "Project Settings" : "Workspace"}>
+        <div className="workspace-center">
+          <header className="workspace-header flex">
+            <Button
+              ref={toggle}
+              kind="ghost"
+              size="icon"
+              aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
+              aria-controls="sidebar"
+              aria-expanded={sidebarOpen}
+              onClick={() => (mobile ? setDrawerOpen(!drawerOpen) : setDesktopOpen(!desktopOpen))}
+            >
+              <PanelLeft aria-hidden="true" />
+            </Button>
+          </header>
+          {!settings && current && <Chat key={current.id + path} project={current} route={route} inert={blocked} />}
+        </div>
+        {route.at === "manager" && current && <Pane key={current.id} project={current} blocked={blocked} />}
+        {settings && current && (
+          <div key={current.id + route.page} className="settings-scroll" inert={drawerOpen}>
+            <ProjectSettings project={current} page={route.page} last={projects?.length === 1} />
+          </div>
+        )}
+        {drawerOpen && <div aria-hidden="true" className="sidebar-shade" onClick={dismissDrawer} />}
+      </main>
+      <AccountSettings
+        open={accountOpen}
+        onOpenChange={setAccountOpen}
+        onCloseFocus={() => (profile.current ?? toggle.current)?.focus({ preventScroll: true })}
+        signingOut={leaving}
+        signOut={leave}
+      />
+    </div>
+  );
+}

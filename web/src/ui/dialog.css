@@ -1,0 +1,30 @@
+.ade-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  background: #0008;
+  backdrop-filter: blur(4px);
+}
+.ade-dialog {
+  background: var(--app);
+  border: var(--stroke);
+  border-radius: 16px;
+  box-shadow: var(--shadow-modal);
+  padding: 20px;
+  width: min(410px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  outline: none;
+  font: 400 13px/20px var(--sans);
+  overflow-wrap: anywhere;
+}
+.ade-dialog h2 {
+  font: 500 15px/22px var(--sans);
+  margin: 0;
+}
+.ade-dialog footer {
+  margin-top: 20px;
+  justify-content: flex-end;
+}

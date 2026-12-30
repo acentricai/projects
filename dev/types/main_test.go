@@ -50,6 +50,7 @@ type Thing struct {
 	Members []id.Member `+"`json:\"members\"`"+`
 	Maybe []*int `+"`json:\"maybe\"`"+`
 	More map[string][]Color `+"`json:\"more\"`"+`
+	Even map[id.Account]map[string]Thing `+"`json:\"even\"`"+`
 	Data json.RawMessage `+"`json:\"data\"`"+`
 	Hidden string `+"`json:\"-\"`"+`
 }`)
@@ -72,6 +73,7 @@ export interface Thing {
   members: string[];
   maybe: (number | null)[];
   more: Record<string, Color[]>;
+  even: Record<string, Record<string, Thing>>;
   data: unknown;
 }
 

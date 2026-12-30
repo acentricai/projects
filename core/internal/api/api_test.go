@@ -214,7 +214,10 @@ func TestReply(t *testing.T) {
 }
 
 func TestObjectKinds(t *testing.T) {
-	for a, b := range map[events.Kind]api.ObjectKind{events.Account: api.ObjectAccount, events.Machine: api.ObjectMachine, events.Member: api.ObjectMember, events.Project: api.ObjectProject} {
+	for a, b := range map[events.Kind]api.ObjectKind{
+		events.Account: api.ObjectAccount, events.GitHub: api.ObjectGitHub, events.Machine: api.ObjectMachine,
+		events.Member: api.ObjectMember, events.Owner: api.ObjectOwner, events.Project: api.ObjectProject,
+	} {
 		if string(a) != string(b) {
 			t.Error(a, b)
 		}
@@ -265,7 +268,7 @@ func (s *stream) next(t *testing.T, into any) (name string) {
 func TestChanges(t *testing.T) {
 	db := storetest.Open(t, events.Schema)
 	log := events.New()
-	s, err := New(Status(api.Status{}), Changes(db, log))
+	s, err := build([]api.Route{{Method: "GET", Path: "/v1/changes", For: api.Browser, Events: api.Change{}}}, Changes(db, log))
 	check(t, err)
 	client, _ := start(t, s)
 	touch := func(ids ...string) {
