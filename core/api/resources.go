@@ -31,8 +31,8 @@ type Resource struct {
 	Name           string      `json:"name"`
 	Description    string      `json:"description"`
 	URL            string      `json:"url"`
-	HasBearerToken bool        `json:"hasBearerToken"`
-	ToolCount      int         `json:"toolCount"`
+	HasBearerToken bool        `json:"has_bearer_token"`
+	ToolCount      int         `json:"tool_count"`
 }
 
 type ResourceTool struct {
@@ -47,7 +47,7 @@ type CreateResource struct {
 	Name        string          `json:"name"`                  // Lowercase letter, then lowercase letters, digits or hyphens. Up to 64 bytes.
 	Description string          `json:"description,omitempty"` // Up to 4096 bytes.
 	URL         string          `json:"url"`                   // HTTPS or loopback HTTP. Up to 4096 bytes.
-	BearerToken string          `json:"bearerToken,omitempty"` // Write only. Up to 8192 bytes.
+	BearerToken string          `json:"bearer_token,omitempty"` // Write only. Up to 8192 bytes.
 	Manager     *ResourceRights `json:"manager,omitempty"`     // Neither right by default. Settings grants both.
 }
 
@@ -58,7 +58,7 @@ type EditResource struct {
 	Name        *string `json:"name,omitempty"`
 	Description *string `json:"description,omitempty"`
 	URL         *string `json:"url,omitempty"`
-	BearerToken *string `json:"bearerToken,omitempty"` // Omit to keep the token, empty to clear it.
+	BearerToken *string `json:"bearer_token,omitempty"` // Omit to keep the token, empty to clear it.
 }
 
 // A stale revision gives a conflict. Reload the resource list.
@@ -69,10 +69,10 @@ type ResourceRevision struct {
 type ResourceDetail struct {
 	Resource           Resource       `json:"resource"`
 	Tools              []ResourceTool `json:"tools"`
-	ManagedBy          string         `json:"managedBy"` // human or manager
+	ManagedBy          string         `json:"managed_by"` // human or manager
 	Manager            ResourceRights `json:"manager"`
 	Members            []id.Member    `json:"members"`
-	PendingRevocations int            `json:"pendingRevocations"`
+	PendingRevocations int            `json:"pending_revocations"`
 }
 
 type ResourceRights struct {
@@ -85,13 +85,13 @@ type ResourceCall struct {
 	Tool        string   `json:"tool"`
 	Args        []string `json:"args,omitempty"`
 	Stdin       *string  `json:"stdin,omitempty"`
-	StdinBase64 *string  `json:"stdinBase64,omitempty"`
+	StdinBase64 *string  `json:"stdin_base64,omitempty"`
 }
 
 type ResourceResult struct {
-	ExitCode     int     `json:"exitCode"`
+	ExitCode     int     `json:"exit_code"`
 	Stdout       *string `json:"stdout,omitempty"`
 	Stderr       *string `json:"stderr,omitempty"`
-	StdoutBase64 string  `json:"stdoutBase64,omitempty"`
-	StderrBase64 string  `json:"stderrBase64,omitempty"`
+	StdoutBase64 string  `json:"stdout_base64,omitempty"`
+	StderrBase64 string  `json:"stderr_base64,omitempty"`
 }

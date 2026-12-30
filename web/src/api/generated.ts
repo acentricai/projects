@@ -241,7 +241,7 @@ export interface CreateResource {
   /** HTTPS or loopback HTTP. Up to 4096 bytes. */
   url: string;
   /** Write only. Up to 8192 bytes. */
-  bearerToken?: string;
+  bearer_token?: string;
   /** Neither right by default. Settings grants both. */
   manager?: ResourceRights;
 }
@@ -300,7 +300,7 @@ export interface EditResource {
   description?: string;
   url?: string;
   /** Omit to keep the token, empty to clear it. */
-  bearerToken?: string;
+  bearer_token?: string;
 }
 
 /** Error is the body of every response that is not a success. */
@@ -677,8 +677,8 @@ export interface Resource {
   name: string;
   description: string;
   url: string;
-  hasBearerToken: boolean;
-  toolCount: number;
+  has_bearer_token: boolean;
+  tool_count: number;
 }
 
 /** Supply at most one stdin. An empty stream is different from no input. */
@@ -686,25 +686,25 @@ export interface ResourceCall {
   tool: string;
   args?: string[];
   stdin?: string;
-  stdinBase64?: string;
+  stdin_base64?: string;
 }
 
 export interface ResourceDetail {
   resource: Resource;
   tools: ResourceTool[];
   /** human or manager */
-  managedBy: string;
+  managed_by: string;
   manager: ResourceRights;
   members: string[];
-  pendingRevocations: number;
+  pending_revocations: number;
 }
 
 export interface ResourceResult {
-  exitCode: number;
+  exit_code: number;
   stdout?: string;
   stderr?: string;
-  stdoutBase64?: string;
-  stderrBase64?: string;
+  stdout_base64?: string;
+  stderr_base64?: string;
 }
 
 /** A stale revision gives a conflict. Reload the resource list. */
