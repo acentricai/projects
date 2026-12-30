@@ -60,6 +60,9 @@ func InspectToolResult(t *testing.T, open func() Provider, req adapter.Request, 
 		report.Items[3] != (provider.AssistantMessage{Text: "answer"}) {
 		t.Fatal("incorrect projection", report)
 	}
+	if !report.Ended {
+		t.Fatal("a turn that is over may still run", report)
+	}
 	again, err := p.InspectRecovery(ctx, req.SessionID)
 	if err != nil || !reflect.DeepEqual(report, again) {
 		t.Fatal("unstable reads", again, err)

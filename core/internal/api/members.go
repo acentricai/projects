@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -69,6 +70,14 @@ func Members(work workflows.Members) Handlers {
 	return Handlers{
 		"POST " + memberPath + "/pause":  control(work.Pause),
 		"POST " + memberPath + "/resume": control(work.Resume),
+		"POST " + memberPath + "/abandon": func(w http.ResponseWriter, r *http.Request) {
+			var in api.AbandonTurn
+			err := decode(w, r, &in)
+			if err == nil {
+				err = work.Abandon(r.Context(), target(r), in.Turn)
+			}
+			answer(w, r, err)
+		},
 		"DELETE " + memberPath: func(w http.ResponseWriter, r *http.Request) {
 			err := db.Write(r.Context(), func(tx *store.Tx) error {
 				if _, err := team.Resolve(tx, team.Owner(id.Project(r.PathValue("project")))); err != nil {
@@ -225,6 +234,18 @@ func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
 	if err != nil {
 		return nil, err
 	}
+	left, err := v.loop.StuckTurns(tx)
+	if err != nil {
+		return nil, err
+	}
+	stuck := map[id.Member][]api.StuckTurn{}
+	for _, t := range left {
+		s := api.StuckTurn{Turn: t.Run}
+		if t.Role == team.Subagent {
+			s.Subagent = cmp.Or(t.Name, string(t.Agent))
+		}
+		stuck[t.Member] = append(stuck[t.Member], s)
+	}
 	var out []api.Member
 	for _, who := range all {
 		saved, _, _, err := team.Assignment(tx, who.Agent)
@@ -232,7 +253,7 @@ func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
 			return nil, err
 		}
 		st := states[who.Agent]
-		m := api.Member{ID: who.Member, Role: api.MemberRole(who.Role), Name: who.Name, Archived: who.Archived, Choice: api.Choice{Account: saved.Account, Model: saved.Model, Reasoning: string(saved.Reasoning), Persistent: saved.Persistent}}
+		m := api.Member{ID: who.Member, Stuck: stuck[who.Member], Role: api.MemberRole(who.Role), Name: who.Name, Archived: who.Archived, Choice: api.Choice{Account: saved.Account, Model: saved.Model, Reasoning: string(saved.Reasoning), Persistent: saved.Persistent}}
 		if why := stopped(st); why != "" {
 			m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == "" || st.Waiting == loop.Ready}
 		}

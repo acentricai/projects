@@ -33,7 +33,8 @@ func (s *Service) transfer(ctx context.Context, a admission, p accounts.Sessions
 
 	var session, last string
 	err = s.db.Read(ctx, func(tx *store.Tx) error {
-		err := tx.QueryRow(`SELECT session, run FROM turns WHERE agent=? AND state IN ('committed', 'adopted') AND account=? AND model=? ORDER BY number DESC LIMIT 1`,
+		err := tx.QueryRow(`SELECT session, run FROM turns WHERE agent=? AND state IN ('committed', 'adopted') AND account=? AND model=?
+ AND session NOT IN (SELECT session FROM turns WHERE abandoned=1) ORDER BY number DESC LIMIT 1`,
 			a.Agent, out.turn.choice.Account, out.turn.choice.Model).Scan(&session, &last)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil

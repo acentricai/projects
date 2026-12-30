@@ -21,6 +21,7 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/network"
+	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -271,6 +272,40 @@ func TestOwnerMembers(t *testing.T) {
 	if now.Phase != "" || !now.PhaseSince.IsZero() {
 		t.Fatalf("the turn has ended, but the member still does something: %+v", now)
 	}
+
+	// Core cannot settle a turn, and the owner continues without it.
+	write(func(tx *store.Tx) error {
+		return engine.Enqueue(tx, manager.Agent, loop.Input{Key: "again", Kind: loop.KindSystem, Text: "show the phase", Delivery: team.Direct})
+	})
+	x = <-turns
+	x.Lose(provider.NativeRunUnknown, "")
+	one = path + "/" + string(manager.Member)
+	for deadline := time.Now().Add(10 * time.Second); len(now.Stuck) == 0; time.Sleep(time.Millisecond) {
+		now = api.Member{}
+		call(operator, "GET", one, "", nil, 200, &now)
+		if time.Now().After(deadline) {
+			t.Fatalf("%+v", now)
+		}
+	}
+	lost := api.AbandonTurn{Turn: id.Run(x.Request.RunID)}
+	if len(now.Stuck) != 1 || now.Stuck[0] != (api.StuckTurn{Turn: lost.Turn}) || now.Stop == nil || now.Stop.Reason != api.StopChecking || now.Phase != "" {
+		t.Fatalf("%+v", now)
+	}
+	call(operator, "GET", path+"/"+string(second.ID), "", nil, 200, &again)
+	if len(again.Stuck) != 0 {
+		t.Fatal("another member is stuck", again.Stuck)
+	}
+	call(client, "POST", one+"/abandon", "", api.AbandonTurn{Turn: "other"}, 404, nil)
+	call(client, "POST", path+"/"+string(second.ID)+"/abandon", "", lost, 404, nil)
+	for range 2 {
+		now = api.Member{}
+		call(client, "POST", one+"/abandon", "", lost, 200, &now)
+		// The delay after a failure stays, as for any other turn that is rolled back.
+		if len(now.Stuck) != 0 || now.Stop != nil && now.Stop.Reason != api.StopRetrying {
+			t.Fatalf("%+v %+v", now, now.Stop)
+		}
+	}
+	(<-turns).Finish("done")
 }
 
 func TestMemberPhase(t *testing.T) {

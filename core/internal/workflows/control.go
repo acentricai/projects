@@ -31,6 +31,22 @@ func (s Members) Resume(tx *store.Tx, who team.Subject) error {
 	return s.Loop.Resume(tx, who.Agent)
 }
 
+// Abandon continues an agent without a turn that Core cannot settle, see
+// loop.Service.Abandon. The turn is of the member that find returns or of one of its
+// subagents, or of the subagent that it returns.
+func (s Members) Abandon(ctx context.Context, find Who, run id.Run) error {
+	return s.Loop.Abandon(ctx, run, func(tx *store.Tx, of team.Subject) error {
+		who, err := find(tx)
+		if err != nil {
+			return err
+		}
+		if of.Project != who.Project || of.Member != who.Member || who.Role == team.Subagent && of.Agent != who.Agent {
+			return problem.NotFound.Errorf("there is no such turn")
+		}
+		return nil
+	})
+}
+
 // Delete removes a member for good, with its subagents, conversation, automations
 // and Machine. Its events stay. Only the owner can do this. Turns and exports
 // must finish first. Commands end with the sandbox, even if Core stops now.
