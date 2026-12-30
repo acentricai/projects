@@ -174,16 +174,28 @@ func (s *Service) pause(delay time.Duration) {
 	}
 }
 
-func requestStop(ctx context.Context, m link.Machine, native link.CommandID) {
+func requestStop(ctx context.Context, m link.Machine, native link.CommandID) error {
 	stop, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	_ = m.StopCommand(stop, native)
+	return m.StopCommand(stop, native)
 }
 
 // monitor never submits a script. A new supervisor may briefly have its
 // launch lock but no published record. Require repeated online misses
 // before declaring an unacknowledged execution lost.
 func (s *Service) monitor(c id.Command) {
+	// Register before reading the durable stop bit so Stop either wakes
+	// the old wait or finds us already observing its committed intent.
+	waiting, wake := context.WithCancel(s.ctx)
+	s.mu.Lock()
+	s.watching[c] = wake
+	s.mu.Unlock()
+	defer func() {
+		wake()
+		s.mu.Lock()
+		delete(s.watching, c)
+		s.mu.Unlock()
+	}()
 	var missing time.Time
 	delay := 100 * time.Millisecond
 	for s.ctx.Err() == nil {
@@ -203,11 +215,16 @@ func (s *Service) monitor(c id.Command) {
 			missing = time.Time{}
 		} else {
 			cmdID := st.Command.ID
-			if st.StopRequested {
-				requestStop(s.ctx, m, cmdID)
-			}
-			ctx, cancel := context.WithTimeout(s.ctx, 15*time.Second)
 			wait := 10 * time.Second
+			if st.StopRequested {
+				waiting = s.ctx // Only the wait before a stop is interruptible by Stop.
+				// A reconnect between StopCommand and WaitCommand can turn a
+				// failed stop into a full long poll of a still-running process.
+				if requestStop(s.ctx, m, cmdID) != nil {
+					wait = time.Second
+				}
+			}
+			ctx, cancel := context.WithTimeout(waiting, 15*time.Second)
 			if st.Command.State == Dispatching {
 				wait = 0
 			}
@@ -215,6 +232,9 @@ func (s *Service) monitor(c id.Command) {
 			cmd, err := m.WaitCommand(ctx, cmdID, wait)
 			fault.Point("commands/observe/after-wait")
 			cancel()
+			if err != nil && waiting.Err() != nil {
+				continue
+			}
 			if err == nil && cmd.ID == cmdID && cmd.Validate() == nil {
 				missing = time.Time{}
 				delay = 100 * time.Millisecond
