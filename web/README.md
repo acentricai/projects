@@ -11,26 +11,25 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 
 ## Where code goes
 
-| Directory | What is in it | Piece |
-|---|---|---|
-| `src/chat/` | Members in the sidebar, conversations, composer, model picker | `web-chat` |
-| `src/start/` | Setup and "Create project". `useCreation.ts` explains how the first project is created only once. | `web-start` |
-| `src/account/` | Account settings, devices, the sign-in screens and the form for the Boat key | `web-account` |
-| `src/project/` | The four pages of project settings | `web-project` |
-| `src/pane/` | Terminal and browser beside the Manager | `web-pane` |
-| `src/app/` | Pairing or product, the frame, the menus, addresses, the current project | `web-base` |
-| `src/pair/` | The pairing screen | `web-base` |
-| `src/api/` | Calls, the change stream, the session | `web-base` |
-| `src/data/` | Queries that several pieces show: projects and the owner | `web-base` |
-| `src/ui/` | Components and styles that several pieces use | `web-base` |
+| Directory | What is in it |
+|---|---|
+| `src/chat/` | Members in the sidebar, conversations, composer, model picker |
+| `src/start/` | Setup and "Create project". `useCreation.ts` explains how the first project is created only once. |
+| `src/account/` | Account settings, devices, the sign-in screens and the form for the Boat key |
+| `src/project/` | The four pages of project settings |
+| `src/pane/` | Terminal and browser beside the Manager |
+| `src/app/` | Pairing or product, the frame, the menus, addresses, the current project |
+| `src/pair/` | The pairing screen |
+| `src/api/` | Calls, the change stream, the session |
+| `src/data/` | Queries that several areas show: projects and the owner |
+| `src/ui/` | Components and styles that several areas use |
 
-**Each piece has one door, its `index.tsx`.** The frame already renders what it exports, with the props that the piece needs. Replace the placeholder and keep the exports, and no piece has to edit the frame. Everything else in the directory is private.
+**`chat`, `start`, `account`, `project` and `pane` are areas with one door each, their `index.tsx`.** The frame renders what it exports. Everything else in the directory is private.
 
-- A piece imports only `api/`, `data/`, `ui/`, `app/route.ts` and `app/selection.ts`. `start/` may also use `account/` (sign-in), `project/` (access to models) and `chat/` (model picker), because creating a project shows the same controls. `src/pieces.test.ts` checks this.
-- Styles that only one piece uses go into its own directory, with class names that say so.
-- Browser tests of a piece are `*.journey.ts` files in its directory. They add what they need from Core with `fake.routes`, in a file of its own beside `journeys/fake.ts`. `journeys/chat.ts` has members and models. `withAccounts` in `journeys/accounts.ts` adds accounts with their models, GitHub, Boat, own computers and the creation of projects. The devices and pairing keys of Gateway are in `journeys/fake.ts`. Other pieces can use all of them.
+- An area imports only `api/`, `data/`, `ui/`, `app/route.ts` and `app/selection.ts`. `start/` may also use `account/` (sign-in), `project/` (access to models) and `chat/` (model picker), because creating a project shows the same controls. `src/areas.test.ts` checks this.
+- Styles that only one area uses go into its own directory, with class names that say so.
+- Browser tests of an area are `*.journey.ts` files in its directory. They add what they need from Core with `fake.routes`, in a file of its own beside `journeys/fake.ts`. `journeys/chat.ts` has members and models. `withAccounts` in `journeys/accounts.ts` adds accounts with their models, GitHub, Boat, own computers and the creation of projects. The devices and pairing keys of Gateway are in `journeys/fake.ts`. All areas can use them.
 - A `*.system.ts` file tests what a fake cannot show. `startReal` in `journeys/real.ts` starts the real programs with a script for the models. Prefer a journey, because it is faster.
-- The libraries of the old client are all in `package.json` already, such as xterm, cmdk and react-markdown.
 
 ## Showing data
 
@@ -44,7 +43,7 @@ const members = (project: string): Query<Member[]> => ({
 const { value, error } = useLive(members(project.id));
 ```
 
-`useLive` reads it, shares it with everyone who uses the same key, and reads again when a change arrives. **No screen needs its own polling, and no screen may rely on one event arriving.** Everything on screen is also read again on every new connection, on focus, when the page becomes visible, and every minute. `useLiveAll` does the same for a list of queries, such as one per account. After a failure the old value stays, `error` is set, and the next try follows after 3 seconds.
+`useLive` reads it, shares it with everyone who uses the same key, and reads again when a change arrives. **No screen needs its own polling, and no screen may rely on one event arriving.** Everything on screen is also read again on every new connection, on focus, when the page becomes visible, and every minute. `useLiveAll` does the same for a list of queries, such as one per account. A query that many changes hit, such as the list of members, can set `coalesce` to read at most once in that many milliseconds. After a failure the old value stays, `error` is set, and the next try follows after 3 seconds.
 
 After saving a change, call `live.edit(query, …)` from `useLiveStore()` to show the result at once. A read that began earlier cannot undo it. For objects with a `revision`, `useEdits` in `data/use-edits.ts` does that: it sends one edit after the other and shows the current object after a conflict.
 

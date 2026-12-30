@@ -475,14 +475,23 @@ test("leaves a person alone who scrolls up while the conversation glides to its 
     await p.waitForTimeout(700);
     // The browser scrolls smoothly for a key, and what the glide still moved shifts its target a little.
     await p.waitForFunction(() => document.querySelector(".conversation")!.scrollTop < 200, undefined, { timeout: 5000 });
-    await conversation(p).evaluate((el) => (el.scrollTop = el.scrollHeight));
-    await p.waitForTimeout(100);
+    // Until the browser's own scrolling is over, it would go on after this.
+    await conversation(p).evaluate(async (el) => {
+      for (let still = 0, last = -1; still < 10; last = el.scrollTop) {
+        await new Promise(requestAnimationFrame);
+        still = el.scrollTop === last ? still + 1 : 0;
+      }
+      el.scrollTop = el.scrollHeight;
+    });
+    await p.locator('.conversation[data-bottom="false"]').waitFor(); // The chat has noticed.
   }
   // At the end it follows again.
   chat.write(chat.manager(), "The last one");
   await p.getByText("The last one").waitFor();
-  await p.waitForTimeout(700);
-  assert.ok((await end()) < 2);
+  await p.waitForFunction(() => {
+    const el = document.querySelector(".conversation")!;
+    return el.scrollHeight - el.clientHeight - el.scrollTop < 2;
+  });
 });
 
 test("shows replies as Markdown and never loads something from elsewhere", async () => {

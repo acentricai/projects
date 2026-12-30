@@ -92,12 +92,14 @@ export function useFollow(
     },
     handlers: {
       onWheel: stop,
+      onKeyDown: stop, // A smooth scroll starts too slowly to be noticed below.
       onTouchMove: stop,
       onScroll: ({ currentTarget: el }: UIEvent<HTMLElement>) => {
         if (frame.current) return;
+        // The event can come after more has arrived, so only a move up means leaving.
+        if (el.scrollHeight - el.clientHeight - el.scrollTop < 24) following.current = true;
+        else if (el.scrollTop < seen.current - 1) following.current = false;
         seen.current = el.scrollTop;
-        following.current =
-          el.scrollHeight - el.clientHeight - el.scrollTop < 24;
       },
     },
   };

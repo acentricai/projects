@@ -276,7 +276,7 @@ func TestRequestsFromElsewhere(t *testing.T) {
 	send(403, "GET", "Sec-Fetch-Site", "cross-site", "Sec-Fetch-Dest", "document")
 	send(403, "GET", "Sec-Fetch-Site", "surprise", "Sec-Fetch-Dest", "iframe")
 
-	// The real names. After a rename the old code looked for "Service-Member".
+	// The real names.
 	send(403, "GET", "Service-Worker", "script", "Sec-Fetch-Site", "same-origin")
 	send(403, "GET", "Sec-Fetch-Dest", "serviceworker", "Sec-Fetch-Site", "same-origin")
 	send(200, "GET", "Sec-Fetch-Dest", "worker", "Sec-Fetch-Site", "same-origin")

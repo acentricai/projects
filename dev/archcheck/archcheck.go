@@ -239,7 +239,7 @@ func tablesInText(text string) []string {
 	return tablesIn(capitals, text)
 }
 
-// tablesIn returns the names that a piece of SQL uses as tables. They are not
+// tablesIn returns the names that some SQL uses as tables. They are not
 // always tables, because it does not understand SQL.
 func tablesIn(pattern *regexp.Regexp, text string) (names []string) {
 	for _, m := range pattern.FindAllStringSubmatch(comments.ReplaceAllString(text, ""), -1) {
