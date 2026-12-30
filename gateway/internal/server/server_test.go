@@ -235,10 +235,23 @@ func TestBrowserBoundary(t *testing.T) {
 }
 
 func TestWebClient(t *testing.T) {
+	const policy = "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'%s; frame-src https:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+	for at, previews := range map[string]string{
+		origin:                      " https://*.preview.projects.example.test",
+		"https://example.test:8443": " https://*.preview.example.test:8443",
+		"https://192.0.2.1":         "", // An address has no subdomains.
+		"http://localhost:5191":     "",
+		"http://127.0.0.1:5191":     "",
+	} {
+		got := call(t, testServer(t, at, noCore), nil, "GET", "/", "", "200").Header().Get("Content-Security-Policy")
+		if got != fmt.Sprintf(policy, previews) {
+			t.Error(at, got)
+		}
+	}
 	s := testServer(t, origin, noCore)
 	for _, path := range []string{"/", "/pair", "/new", "/projects/pr-1/members/mb-2", "/projects/pr-1/members/new", "/settings", "/settings/accounts", "/settings/machines", "/settings/resources"} {
 		w := call(t, s, nil, "GET", path, "", "200")
-		if h := w.Header(); !strings.Contains(w.Body.String(), "Projects") || h.Get("Cache-Control") != "no-store" || h.Get("Content-Security-Policy") != pagePolicy ||
+		if h := w.Header(); !strings.Contains(w.Body.String(), "Projects") || h.Get("Cache-Control") != "no-store" ||
 			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {
 			t.Fatal(path, w.Header(), w.Body)
 		}
