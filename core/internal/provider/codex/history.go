@@ -7,30 +7,7 @@ import (
 	"strconv"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
-
-// Restore seeds a new durable thread with trusted, application-saved text
-// and settled tool calls. Use the same configuration as Run with empty Input.
-// No inference or tool execution occurs. The next Run supplies new input.
-func (p *Provider) Restore(ctx context.Context, config provider.Request, history []provider.Item) error {
-	if config.Handoff != nil || len(config.Images) > 0 {
-		return provider.ErrInvalidRequest
-	}
-	if len(config.Layout) > 0 || config.Input != "" {
-		return errors.New("codex: restore requires empty input")
-	}
-	if _, err := turn.ValidateTools(config.Tools); err != nil {
-		return err
-	}
-	items, err := encodeHistory(history)
-	if err != nil {
-		return err
-	}
-	return p.withSession(ctx, config, nil, func(ctx context.Context, s *session, _ *binding) (provider.Result, error) {
-		return provider.Result{}, s.inject(ctx, items)
-	})
-}
 
 func (s *session) inject(ctx context.Context, items any) error {
 	return s.srv.call(ctx, "thread/inject_items", obj{"threadId": s.id, "items": items}, nil)

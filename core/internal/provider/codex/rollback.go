@@ -3,8 +3,6 @@ package codex
 import (
 	"context"
 	"errors"
-
-	"github.com/acentricai/projects/core/internal/provider"
 )
 
 // A pending attempt can add at most one native turn. The checkpoint must
@@ -23,15 +21,8 @@ func (b binding) canFork(turns []savedTurn) bool {
 
 // Rollback publishes a verified, durable fork through the last committed
 // turn. The original thread is never truncated or resumed by this method.
-func (p *Provider) Rollback(ctx context.Context, account, id string) error {
-	if account != p.account {
-		return provider.ErrInvalidRequest
-	}
+func (p *Provider) Rollback(ctx context.Context, id string) error {
 	return p.withPending(ctx, id, func(ctx context.Context, key string, s *session, b binding) error {
-		if b.Compaction != nil {
-			b.ClearPending()
-			return p.profile.record(key, b)
-		}
 		if b.FirstRun {
 			return p.profile.replace(key, nil)
 		}
@@ -52,7 +43,7 @@ func (p *Provider) Rollback(ctx context.Context, account, id string) error {
 			return ErrSessionLost
 		}
 		s.discard = true
-		if err := p.fork(ctx, s, b); err != nil {
+		if err := p.forkConfigured(ctx, s, b, nil); err != nil {
 			return err
 		}
 		b.Thread = s.id
@@ -62,23 +53,18 @@ func (p *Provider) Rollback(ctx context.Context, account, id string) error {
 	})
 }
 
-func (p *Provider) fork(ctx context.Context, s *session, b binding) error {
-	return p.forkConfigured(ctx, s, b, nil)
-}
-
 func (p *Provider) forkConfigured(ctx context.Context, s *session, b binding, overrides obj) error {
 	var fork threadResponse
 	params := obj{
 		"threadId": b.Thread, "lastTurnId": b.LastTurn, "excludeTurns": true, "ephemeral": false,
 		"model": b.Model, "modelProvider": p.modelProvider, "cwd": p.profile.work,
-		"approvalPolicy": "never", "sandbox": "read-only", "config": threadConfig(b.AutoCompactAt),
+		"approvalPolicy": "never", "sandbox": "read-only", "config": p.threadConfig(b.AutoCompactAt),
 	}
 	if overrides != nil {
 		for _, k := range []string{"config", "baseInstructions", "developerInstructions"} {
 			params[k] = overrides[k]
 		}
 	}
-	p.restrict(params)
 	err := s.srv.call(ctx, "thread/fork", params, &fork)
 	if err != nil {
 		return errors.Join(ErrSessionLost, err)

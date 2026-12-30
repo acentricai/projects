@@ -18,8 +18,8 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
+	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 )
 
 type wireTool struct {

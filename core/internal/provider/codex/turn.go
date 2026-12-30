@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/contextusage"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
@@ -104,7 +105,7 @@ type reply struct {
 	err    error
 }
 
-func (p *Provider) runTurn(parent context.Context, s *session, r provider.Request, binding *binding, b *turn.Bridge) (result provider.Result, err error) {
+func (p *Provider) runTurn(parent context.Context, s *session, r adapter.Request, binding *binding, b *turn.Bridge) (result provider.Result, err error) {
 	ctx, cancel := context.WithCancel(parent)
 	// Cancel a waiting event handler even if the reader dies while this
 	// goroutine is inside the application.
@@ -144,24 +145,19 @@ func (p *Provider) runTurn(parent context.Context, s *session, r provider.Reques
 			s.total = total
 		}
 	}()
-	params := obj{"threadId": s.id, "clientUserMessageId": binding.PromptID, "input": userInput(r.Input, r.Images, r.Layout)}
-	if r.ConfigRevision != 0 {
-		// Effort sticks to warm threads. Always send the explicit baseline.
-		for _, m := range executionModels {
-			if m.name == r.Model {
-				params["effort"] = m.effort
-				break
-			}
+	// Every run asks for standard speed. An account default must not change it.
+	params := obj{"threadId": s.id, "clientUserMessageId": binding.PromptID, "input": userInput(r.Input, r.Images, r.Layout), "serviceTierForTurn": "default"}
+	// Effort sticks to warm threads. Always send the explicit baseline.
+	for _, m := range executionModels {
+		if m.name == r.Model {
+			params["effort"] = m.effort
+			break
 		}
-		if r.Settings.Persistent {
-			params["effort"] = "persistent"
-		} else if r.Settings.Reasoning != "" {
-			params["effort"] = r.Settings.Reasoning
-		}
-		params["serviceTierForTurn"] = "default"
-		if r.Settings.Speed == provider.SpeedFast {
-			params["serviceTierForTurn"] = "priority"
-		}
+	}
+	if r.Settings.Persistent {
+		params["effort"] = "persistent"
+	} else if r.Settings.Reasoning != "" {
+		params["effort"] = r.Settings.Reasoning
 	}
 	err = s.srv.call(ctx, "turn/start", params, &start)
 	if err != nil {
@@ -216,9 +212,7 @@ func (p *Provider) runTurn(parent context.Context, s *session, r provider.Reques
 				return result, ErrProtocol
 			}
 			if packet.Method == "thread/settings/updated" {
-				// The thread tier is sticky metadata, not serviceTierForTurn.
-				// Only effort is confirmed by this notification.
-				if r.ConfigRevision != 0 && e.ThreadSettings.Model == r.Model {
+				if e.ThreadSettings.Model == r.Model {
 					result.EffectiveSettings = effortReceipt(e.ThreadSettings.Effort)
 				}
 				continue
@@ -246,7 +240,7 @@ func (p *Provider) runTurn(parent context.Context, s *session, r provider.Reques
 					stage = provider.CompactionCompleted
 					result.Context = nil
 				}
-				if err := b.Compaction(ctx, provider.CompactionUpdate{Trigger: provider.CompactionAutomatic, Stage: stage}); err != nil {
+				if err := b.Compaction(ctx, provider.CompactionUpdate{Stage: stage}); err != nil {
 					return result, err
 				}
 				continue

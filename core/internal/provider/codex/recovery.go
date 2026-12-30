@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/media"
 	"github.com/acentricai/projects/core/internal/provider/internal/recovery"
@@ -43,10 +44,6 @@ func (p *Provider) InspectRecovery(ctx context.Context, id string) (provider.Rec
 
 func (srv *server) inspect(ctx context.Context, b binding) (provider.RecoveryReport, string, error) {
 	report := recovery.New(b.Record)
-	if b.Compaction != nil {
-		return report, "", nil
-	}
-	report.CanRestore = true
 	report.CanRollback = b.FirstRun
 	if b.ReturnSource != "" {
 		err := srv.verifyTail(ctx, b.ReturnSource, b.LastTurn)
@@ -79,11 +76,8 @@ func (srv *server) inspect(ctx context.Context, b binding) (provider.RecoveryRep
 	return report, last, ctx.Err()
 }
 
-func (p *Provider) Adopt(ctx context.Context, account, id string, ack provider.Adoption) (provider.Result, error) {
+func (p *Provider) Adopt(ctx context.Context, id string, ack provider.Adoption) (provider.Result, error) {
 	var result provider.Result
-	if account != p.account {
-		return result, provider.ErrInvalidRequest
-	}
 	err := p.withPending(ctx, id, func(ctx context.Context, key string, s *session, b binding) error {
 		report, last, err := s.srv.inspect(ctx, b)
 		if err != nil {
@@ -116,7 +110,7 @@ func (p *Provider) Adopt(ctx context.Context, account, id string, ack provider.A
 }
 
 func (p *Provider) withPending(ctx context.Context, id string, fn func(context.Context, string, *session, binding) error) error {
-	ctx, release, err := p.runtime.Begin(ctx, provider.Request{SessionID: id}, nil)
+	ctx, release, err := p.runtime.Begin(ctx, adapter.Request{SessionID: id}, nil)
 	if err != nil {
 		return err
 	}
@@ -129,7 +123,7 @@ func (p *Provider) withPending(ctx context.Context, id string, fn func(context.C
 	if !b.Pending {
 		return provider.ErrNoRecoveryRequired
 	}
-	p.runtime.Previous(id, b.LastCommitted, b.LastCompaction)
+	p.runtime.Previous(id, b.LastCommitted)
 	s, err := p.checkout(ctx, key)
 	if err != nil {
 		return err

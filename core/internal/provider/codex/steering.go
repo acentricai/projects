@@ -13,8 +13,6 @@ import (
 	"github.com/acentricai/projects/core/internal/provider/internal/steering"
 )
 
-var _ provider.Steering = (*Provider)(nil)
-
 func (p *Provider) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
 	return p.runtime.Steer(ctx, r)
 }

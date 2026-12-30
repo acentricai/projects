@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/lifecycle"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
@@ -31,13 +32,13 @@ var (
 )
 
 // Options binds this instance to one trusted profile. AccountID is an
-// application label. Home is always a dedicated SDK directory.
+// application label. Home is a directory that nothing else uses.
 type Options struct {
 	Runtime provider.RuntimeOptions
 	provider.Profile
 	BinaryPath string // Defaults to codex from PATH.
-	// SignInFlow selects managed sign-in for NewAuthenticator only.
-	// Leave empty for SignInBrowser or choose SignInDeviceCode.
+	// SignInFlow is only for NewAuthenticator: SignInBrowser, which is the default,
+	// or SignInDeviceCode.
 	SignInFlow provider.SignInFlow
 	// IdleTimeout stops the app-server after this much inactivity. Zero defaults to five minutes.
 	IdleTimeout time.Duration
@@ -57,7 +58,6 @@ type Provider struct {
 	managed                *lifecycle.Sessions
 	account, modelProvider string
 	binary                 string
-	device                 bool
 	args                   []string
 	profile                *profile
 	runtime                *lifecycle.Manager
@@ -72,12 +72,18 @@ type Provider struct {
 	discarded              int // unsubscribed threads may still be loaded by Codex
 }
 
-var _ provider.Subscription = (*Provider)(nil)
-var _ provider.RestoreProvider = (*Provider)(nil)
+var (
+	_ provider.Provider = (*Provider)(nil)
+	_ adapter.Adapter   = (*Provider)(nil)
+)
 
 // New starts one app-server and verifies a ChatGPT login. Call Close when done.
-func New(ctx context.Context, opts Options) (*Provider, error) {
-	return open(ctx, opts, "openai")
+func New(ctx context.Context, opts Options) (provider.Provider, error) {
+	p, err := open(ctx, opts, "openai")
+	if err != nil {
+		return nil, err // Not a nil *Provider, which would not be a nil provider.Provider.
+	}
+	return p, nil
 }
 
 func open(ctx context.Context, opts Options, backend string, args ...string) (*Provider, error) {
@@ -90,7 +96,7 @@ func open(ctx context.Context, opts Options, backend string, args ...string) (*P
 	profile := p.profile
 	p.srv, err = p.launch(ctx)
 	if err != nil {
-		profile.lock.Close()
+		profile.unlock()
 		return nil, err
 	}
 	p.runtime = lifecycle.New(opts.Runtime, p.closeWorker)
@@ -129,20 +135,12 @@ func setupProvider(ctx context.Context, opts Options, backend string, args ...st
 	if err := checkVersion(ctx, binary); err != nil {
 		return nil, err
 	}
-	owner := backend
-	device := opts.Mode == provider.ProfileDevice
-	if device {
-		if backend != "openai" {
-			return nil, ErrIsolation
-		}
-		owner = "openai/device"
-	}
-	profile, err := acquire(opts.Home, opts.AccountID, owner)
+	profile, err := acquire(opts.Home, opts.AccountID, backend)
 	if err != nil {
 		return nil, err
 	}
 	p := &Provider{
-		device: device, modelProvider: backend, profile: profile, account: opts.AccountID, binary: binary, args: append([]string(nil), args...),
+		modelProvider: backend, profile: profile, account: opts.AccountID, binary: binary, args: append([]string(nil), args...),
 		idleTimeout: cmp.Or(opts.IdleTimeout, 5*time.Minute), maxIdle: cmp.Or(opts.MaxIdleThreads, 16),
 		sessions: make(map[string]*session),
 	}
@@ -154,13 +152,7 @@ func (p *Provider) launch(ctx context.Context) (*server, error) {
 	if err != nil {
 		return nil, err
 	}
-	if p.device {
-		err = p.attachDevice(ctx, s)
-	}
-	if err == nil {
-		_, _, err = p.nativeIdentity(ctx, s)
-	}
-	if err != nil {
+	if _, _, err = p.readIdentity(ctx, s); err != nil {
 		s.close()
 		return nil, err
 	}
@@ -172,18 +164,11 @@ func (p *Provider) startServer(ctx context.Context) (*server, error) {
 	if err := profile.verify(); err != nil {
 		return nil, err
 	}
-	cfg := serverConfig{home: profile.home, work: profile.work}
-	if p.device {
-		cfg.refresh = p.refreshDevice
-	}
-	s, err := start(ctx, p.binary, cfg, p.args...)
+	s, err := start(ctx, p.binary, profile.home, profile.work, p.args...)
 	if err != nil {
 		return nil, err
 	}
-	if err == nil {
-		err = profile.checkEffective(ctx, s)
-	}
-	if err != nil {
+	if err = profile.checkEffective(ctx, s); err != nil {
 		s.close()
 		return nil, err
 	}
@@ -216,7 +201,7 @@ func (p *Provider) nativeStatus(id string) (provider.SessionStatus, error) {
 	return b.Status(id, b.Model), nil
 }
 
-func (p *Provider) validateConfig(r provider.Request) error {
+func (p *Provider) validateConfig(r adapter.Request) error {
 	if r.Settings.Persistent && r.Model != "gpt-6.3-astra" {
 		return provider.ErrUnsupported
 	}
@@ -226,7 +211,7 @@ func (p *Provider) validateConfig(r provider.Request) error {
 
 var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-func (p *Provider) threadParams(r provider.Request) (obj, error) {
+func (p *Provider) threadParams(r adapter.Request) (obj, error) {
 	if r.AccountID != p.account || r.SessionID == "" || strings.TrimSpace(r.Model) == "" {
 		return nil, fmt.Errorf("codex: invalid account, session or model: %w", provider.ErrInvalidRequest)
 	}
@@ -243,12 +228,9 @@ func (p *Provider) threadParams(r provider.Request) (obj, error) {
 		}
 		tools = append(tools, obj{"type": "function", "name": t.Name, "inputSchema": t.InputSchema, "description": t.Description, "deferLoading": false})
 	}
-	cfg := threadConfig(r.Compaction.CodexAutoCompactAt)
-	if r.ConfigRevision != 0 {
-		cfg["model_catalog_json"] = p.profile.sessionCatalog
-		if r.Settings.Verbosity != "" {
-			cfg["model_verbosity"] = r.Settings.Verbosity
-		}
+	cfg := p.threadConfig(r.Compaction.CodexAutoCompactAt)
+	if r.Settings.Verbosity != "" {
+		cfg["model_verbosity"] = r.Settings.Verbosity
 	}
 	return obj{
 		"model": r.Model, "modelProvider": p.modelProvider, "allowProviderModelFallback": false, "ephemeral": false, "dynamicTools": tools,
@@ -257,8 +239,10 @@ func (p *Provider) threadParams(r provider.Request) (obj, error) {
 	}, nil
 }
 
-func threadConfig(limit int64) obj {
-	config := obj{"web_search": "disabled"}
+// The catalog restricts what a thread can do. It belongs to the thread, because a
+// global one would also hide the models of the subscription from model/list.
+func (p *Provider) threadConfig(limit int64) obj {
+	config := obj{"web_search": "disabled", "model_catalog_json": p.profile.catalog}
 	if limit > 0 {
 		config["model_auto_compact_token_limit"] = limit
 	}
@@ -275,14 +259,14 @@ func (p *Provider) target() turn.Target {
 	}}
 }
 
-func (p *Provider) PrepareHandoff(r provider.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
+func (p *Provider) PrepareHandoff(r adapter.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
 	if _, err := p.threadParams(r); err != nil {
 		return nil, err
 	}
 	return p.target().Prepare(r, h, opts)
 }
 
-func (p *Provider) PrepareReturn(ctx context.Context, r provider.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
+func (p *Provider) PrepareReturn(ctx context.Context, r adapter.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
 	if _, err := p.threadParams(r); err != nil {
 		return nil, err
 	}
@@ -291,8 +275,8 @@ func (p *Provider) PrepareReturn(ctx context.Context, r provider.Request, h prov
 
 // Run resumes completed turns by application session ID, including after a
 // worker restart. No uncertain turn is resubmitted. Reconcile interrupted work
-// before using Rollback or Restore. Keep the same model, instructions and tools on resume.
-func (p *Provider) Run(ctx context.Context, r provider.Request, h provider.Handlers) (provider.Result, error) {
+// before using Rollback. Keep the same model and tools on resume.
+func (p *Provider) Run(ctx context.Context, r adapter.Request, h provider.Handlers) (provider.Result, error) {
 	var result provider.Result
 	if r.Handoff != nil {
 		if err := p.target().Check(r); err != nil {
@@ -328,7 +312,10 @@ func (p *Provider) Run(ctx context.Context, r provider.Request, h provider.Handl
 	return result, nil
 }
 
-func (p *Provider) withSession(ctx context.Context, r provider.Request, bridge *turn.Bridge, fn func(context.Context, *session, *binding) (provider.Result, error)) error {
+func (p *Provider) withSession(ctx context.Context, r adapter.Request, bridge *turn.Bridge, fn func(context.Context, *session, *binding) (provider.Result, error)) error {
+	if r.ConfigRevision == 0 {
+		return provider.ErrInvalidRequest
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -345,30 +332,18 @@ func (p *Provider) withSession(ctx context.Context, r provider.Request, bridge *
 		return err
 	}
 	defer release()
-	restore := bridge == nil
 	key := digest([]byte(r.SessionID))
 	saved := p.profile.lookup(key)
-	p.runtime.Previous(r.SessionID, saved.LastCommitted, saved.LastCompaction)
-	fingerprint := digest(config)
-	attachment := ""
-	if r.ConfigRevision != 0 {
-		if restore {
-			return provider.ErrInvalidRequest
-		}
-		attachment = fingerprint
-		fingerprint, err = turn.Configuration(r)
-		if err != nil {
-			return err
-		}
+	p.runtime.Previous(r.SessionID, saved.LastCommitted)
+	attachment := digest(config)
+	fingerprint, err := turn.Configuration(r)
+	if err != nil {
+		return err
 	}
 	switch {
-	case saved.Compaction != nil:
+	case saved.Pending:
 		return ErrSessionLost
-	case restore && saved.Thread != "" && !saved.Pending:
-		return errors.New("codex: cannot restore over a completed thread")
-	case saved.Pending && !restore:
-		return ErrSessionLost
-	case !restore && saved.Thread != "" && saved.Config != fingerprint:
+	case saved.Thread != "" && saved.Config != fingerprint:
 		return ErrConfigChanged
 	}
 	if err := ctx.Err(); err != nil {
@@ -387,14 +362,12 @@ func (p *Provider) withSession(ctx context.Context, r provider.Request, bridge *
 	}
 	// Recheck on this exact server before forking, injecting history or
 	// arming a pending marker. Model availability can change between runs.
-	if r.ConfigRevision != 0 {
-		ms, err := listModels(ctx, s.srv)
-		if err != nil {
-			return err
-		}
-		if err = validateSelection(ms, r.Model, r.Settings); err != nil {
-			return err
-		}
+	ms, err := listModels(ctx, s.srv)
+	if err != nil {
+		return err
+	}
+	if err = validateSelection(ms, r.Model, r.Settings); err != nil {
+		return err
 	}
 	// Warm resumes can ignore thread overrides. Stage changes on a
 	// verified fork and preserve the source until the run commits.
@@ -415,9 +388,6 @@ func (p *Provider) withSession(ctx context.Context, r provider.Request, bridge *
 		}
 		s.total = saved.Usage
 	} else if s.id == "" {
-		if restore {
-			saved = binding{}
-		}
 		if err := p.attach(ctx, s, r.Model, params, saved); err != nil {
 			if errors.Is(err, ErrSessionLost) {
 				saved.Pending = true
@@ -429,41 +399,35 @@ func (p *Provider) withSession(ctx context.Context, r provider.Request, bridge *
 	if err := ctx.Err(); err != nil {
 		// A delayed thread/start acknowledgment arrived after cancellation.
 		// Drop any new, uncommitted thread without replacing the checkpoint.
-		if restore || saved.Thread == "" {
+		if saved.Thread == "" {
 			s.discard = true
 		}
 		return err
 	}
-	// Restore builds a separate thread. Keep the original binding intact
-	// until injection succeeds. Only a Run can produce a commit receipt.
 	next := binding{Attachment: attachment, Thread: s.id, Config: fingerprint, Model: r.Model, AutoCompactAt: r.Compaction.CodexAutoCompactAt}
-	if !restore {
-		if returning {
-			next.ReturnSource = saved.Thread
-		}
-		next.Record = saved.Record
-		next.Usage = saved.Usage
-		next.LastTurn = saved.LastTurn
-		next.FirstRun = saved.Thread == ""
-		next.BeginRequest(r, bridge.RunID(), bridge.StartedAt(), checkpoint.UUID())
-		if err = p.profile.record(key, next); err != nil {
-			s.discard = true
-			return err
-		}
+	if returning {
+		next.ReturnSource = saved.Thread
+	}
+	next.Record = saved.Record
+	next.Usage = saved.Usage
+	next.LastTurn = saved.LastTurn
+	next.FirstRun = saved.Thread == ""
+	next.BeginRequest(r, bridge.RunID(), bridge.StartedAt(), checkpoint.UUID())
+	if err = p.profile.record(key, next); err != nil {
+		s.discard = true
+		return err
 	}
 	answer, err := fn(ctx, s, &next)
 	if err == nil {
-		if !restore {
-			next.ReturnSource = ""
-			next.FirstRun = false
-			next.Commit(answer)
-			next.LastCommitted.History = bridge.Anchor(r, saved.Thread == "", saved.LastCommitted)
-			next.Usage = s.total
-			next.LastTurn = s.turnID
-		}
+		next.ReturnSource = ""
+		next.FirstRun = false
+		next.Commit(answer)
+		next.LastCommitted.History = bridge.Anchor(r, saved.Thread == "", saved.LastCommitted)
+		next.Usage = s.total
+		next.LastTurn = s.turnID
 		err = p.profile.record(key, next)
 	}
-	if err != nil && !restore && !errors.Is(err, ErrSessionLost) {
+	if err != nil && !errors.Is(err, ErrSessionLost) {
 		err = errors.Join(err, ErrSessionLost)
 	}
 	if err != nil {
@@ -491,17 +455,7 @@ func (p *Provider) validThread(t threadResponse, model string) bool {
 		t.ApprovalPolicy == "never" && t.Cwd == p.profile.work && len(t.InstructionSources) == 0
 }
 
-// Apply after fingerprinting so pre-7C requests keep their original digest.
-// Both catalogs are SDK-generated and verified before each attachment.
-func (p *Provider) restrict(params obj) {
-	cfg := params["config"].(obj)
-	if cfg["model_catalog_json"] != p.profile.sessionCatalog {
-		cfg["model_catalog_json"] = p.profile.catalog
-	}
-}
-
 func (p *Provider) attach(ctx context.Context, s *session, model string, params obj, saved binding) error {
-	p.restrict(params)
 	method := "thread/start"
 	if saved.Thread != "" {
 		method = "thread/resume"
@@ -546,7 +500,7 @@ func (p *Provider) CreateSession(ctx context.Context, config provider.SessionCon
 	return p.managed.CreateSession(ctx, config)
 }
 
-// OpenSession returns a handle to a previously created SDK-managed session.
+// OpenSession returns a handle to a stored session.
 func (p *Provider) OpenSession(ctx context.Context, id string) (provider.Session, error) {
 	return p.managed.OpenSession(ctx, id)
 }

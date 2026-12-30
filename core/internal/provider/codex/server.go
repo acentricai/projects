@@ -32,7 +32,6 @@ type packet struct {
 // Replies to client RPCs and incoming tool requests use separate ID spaces.
 type server struct {
 	login    chan packet
-	refresh  chan packet
 	cmd      *exec.Cmd
 	shutdown func()
 	writes   chan []byte
@@ -44,30 +43,15 @@ type server struct {
 	streams  map[string]chan packet
 }
 
-type serverConfig struct {
-	home, work string
-	authOnly   bool                                       // the device CLI reads its own native credential store
-	refresh    func(context.Context, string) (obj, error) // isolated external-token worker only
-}
-
-func start(ctx context.Context, binary string, cfg serverConfig, extra ...string) (*server, error) {
-	dir, err := os.MkdirTemp("", "provider-codex-*")
+func start(ctx context.Context, binary, home, work string, extra ...string) (*server, error) {
+	dir, err := os.MkdirTemp("", "core-codex-*")
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"app-server", "--stdio", "--log-dir", filepath.Join(dir, "logs"), "--disable", "hooks", "-c", `web_search="disabled"`}
-	codexHome := cfg.home
-	switch {
-	case cfg.authOnly:
-		codexHome = filepath.Join(cfg.home, ".codex")
-	case cfg.refresh != nil:
-		args = append(args, "-c", `cli_auth_credentials_store="ephemeral"`)
-	default:
-		args = append(args, "-c", `cli_auth_credentials_store="file"`)
-	}
+	args := []string{"app-server", "--stdio", "--log-dir", filepath.Join(dir, "logs"), "--disable", "hooks", "-c", `web_search="disabled"`, "-c", `cli_auth_credentials_store="file"`}
 	cmd := exec.Command(binary, append(args, extra...)...)
-	cmd.Dir = cfg.work
-	cmd.Env = []string{"HOME=" + cfg.home, "USERPROFILE=" + cfg.home, "CODEX_HOME=" + codexHome}
+	cmd.Dir = work
+	cmd.Env = []string{"HOME=" + home, "USERPROFILE=" + home, "CODEX_HOME=" + home}
 	for _, k := range []string{"PATH", "TMPDIR", "LANG", "USER", "LOGNAME", "SYSTEMROOT", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		if v := os.Getenv(k); v != "" {
 			cmd.Env = append(cmd.Env, k+"="+v)
@@ -90,12 +74,6 @@ func start(ctx context.Context, binary string, cfg serverConfig, extra ...string
 		}
 	})
 	var ioWG sync.WaitGroup
-	if cfg.refresh != nil {
-		s.refresh = make(chan packet, 8)
-		life, cancel := context.WithCancel(context.Background())
-		ioWG.Go(func() { <-s.done; cancel() })
-		ioWG.Go(func() { s.refreshLoop(life, cfg.refresh) })
-	}
 	ioWG.Go(func() { s.writeLoop(in) })
 	// Reap the server even if a child inherited the protocol pipe.
 	ioWG.Go(func() { _ = in.Wait() })
@@ -115,7 +93,7 @@ func start(ctx context.Context, binary string, cfg serverConfig, extra ...string
 		ioWG.Wait()
 		os.RemoveAll(dir)
 	}()
-	if err = s.call(ctx, "initialize", obj{"clientInfo": obj{"name": "provider_sdk", "title": "provider-sdk", "version": "0.1.0"}, "capabilities": obj{"experimentalApi": true}}, nil); err == nil {
+	if err = s.call(ctx, "initialize", obj{"clientInfo": obj{"name": "core", "title": "Core", "version": "1"}, "capabilities": obj{"experimentalApi": true}}, nil); err == nil {
 		err = s.write(ctx, obj{"method": "initialized"})
 	}
 	if err != nil {
@@ -157,14 +135,6 @@ func (s *server) route(p packet) bool {
 		}
 		dest = s.pending[id]
 	} else {
-		if p.Method == "account/chatgptAuthTokens/refresh" && len(p.ID) > 0 {
-			select {
-			case s.refresh <- p:
-				return true
-			default:
-				return false
-			}
-		}
 		if len(p.ID) > 0 && p.Method != "item/tool/call" {
 			return false
 		}

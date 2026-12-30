@@ -1,7 +1,6 @@
 package codex
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,27 +9,26 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
-	"github.com/gofrs/flock"
+	shared "github.com/acentricai/projects/core/internal/provider/internal/session"
 )
 
-// Tool selection is release-specific. Recheck the wire tests before upgrading.
-const cliVersion = "0.179.0"
-
-// Version is the Codex CLI release that this package works with.
-const Version = cliVersion
+// cliVersion is a variable only for the test that opens a session with two versions.
+var cliVersion = provider.CodexVersion
 
 var (
 	ErrProfileBusy  = provider.ErrProfileBusy
 	ErrUnknownModel = fmt.Errorf("codex: model outside the tested execution catalog: %w", provider.ErrModel)
-	ErrVersion      = errors.New("codex: requires codex-cli " + cliVersion)
+	ErrVersion      = errors.New("codex: requires codex-cli " + provider.CodexVersion)
 )
 
-// Execution metadata from openai/codex rust-v0.179.0 models-manager/models.json.
+// Execution metadata from models-manager/models.json of openai/codex. Tool selection
+// depends on the release. Repeat the wire tests before you change CodexVersion.
 // This is deliberately separate from subscription entitlement and discovery.
 var executionModels = []struct {
 	name, effort string
@@ -48,7 +46,7 @@ var executionModels = []struct {
 	{"gpt-5.6-sol", "low", 272000, false},
 }
 
-func catalogJSON(managed bool) ([]byte, error) {
+func catalogJSON() ([]byte, error) {
 	var models []obj
 	for i, m := range executionModels {
 		models = append(models, obj{
@@ -62,20 +60,16 @@ func catalogJSON(managed bool) ([]byte, error) {
 			"shell_type": "disabled", "tool_mode": "direct", "multi_agent_version": "disabled",
 			"apply_patch_tool_type": nil, "experimental_supported_tools": []string{}, "supports_search_tool": false,
 		})
-		if managed {
-			// Without tier metadata Codex silently drops the requested priority.
-			models[i]["service_tiers"] = []obj{{"id": "priority", "name": "Fast", "description": "Fast"}}
-			models[i]["additional_speed_tiers"] = []string{"priority"}
-		}
 	}
 	return json.Marshal(obj{"models": models})
 }
 
 const disabledFeatures = "shell_tool view_image sleep_tool deferred_executor code_mode code_mode_only search_tool request_permissions_tool config_tools multi_agent apps tool_search tool_suggest image_generation plugins send_message_to_user_async goals token_budget current_time_reminder"
 
-func configuration(path string) []byte {
+// configuration must not name the version of Codex. See versions.go.
+func configuration() []byte {
 	var b strings.Builder
-	b.WriteString(`# Managed by provider-sdk for Codex ` + cliVersion + `
+	b.WriteString(`# Managed by Core for Codex
 web_search = "disabled"
 cli_auth_credentials_store = "file"
 include_permissions_instructions = false
@@ -88,9 +82,6 @@ tools.experimental_request_user_input.enabled = false
 tools.update_plan.enabled = false
 features.multi_agent_v2 = { enabled = false, disable_native_tools = true }
 `)
-	if path != "" {
-		fmt.Fprintf(&b, "model_catalog_json = %q\n", path)
-	}
 	for _, name := range strings.Fields(disabledFeatures) {
 		fmt.Fprintf(&b, "features.%s = false\n", name)
 	}
@@ -98,20 +89,24 @@ features.multi_agent_v2 = { enabled = false, disable_native_tools = true }
 }
 
 type profile struct {
-	sessionCatalog             string
-	sessionModels              []byte
-	home, work, catalog, index string
-	settings, models           []byte
-	lock                       *flock.Flock
-	mu                         sync.Mutex
-	state                      state
+	home, work, config, catalog, index string
+	settings, models                   []byte
+	unlock                             func() error
+	mu                                 sync.Mutex
+	state                              state
 }
 type state struct {
 	Owner    string
 	Identity string `json:",omitempty"`
-	Policy   string
+	Policy   policy
+	Previous *policy `json:",omitempty"` // Only while the files change from it to Policy.
 	Threads  map[string]binding
 }
+
+// policy has the digests of the files that Core wrote into the profile. An empty
+// one stands for a file that does not exist yet.
+type policy struct{ Config, Catalog string }
+
 type binding struct {
 	Attachment    string `json:",omitempty"` // thread-scoped overrides at the native position
 	AutoCompactAt int64  `json:",omitempty"`
@@ -123,15 +118,14 @@ type binding struct {
 	Model        string `json:",omitempty"`
 	Usage        *counts
 	LastTurn     string `json:",omitempty"`
-	// A missing LastTurn alone is ambiguous after Restore or on older profiles.
-	FirstRun bool `json:",omitempty"`
+	FirstRun     bool   `json:",omitempty"`
 	checkpoint.Record
 }
 
 func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
 
 // Use a single writer for the native profile, including credential refresh,
-// thread metadata and the SDK's commit markers.
+// thread metadata and our commit markers.
 func acquire(home, account, backend string) (*profile, error) {
 	root, err := filepath.EvalSymlinks(home)
 	if err != nil {
@@ -143,81 +137,33 @@ func acquire(home, account, backend string) (*profile, error) {
 			return nil, fmt.Errorf("%w: use a dedicated profile", ErrIsolation)
 		}
 	}
-	dir := filepath.Join(root, ".provider-sdk")
-	p := &profile{home: root, work: filepath.Join(dir, "work"), catalog: filepath.Join(dir, "models.json"), index: filepath.Join(dir, "sessions.json")}
-	p.sessionCatalog = filepath.Join(dir, "session-models.json")
-	p.sessionModels, err = catalogJSON(true)
-	if err != nil {
+	p := &profile{home: root, work: shared.Work(root), config: filepath.Join(root, "config.toml"),
+		catalog: filepath.Join(shared.Dir(root), "models.json"), index: filepath.Join(shared.Dir(root), "sessions.json"), settings: configuration()}
+	if p.models, err = catalogJSON(); err != nil {
 		return nil, err
 	}
-	p.models, err = catalogJSON(false)
-	if err != nil {
+	if p.unlock, err = shared.Lock(root); err != nil {
 		return nil, err
 	}
-	p.settings = configuration("")
-	p.lock = flock.New(filepath.Join(root, ".provider-sdk.lock"))
-	ok, err := p.lock.TryLock()
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		p.lock.Close()
-		return nil, ErrProfileBusy
-	}
-	if err := p.prepare(dir, account, backend); err != nil {
-		p.lock.Close()
-		return nil, err
+	if err := p.prepare(digest([]byte(backend + "\x00" + account))); err != nil {
+		return nil, errors.Join(err, p.unlock())
 	}
 	return p, nil
 }
 
-func (p *profile) prepare(dir, account, backend string) error {
-	owner := digest([]byte(backend + "\x00" + account))
-	policy := digest(bytes.Join([][]byte{p.settings, p.models, p.sessionModels}, nil))
-	cfg := filepath.Join(p.home, "config.toml")
-	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
-		// Never take over an existing Codex configuration.
-		if _, err := os.Lstat(cfg); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("%w: existing config.toml", ErrIsolation)
-		}
-		if err := os.Mkdir(dir, 0700); err != nil {
-			return err
-		}
-		if err := os.Mkdir(p.work, 0700); err != nil {
-			return err
-		}
-		if err := os.WriteFile(p.catalog, p.models, 0600); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(cfg, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(p.settings)
-		closeErr := f.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if err := checkpoint.WriteBytes(p.sessionCatalog, p.sessionModels); err != nil {
-			return err
-		}
-		p.state = state{Owner: owner, Policy: policy, Threads: map[string]binding{}}
-		if err := p.save(); err != nil {
-			return err
-		}
-	}
-	if st, err := os.Lstat(dir); err != nil || !st.IsDir() {
-		return ErrIsolation
-	}
-	if st, err := os.Lstat(p.index); err != nil || !st.Mode().IsRegular() {
-		return fmt.Errorf("%w: invalid session index", ErrIsolation)
-	}
+func (p *profile) prepare(owner string) error {
 	data, err := os.ReadFile(p.index)
-	if err != nil || checkpoint.Decode(p.index, data, &p.state) != nil || p.state.Owner != owner || p.state.Threads == nil || (p.state.Identity != "" && len(p.state.Identity) != 64) {
-		return fmt.Errorf("%w: missing or incompatible session index", ErrIsolation)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		// Never take over an existing Codex configuration.
+		if found, err := p.files(); err != nil || found != (policy{}) {
+			return errors.Join(fmt.Errorf("%w: files without a session index", ErrIsolation), err)
+		}
+		p.state = state{Owner: owner, Threads: map[string]binding{}}
+	case err != nil:
+		return err
+	case checkpoint.Decode(p.index, data, &p.state) != nil || p.state.Owner != owner || p.state.Threads == nil || p.state.Identity != "" && len(p.state.Identity) != 64:
+		return fmt.Errorf("%w: incompatible session index", ErrIsolation)
 	}
 	for key, record := range p.state.Threads {
 		if record.ReturnSource != "" && (record.ReturnSource == record.Thread || record.Interrupted == nil || record.LastTurn == "" || record.LastCommitted == nil) {
@@ -227,51 +173,79 @@ func (p *profile) prepare(dir, account, backend string) error {
 			return fmt.Errorf("%w: invalid session binding", ErrIsolation)
 		}
 	}
-	if p.state.Policy == policy {
-		return p.verify()
-	}
-	// 7A installed the restricted execution catalog globally, masking
-	// subscription discovery. Accept exactly its original bytes and digest.
-	// Writing config first makes a restart between the two renames safe.
-	old := configuration(p.catalog)
-	if p.state.Policy != digest(append(bytes.Clone(old), p.models...)) {
-		return ErrIsolation
-	}
-	// Profiles predating managed sessions did not have a second catalog.
-	if _, err := os.Lstat(p.sessionCatalog); errors.Is(err, os.ErrNotExist) {
-		if err := checkpoint.WriteBytes(p.sessionCatalog, p.sessionModels); err != nil {
-			return err
-		}
-	}
-	if err := p.verify(); err != nil {
-		if err := p.verifyConfig(old); err != nil {
-			return err
-		}
-		if err := checkpoint.WriteBytes(cfg, p.settings); err != nil {
-			return err
-		}
-	}
-	p.state.Policy = policy
-	return p.save()
+	return p.install()
 }
 
-func (p *profile) verify() error { return p.verifyConfig(p.settings) }
-
-func (p *profile) verifyConfig(settings []byte) error {
-	for _, d := range []string{filepath.Dir(p.index), p.work} {
-		if st, err := os.Lstat(d); err != nil || !st.IsDir() {
-			return fmt.Errorf("%w: invalid SDK directory", ErrIsolation)
+// install writes the configuration and the catalog of this version. It only
+// replaces what a version of Core has written, never a file that somebody has
+// changed or removed. The index names the old and the new files in between, so it
+// can continue after a stop at any point.
+func (p *profile) install() error {
+	found, err := p.files()
+	if err != nil {
+		return err
+	}
+	known := []policy{p.state.Policy}
+	if p.state.Previous != nil {
+		known = append(known, *p.state.Previous)
+	}
+	if !slices.ContainsFunc(known, func(k policy) bool { return k.Config == found.Config }) {
+		return fmt.Errorf("%w: changed %s", ErrIsolation, filepath.Base(p.config))
+	}
+	if !slices.ContainsFunc(known, func(k policy) bool { return k.Catalog == found.Catalog }) {
+		return fmt.Errorf("%w: changed %s", ErrIsolation, filepath.Base(p.catalog))
+	}
+	want := policy{Config: digest(p.settings), Catalog: digest(p.models)}
+	if found != want {
+		p.state.Policy, p.state.Previous = want, &found
+		if err := p.save(); err != nil {
+			return err
+		}
+		if err := checkpoint.WriteBytes(p.catalog, p.models); err != nil {
+			return err
+		}
+		if err := checkpoint.WriteBytes(p.config, p.settings); err != nil {
+			return err
 		}
 	}
-	for path, want := range map[string][]byte{filepath.Join(p.home, "config.toml"): settings, p.catalog: p.models, p.sessionCatalog: p.sessionModels} {
-		st, err := os.Lstat(path)
+	if p.state.Policy != want || p.state.Previous != nil {
+		p.state.Policy, p.state.Previous = want, nil
+		return p.save()
+	}
+	return nil
+}
+
+func (p *profile) files() (found policy, err error) {
+	for _, f := range []struct {
+		path   string
+		digest *string
+	}{{p.config, &found.Config}, {p.catalog, &found.Catalog}} {
+		st, err := os.Lstat(f.path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
 		if err != nil || !st.Mode().IsRegular() {
-			return fmt.Errorf("%w: missing %s", ErrIsolation, filepath.Base(path))
+			return found, fmt.Errorf("%w: invalid %s", ErrIsolation, filepath.Base(f.path))
 		}
-		data, err := os.ReadFile(path)
-		if err != nil || !bytes.Equal(data, want) {
-			return fmt.Errorf("%w: changed %s", ErrIsolation, filepath.Base(path))
+		data, err := os.ReadFile(f.path)
+		if err != nil {
+			return found, err
 		}
+		*f.digest = digest(data)
+	}
+	return found, nil
+}
+
+func (p *profile) verify() error {
+	if st, err := os.Lstat(p.work); err != nil || !st.IsDir() {
+		return fmt.Errorf("%w: invalid working directory", ErrIsolation)
+	}
+	found, err := p.files()
+	if err != nil {
+		return err
+	}
+	if found != (policy{Config: digest(p.settings), Catalog: digest(p.models)}) {
+		return fmt.Errorf("%w: changed profile files", ErrIsolation)
 	}
 	return nil
 }

@@ -23,33 +23,20 @@ func NewAuthenticator(o Options) (provider.Authenticator, error) {
 	if flow != provider.SignInBrowser && flow != provider.SignInDeviceCode {
 		return nil, provider.ErrInvalidRequest
 	}
-	if o.Mode == provider.ProfileDevice && o.SignInFlow != "" {
-		return nil, provider.ErrUnsupported
-	}
-	return auth.New(o.Mode == provider.ProfileDevice, func(ctx context.Context) (*auth.Profile, error) {
+	return auth.New(func(ctx context.Context) (*auth.Profile, error) {
 		p, err := setupProvider(ctx, o, "openai")
 		if err != nil {
 			return nil, err
 		}
-		if p.device {
-			return &auth.Profile{
-				Close: func() { p.profile.lock.Close() },
-				Read:  p.deviceAccount,
-			}, nil
-		}
 		s, err := p.startServer(ctx)
 		if err != nil {
-			p.profile.lock.Close()
+			p.profile.unlock()
 			return nil, err
 		}
 		return &auth.Profile{
-			Close: func() { s.close(); p.profile.lock.Close() },
+			Close: func() { s.close(); p.profile.unlock() },
 			Read:  func(ctx context.Context) (provider.Account, error) { return p.readAccount(ctx, s) },
 			Begin: func(life context.Context) (auth.Challenge, error) {
-				// A pre-binding profile must first be opened with its original login.
-				if p.profile.state.Identity == "" && len(p.profile.state.Threads) > 0 {
-					return auth.Challenge{}, provider.ErrLogin
-				}
 				return p.beginLogin(life, s, flow)
 			},
 			Logout: func(ctx context.Context) error { return s.call(ctx, "account/logout", nil, nil) },
@@ -139,16 +126,6 @@ func (p *Provider) readAccount(ctx context.Context, s *server) (provider.Account
 }
 
 func (p *Provider) readIdentity(ctx context.Context, s *server) (provider.Account, string, error) {
-	// A warm external-token worker can outlive a device sign-out or switch.
-	if p.device {
-		if _, err := p.deviceAccount(ctx); err != nil {
-			return provider.Account{}, "", err
-		}
-	}
-	return p.nativeIdentity(ctx, s)
-}
-
-func (p *Provider) nativeIdentity(ctx context.Context, s *server) (provider.Account, string, error) {
 	account := provider.Account{ID: p.account, Provider: "codex"}
 	if p.modelProvider != "openai" {
 		return account, "", nil
@@ -169,9 +146,6 @@ func (p *Provider) nativeIdentity(ctx context.Context, s *server) (provider.Acco
 		return provider.Account{}, "", provider.ErrLogin
 	}
 	workspace := response.WorkspaceRouting.ChatGPTAccountID
-	if p.device && workspace == "" {
-		return provider.Account{}, "", provider.ErrLogin
-	}
 	if workspace == "" {
 		workspace = a.WorkspaceName
 	}

@@ -171,5 +171,5 @@ func (p *Provider) closeWorker() error {
 			<-wait
 		}
 	}
-	return p.profile.lock.Close()
+	return p.profile.unlock()
 }
