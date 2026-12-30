@@ -42,7 +42,10 @@ func newCore(socket string) *core {
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, "unix", socket)
 		},
-		DisableCompression: true, // Core would only see a header that no browser sent.
+		MaxIdleConns:        64,
+		MaxIdleConnsPerHost: 64,
+		IdleConnTimeout:     90 * time.Second,
+		DisableCompression:  true, // Core would only see a header that no browser sent.
 	}}
 	c.proxy = &httputil.ReverseProxy{
 		Transport: c.transport,
