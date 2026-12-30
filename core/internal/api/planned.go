@@ -10,15 +10,20 @@ import (
 // can use them. Whoever adds a handler removes the line here. Core does not start
 // with both. The list must be empty before the first real installation.
 var planned = []string{
+	"GET /v1/projects/{project}/resources",
+	"POST /v1/projects/{project}/resources",
+	"PATCH /v1/projects/{project}/resources/{resource}",
+	"DELETE /v1/projects/{project}/resources/{resource}",
+	"POST /v1/projects/{project}/resources/{resource}/refresh",
+	"GET /v1/projects/{project}/resources/{resource}/tools",
+	"GET /v1/projects/{project}/resources/{resource}",
+	"PUT /v1/projects/{project}/resources/{resource}/manager",
+	"POST /v1/projects/{project}/resources/{resource}/call",
+	"GET /v1/projects/{project}/members/{member}/resources",
+	"PUT /v1/projects/{project}/members/{member}/resources/{resource}",
+	"DELETE /v1/projects/{project}/members/{member}/resources/{resource}",
 	"GET /v1/projects/{project}/template",
 	"POST /v1/projects/{project}/template",
-	"GET /v1/accounts/{account}/models",
-	"GET /v1/accounts/{account}/models/{model}",
-	"GET /v1/projects/{project}/accounts",
-	"GET /v1/projects/{project}/accounts/{account}/models",
-	"GET /v1/projects/{project}/accounts/{account}/models/{model}",
-	"POST /v1/accounts/{account}/models/preview",
-	"POST /v1/accounts/{account}/models/validate",
 	"GET /v1/accounts/{account}/limits",
 	"POST /v1/accounts/{account}/limits/preview",
 	"GET /v1/accounts/{account}/usage",
@@ -35,7 +40,6 @@ var planned = []string{
 	"PUT /v1/projects/{project}/members/{member}/read",
 	"POST /v1/projects/{project}/attachments",
 	"GET /v1/projects/{project}/attachments/{attachment}",
-	"GET /v1/setup",
 }
 
 func notYet(patterns []string) Handlers {

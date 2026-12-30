@@ -113,7 +113,7 @@ func (w *world) open() {
 	p := &process{db: db, team: team.New(log), accounts: accounts.New(db, log, map[string]accounts.Factory{"scripted": w.model.Open})}
 	p.loop, err = New(w.t.Context(), db, log, p)
 	check(w.t, err)
-	p.kill = func() { p.dead.Store(true); p.accounts.Close(); db.Close() }
+	p.kill = func() { p.dead.Store(true); db.Close(); p.accounts.Close() }
 	w.process = p
 	w.t.Cleanup(func() { p.kill() })
 }
@@ -147,6 +147,16 @@ func (w *world) restart() {
 
 var errDead = errors.New("this process has crashed")
 
+// crashed holds a call of a dead process until its database is closed. Otherwise
+// the process could still save errDead, which no crash can cause.
+func (p *process) crashed() bool {
+	if !p.dead.Load() {
+		return false
+	}
+	<-p.closed()
+	return true
+}
+
 func (p *process) WithSelection(ctx context.Context, o accounts.Owner, c accounts.Choice, g accounts.Grants, use func(context.Context, accounts.Sessions) error) error {
 	if p.busy.Add(-1) >= 0 {
 		return provider.ErrCapacityExceeded
@@ -179,7 +189,7 @@ type conversation struct {
 }
 
 func (c conversation) Run(ctx context.Context, r provider.RunRequest, h provider.Handlers) (provider.Result, error) {
-	if c.p.dead.Load() {
+	if c.p.crashed() {
 		return provider.Result{}, errDead
 	}
 	if limit := c.p.refusal.Swap(nil); limit != nil {
@@ -197,7 +207,7 @@ func (c conversation) Status(ctx context.Context) (provider.SessionStatus, error
 }
 
 func (c conversation) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
-	if c.p.dead.Load() {
+	if c.p.crashed() {
 		return provider.SteerReceipt{}, errDead
 	}
 	if x := c.p.unsteady.Swap(nil); x != nil {
@@ -216,14 +226,14 @@ type repairing struct {
 }
 
 func (r repairing) Rollback(ctx context.Context) error {
-	if r.p.dead.Load() {
+	if r.p.crashed() {
 		return errDead
 	}
 	return r.Repair.Rollback(ctx)
 }
 
 func (r repairing) Adopt(ctx context.Context, a provider.Adoption) (provider.Result, error) {
-	if r.p.dead.Load() {
+	if r.p.crashed() {
 		return provider.Result{}, errDead
 	}
 	return r.Repair.Adopt(ctx, a)
@@ -236,7 +246,7 @@ type mortal struct {
 }
 
 func (m mortal) Call(ctx context.Context, at Attempt, c provider.ToolCall, release <-chan struct{}) (provider.ToolResult, error) {
-	if m.p.dead.Load() {
+	if m.p.crashed() {
 		return provider.ToolResult{}, errDead
 	}
 	return m.Tools.Call(ctx, at, c, release)

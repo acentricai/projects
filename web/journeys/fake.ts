@@ -6,11 +6,12 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join } from "node:path";
-import type { ObjectKind } from "../src/api/generated.ts";
+import type { ErrorCode, ObjectKind } from "../src/api/generated.ts";
 import type { Device } from "../src/api/session.ts";
 import type { Owner } from "../src/data/owner.ts";
 import type { Project } from "../src/data/projects.ts";
 import { parseRoute, pathOf } from "../src/app/route.ts";
+import { fakeChat } from "./chat.ts";
 
 const dist = join(import.meta.dirname, "../dist");
 const cookie = "projects-dev";
@@ -21,15 +22,28 @@ const types: Record<string, string> = {
   ".svg": "image/svg+xml",
   ".woff2": "font/woff2",
 };
-// What Gateway sends today, without the addresses of previews.
-const policy =
-  "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
+// What Gateway sends. See pagePolicy there.
+const policy = (previews: string) =>
+  `default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src ${`'self' ${previews}`.trim()}; frame-src https:; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'`;
 
 type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
-type Handler = (url: URL, body: unknown) => unknown;
+export type Call = { params: Record<string, string>; query: URLSearchParams; body: unknown; key?: string };
+type Handler = (call: Call) => unknown;
 
 const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const failed = (status: number, code: string, message?: string): Answer => ({ status, body: { code, message } });
+const statuses: Partial<Record<ErrorCode, number>> = { invalid: 400, denied: 403, not_found: 404, conflict: 409, unavailable: 503 };
+
+/** What a handler throws to answer with an error of Core. */
+export class Failure extends Error {
+  readonly code: ErrorCode;
+  readonly current?: unknown;
+  constructor(code: ErrorCode, current?: unknown) {
+    super("the fake says " + code);
+    this.code = code;
+    this.current = current;
+  }
+}
 
 export const fakeProject = (id: string, name: string, look = 0): Project => ({
   id,
@@ -39,6 +53,14 @@ export const fakeProject = (id: string, name: string, look = 0): Project => ({
   manager: id.replace("pr-", "mb-manager"),
   revision: 1,
 });
+
+/** An answer that is not JSON, such as a file. */
+export class Raw {
+  readonly answer: Answer;
+  constructor(body: string, headers: Record<string, string>) {
+    this.answer = { status: 200, body, headers };
+  }
+}
 
 export async function startFake(port = 0) {
   const keys = new Set<string>();
@@ -54,8 +76,10 @@ export async function startFake(port = 0) {
     origin: "",
     projects: [] as Project[],
     owner: { name: "Test User", avatar: { gradient: 2 }, revision: 1 } as Owner,
-    /** What later pieces need: "GET /v1/…" and what it answers. */
+    /** What a piece needs: "GET /v1/things/{thing}" and what it answers. Raw goes out as it is. */
     routes: new Map<string, Handler>(),
+    /** Matches the origins of previews, such as "https://*.preview.example.test". Empty if Gateway has none. */
+    previews: "",
     /** Nothing answers, as when Gateway is down. */
     offline: false,
     /** Events are lost on their way to the browser. */
@@ -161,8 +185,20 @@ export async function startFake(port = 0) {
       case "GET /v1/owner":
         return { status: 200, body: fake.owner };
     }
-    const handler = fake.routes.get(route);
-    return handler ? { status: 200, body: await handler(url, body) } : failed(404, "not_found", "no such route");
+    for (const [pattern, handler] of fake.routes) {
+      const match = new RegExp("^" + pattern.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)") + "$").exec(route);
+      if (!match) continue;
+      const params = Object.fromEntries(Object.entries(match.groups ?? {}).map(([name, value]) => [name, decodeURIComponent(value)]));
+      try {
+        const result = await handler({ params, query: url.searchParams, body, key: request.headers["idempotency-key"] as string });
+        return result instanceof Raw ? result.answer : { status: result === undefined ? 204 : 200, body: result };
+      } catch (error) {
+        if (!(error instanceof Failure)) throw error;
+        const { code, message, current } = error;
+        return { status: statuses[code] ?? 500, body: { code, message, current } };
+      }
+    }
+    return failed(404, "not_found", "no such route");
   }
 
   async function file(path: string, response: ServerResponse): Promise<Answer | undefined> {
@@ -171,7 +207,7 @@ export async function startFake(port = 0) {
     const name = page ? "/index.html" : path;
     const data = await readFile(join(dist, name)).catch(() => undefined);
     if (!data) return { status: 404 };
-    response.writeHead(200, { "Content-Type": types[extname(name)] ?? "", "Content-Security-Policy": policy }).end(data);
+    response.writeHead(200, { "Content-Type": types[extname(name)] ?? "", "Content-Security-Policy": policy(fake.previews) }).end(data);
     return;
   }
 
@@ -180,7 +216,7 @@ export async function startFake(port = 0) {
     const result = await answer(request, response);
     if (!result) return;
     response.writeHead(result.status, { "Content-Type": "application/json", ...result.headers });
-    response.end(result.body === undefined ? undefined : JSON.stringify(result.body));
+    response.end(result.headers?.["Content-Type"] ? result.body : result.body === undefined ? undefined : JSON.stringify(result.body));
   });
   await new Promise<void>((done) => server.listen(port, "127.0.0.1", done));
   origin = fake.origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
@@ -202,5 +238,6 @@ if (import.meta.main) {
     fakeProject("pr-one", "Default"),
     fakeProject("pr-two", "Second", 1),
   ];
+  fakeChat(fake);
   console.log("Open http://127.0.0.1:5191/pair#" + fake.issueKey());
 }

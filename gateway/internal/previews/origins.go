@@ -1,0 +1,30 @@
+// Package previews shows web servers on a Manager's Machine to paired browsers.
+//
+// A browser opens one in three steps:
+//
+//  1. POST /v1/projects/{project}/manager/previews with {"port": 3000}. Gateway answers
+//     it itself, with {"origin": "https://p-….preview.HOST", "ticket": "…"}.
+//  2. POST {origin}/.well-known/projects-preview with the ticket as the body and with
+//     credentials. The answer 204 sets a cookie for this origin.
+//  3. Load the origin in a frame.
+package previews
+
+import (
+	"net/netip"
+	"net/url"
+)
+
+// Origins matches the origins of all previews in a Content-Security-Policy, for a web
+// client at this origin. It is empty if there are none. An IP address has no
+// subdomains, and without HTTPS a browser takes a preview on localhost for another
+// site, and keeps its cookie out of the frame.
+func Origins(client *url.URL) string {
+	if _, err := netip.ParseAddr(client.Hostname()); err == nil || client.Scheme != "https" {
+		return ""
+	}
+	return originOf(client, "*")
+}
+
+func originOf(client *url.URL, label string) string {
+	return "https://" + label + ".preview." + client.Host
+}

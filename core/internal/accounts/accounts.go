@@ -60,6 +60,7 @@ type Service struct {
 	closed    bool
 	exclusive map[id.Account]bool
 	observed  map[id.Account]Observation
+	catalogs  map[id.Account]*listing
 	attempts  map[string]*attempt
 	live      map[id.Account]*instance
 	held      map[key]*hold // Sessions that a lease has open.
@@ -70,6 +71,7 @@ func New(db *store.DB, log *events.Log, providers map[string]Factory) *Service {
 	s := &Service{db: db, log: log, providers: providers, live: map[id.Account]*instance{}, held: map[key]*hold{}}
 	s.exclusive = map[id.Account]bool{}
 	s.observed = map[id.Account]Observation{}
+	s.catalogs = map[id.Account]*listing{}
 	s.attempts = map[string]*attempt{}
 	s.life, s.stop = context.WithCancel(context.Background())
 	s.close = sync.OnceFunc(s.shut)

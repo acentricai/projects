@@ -20,9 +20,11 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/hosts"
+	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
@@ -47,7 +49,7 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema,
+	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
 		team.Schema, loop.Schema, messages.Schema)
 	if err != nil {
 		return err
@@ -101,12 +103,23 @@ func Run(ctx context.Context, c Config) (err error) {
 	mail := messages.New(log, engine)
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
 	callbacks := commands.Handlers{
-		Environment: git.CommandEnvironment(team.MachineAssigned),
-		Activity:    work(log),
-		Deliver:     native.Deliver,
+		// Setup already belongs to a project, even before a member can use it.
+		Environment: git.CommandEnvironment(func(tx *store.Tx, m id.Machine) (bool, error) {
+			project, err := ms.Project(tx, m)
+			return project != "", err
+		}),
+		Activity: work(log),
+		Deliver:  native.Deliver,
 	}
 	registry := tools.New()
+	netService := network.New(db, ms, jobs)
+	if err := tools.RegisterNetwork(registry, netService); err != nil {
+		return err
+	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterEvents(registry, callers, log); err != nil {
+		return err
+	}
 	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
 		return err
 	}
@@ -115,6 +128,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Changes(db, log),
 		handlers.Clients(git.DropClient, invitations.DropClient, ac.DropClient),
 		handlers.Accounts(db, ac),
+		handlers.AccountModels(db, log, ac),
 		handlers.GitHub(git),
 		handlers.Personal(personal, log),
 		handlers.Hosts(links),
@@ -125,6 +139,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
+		handlers.Setup(db, ac, ms),
 		handlers.Messages(db, log, engine, mail),
 		handlers.Transcript(db, engine),
 	)
@@ -156,7 +171,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve}); err != nil {
+	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve, Network: netService.Serve}); err != nil {
 		// A stop can race with the initial registry read after the sockets
 		// have been created, before the service starts accepting requests.
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -186,6 +201,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
 	workers := []func() error{
+		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
 		func() error { return jobs.Run(ctx, callbacks) },
 		func() error { return engine.Run(ctx, native) },
 		func() error { return server.Serve(ctx, client, operator) },

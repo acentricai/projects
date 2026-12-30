@@ -44,6 +44,16 @@ func Replay(tx *Tx, r Request) (result string, found bool, err error) {
 	return result, true, nil
 }
 
+// Result returns what an earlier request led to, for a reader that knows its key
+// but not its content. To repeat a request, use Replay.
+func Result(tx *Tx, scope, actor, operation, key string) (result string, found bool, err error) {
+	err = tx.QueryRow(`SELECT result FROM receipts WHERE scope=? AND actor=? AND operation=? AND key=?`, scope, actor, operation, key).Scan(&result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	return result, err == nil, err
+}
+
 // Save stores the result in the transaction that has the effect.
 func Save(tx *Tx, r Request, result string) error {
 	if r.Key == "" || len(r.Key) > 200 {
