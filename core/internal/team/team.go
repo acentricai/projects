@@ -30,7 +30,7 @@ type NewProject struct {
 	Size     string
 	Avatar   Avatar
 	Name     string
-	Timezone string // Empty is UTC.
+	Timezone string // Empty is that of the owner.
 	Grants   accounts.Grants
 	Manager  NewMember
 }
@@ -52,11 +52,9 @@ type NewSubagent struct {
 
 // CreateProject creates a project with its Manager.
 func (s *Service) CreateProject(tx *store.Tx, n NewProject) (Subject, error) {
-	if n.Timezone == "" {
-		n.Timezone = "UTC"
-	}
-	if zone, err := time.LoadLocation(n.Timezone); err != nil || zone == time.Local {
-		return Subject{}, problem.Invalid.Errorf("unknown timezone %q", n.Timezone)
+	zone, err := projectZone(tx, n.Timezone)
+	if err != nil {
+		return Subject{}, err
 	}
 	if !validName(n.Name) {
 		return Subject{}, errName
@@ -69,7 +67,7 @@ func (s *Service) CreateProject(tx *store.Tx, n NewProject) (Subject, error) {
 		n.Size = "small"
 	}
 	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, size, gradient, avatar, picture, created)
- VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), n.Timezone, n.Size, n.Avatar.Gradient, n.Avatar.Version, n.Avatar.PNG, now()); err != nil {
+ VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), zone, n.Size, n.Avatar.Gradient, n.Avatar.Version, n.Avatar.PNG, now()); err != nil {
 		return Subject{}, err
 	}
 	if err := insertGrants(tx, p, n.Grants); err != nil {

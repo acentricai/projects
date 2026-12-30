@@ -11,7 +11,6 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/problem"
-	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/workflows"
@@ -42,7 +41,7 @@ func ProjectGrants(db *store.DB, ac *accounts.Service, group *team.Service, engi
 			p, k := id.Project(r.PathValue("project")), id.Account(r.PathValue("account"))
 			edit := workflows.GrantEdit{Before: accountGrants(api.Grants{k: in.Before})[k], Next: accountGrants(api.Grants{k: in.Grants})[k]}
 			if c := in.Confirmed; c != nil {
-				edit.Confirmed = &accounts.Choice{Account: c.Account, Model: c.Model, Reasoning: provider.Reasoning(c.Reasoning), Persistent: c.Persistent}
+				edit.Confirmed = new(choiceOf(*c))
 			}
 			result, err := workflows.EditGrants(ctx, db, ac, group, engine, p, k, edit)
 			out := grantView(result.ProjectAccess)
