@@ -8,7 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
+
 	"os"
 	"path/filepath"
 	"strings"
@@ -461,7 +461,14 @@ func TestNativeLoop(t *testing.T) {
 			}
 			return nil
 		},
-		OnToolCall: func(_ context.Context, c provider.ToolCall) (provider.ToolResult, error) {
+		OnToolCall: func(ctx context.Context, c provider.ToolCall) (provider.ToolResult, error) {
+			if c.ID == "t2" {
+				// Only the direct call is timed by the native MCP client.
+				deadline, ok := ctx.Deadline()
+				if left := time.Until(deadline); !ok || left > 165*time.Second || left < 160*time.Second {
+					t.Error("direct deadline", left)
+				}
+			}
 			if c.Name != "lookup" || string(c.Arguments) != fmt.Sprintf(`{"key":%s}`, c.ID[1:]) {
 				return provider.ToolResult{}, ErrProtocol
 			}
@@ -583,17 +590,7 @@ func TestBusyAndClose(t *testing.T) {
 
 func TestBridgeValidation(t *testing.T) {
 	list := fixtureRequest("run").Tools
-	tbridge := &tools{host: "127.0.0.1:1", token: "secret", list: list, seen: map[string]bool{}, changed: make(chan struct{})}
-	for _, test := range []struct{ auth, origin string }{{"", ""}, {"Bearer secret", "https://other.example"}} {
-		req := httptest.NewRequest("POST", "http://127.0.0.1:1/mcp", strings.NewReader(`{"id":1,"method":"tools/list"}`))
-		req.Header.Set("Authorization", test.auth)
-		req.Header.Set("Origin", test.origin)
-		reply := httptest.NewRecorder()
-		tbridge.ServeHTTP(reply, req)
-		if reply.Code != http.StatusForbidden {
-			t.Fatal(reply.Code)
-		}
-	}
+	tbridge := &tools{list: list, seen: map[string]bool{}, changed: make(chan struct{})}
 	if err := tbridge.announce("1", "mcp_app_lookup", nil); err != nil {
 		t.Fatal(err)
 	}

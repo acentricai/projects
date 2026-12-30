@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"sync"
@@ -273,7 +274,8 @@ func (t *tools) call(ctx context.Context, name string, raw json.RawMessage) (pro
 }
 
 func (t *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Host != t.host || r.URL.Path != "/mcp" || r.Method != "POST" || r.Header.Get("Authorization") != "Bearer "+t.token || r.Header.Get("Origin") != "" {
+	auth := r.Header.Values("Authorization")
+	if r.Host != t.host || r.URL.Path != "/mcp" || r.Method != "POST" || len(r.Header.Values("Origin")) != 0 || len(auth) != 1 || auth[0] != "Bearer "+t.token {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
@@ -285,7 +287,9 @@ func (t *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Arguments             json.RawMessage
 		}
 	}
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&req) != nil {
+	// Do not dispatch a valid prefix of an oversized or multi-object body.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+	if err != nil || json.Unmarshal(body, &req) != nil {
 		w.WriteHeader(400)
 		return
 	}
