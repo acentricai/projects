@@ -2,10 +2,16 @@ package workflows
 
 import (
 	"context"
+	"errors"
+	"maps"
 	"slices"
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
 )
 
 func sameRule(a, b *accounts.ModelGrant) bool {
@@ -76,4 +82,75 @@ func CheckGrantChanges(ctx context.Context, ac *accounts.Service, k id.Account, 
 		}
 	}
 	return nil
+}
+
+// GrantEdit targets one account. A confirmation belongs to the exact choice
+// shown to the owner, not to an assignment that replaced it during discovery.
+type GrantEdit struct {
+	Before, Next map[string]*accounts.ModelGrant
+	Confirmed    *accounts.Choice
+}
+
+type GrantResult struct {
+	team.ProjectAccess
+	Confirm bool
+}
+
+func EditGrants(ctx context.Context, db *store.DB, ac *accounts.Service, group *team.Service, engine *loop.Service, p id.Project, k id.Account, in GrantEdit) (GrantResult, error) {
+	var current GrantResult
+	load := func(tx *store.Tx) error {
+		if _, err := accounts.Get(tx, k); err != nil {
+			return err
+		}
+		var err error
+		current.ProjectAccess, err = team.Access(tx, p)
+		return err
+	}
+	if err := db.Read(ctx, load); err != nil {
+		return current, err
+	}
+	if !maps.EqualFunc(current.Grants[k], in.Before, sameRule) {
+		return current, problem.Conflict
+	}
+	if maps.EqualFunc(in.Before, in.Next, sameRule) {
+		return current, nil
+	}
+	revision := current.Revision
+	if err := CheckGrantChanges(ctx, ac, k, in.Before, current.Inactive[k], in.Next); err != nil {
+		if errors.Is(err, accounts.ErrDenied) {
+			return current, problem.Conflict
+		}
+		return current, err
+	}
+	err := db.Write(ctx, func(tx *store.Tx) error {
+		if err := load(tx); err != nil {
+			return err
+		}
+		if current.Revision != revision {
+			return problem.Conflict
+		}
+		next := maps.Clone(current.Grants)
+		if len(in.Next) == 0 {
+			delete(next, k)
+		} else {
+			next[k] = in.Next
+		}
+		c := current.Manager
+		if c.Account == k && current.Grants[k][c.Model] != nil && !loop.StillAllowed(c, current.Grants, next) && (in.Confirmed == nil || *in.Confirmed != c) {
+			current.Confirm = true
+			return problem.Conflict
+		}
+		if err := group.SaveAccess(tx, p, k, current.ProjectAccess, next); err != nil {
+			return err
+		}
+		agents, err := team.Agents(tx, p)
+		if err != nil {
+			return err
+		}
+		if err = engine.GrantsChanged(tx, agents, current.Grants, next); err != nil {
+			return err
+		}
+		return load(tx)
+	})
+	return current, err
 }

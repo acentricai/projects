@@ -15,6 +15,7 @@ CREATE TABLE projects (
  name TEXT NOT NULL,
  timezone TEXT NOT NULL,
  description TEXT NOT NULL DEFAULT '',
+ inactive TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(inactive)), -- Saved restrictions, never permission.
  gradient INTEGER NOT NULL DEFAULT 0 CHECK(gradient BETWEEN 0 AND 5),
  avatar TEXT NOT NULL DEFAULT '',
  picture BLOB CHECK((avatar='')=(picture IS NULL)),
