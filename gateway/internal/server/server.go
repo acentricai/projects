@@ -200,6 +200,12 @@ func (s *Server) paired(next func(http.ResponseWriter, *http.Request, devices.De
 // Run cleans up after removed devices until ctx ends.
 func (s *Server) Run(ctx context.Context) { s.devices.Run(ctx, s.core.drop) }
 
+// Close releases idle connections to Core and the prepared session statements.
+func (s *Server) Close() error {
+	s.core.transport.CloseIdleConnections()
+	return s.devices.Close()
+}
+
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

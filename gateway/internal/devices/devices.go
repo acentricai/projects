@@ -55,6 +55,8 @@ type Devices struct {
 	// Held while the tables change and while a request enters. So a request either
 	// finds its device removed, or is known here and ends with the removal.
 	mu      sync.Mutex
+	byToken *sql.Stmt
+	byID    *sql.Stmt
 	running map[string]map[*Session]struct{} // By device.
 	changed chan struct{}                    // Closed at the next change.
 
