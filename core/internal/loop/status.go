@@ -281,16 +281,16 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 			return nil, err
 		}
 		s.mu.Lock()
-		now := s.ended[a]
-		if now.run == "" || now.run != st.Run {
-			now = ended{}
+		at := s.ended[a]
+		if at.run == "" || at.run != st.Run {
+			at = ended{}
 			if slot := s.slots[a]; slot != nil {
-				now.phase, now.since = slot.phase, slot.since
+				at.phase, at.since = slot.phase, slot.since
 			}
 		}
 		s.mu.Unlock()
-		if now.phase != "" && now.phase != Recovering && now.phase != Checking {
-			st.Activity, st.Phase, st.Since = Working, now.phase, now.since
+		if at.phase != "" && at.phase != Recovering && at.phase != Checking {
+			st.Activity, st.Phase, st.Since = Working, at.phase, at.since
 		}
 		switch {
 		case state == "uncertain" && st.Phase == "" && st.Problem == "":
