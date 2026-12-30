@@ -1,4 +1,5 @@
 DELETE /v1/projects/{project}
+GET /v1/boat
 GET /v1/changes
 GET /v1/owner
 GET /v1/owner/avatar/{version}
@@ -15,4 +16,5 @@ POST /v1/projects/{project}/attachments
 POST /v1/projects/{project}/members
 POST /v1/projects/{project}/members/{member}/messages
 POST /v1/projects/{project}/members/{member}/resume
+PUT /v1/boat
 PUT /v1/projects/{project}/members/{member}/read
