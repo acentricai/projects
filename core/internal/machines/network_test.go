@@ -68,3 +68,49 @@ func TestNetworkAssignment(t *testing.T) {
 		t.Fatal("returned Machine still reachable", err)
 	}
 }
+
+func TestPersonalDisconnectAndAssignment(t *testing.T) {
+	ctx := t.Context()
+	db := storetest.Open(t, events.Schema, Schema)
+	s := New(db, events.New(), nil)
+	var managed, personal id.Machine
+	project := id.New[id.Project]()
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		var err error
+		managed, err = s.Reserve(tx, Spec{})
+		if err != nil {
+			return err
+		}
+		personal, err = s.Attach(tx, "personal")
+		if err != nil {
+			return err
+		}
+		return s.Assign(tx, personal, project)
+	}))
+	check(t, db.Read(ctx, func(tx *store.Tx) error {
+		all, err := s.PersonalComputers(tx)
+		if err != nil {
+			return err
+		}
+		if len(all) != 1 || all[0].Project != project || all[0].ID != personal {
+			t.Error("wrong personal list", all)
+		}
+		return nil
+	}))
+	for m, want := range map[id.Machine]error{personal: problem.Conflict, managed: problem.NotFound} {
+		if err := db.Write(ctx, func(tx *store.Tx) error { _, err := s.RemovePersonal(tx, m); return err }); !errors.Is(err, want) {
+			t.Fatal(err)
+		}
+	}
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		if err := s.Unassign(tx, personal, project); err != nil {
+			return err
+		}
+		h, err := s.RemovePersonal(tx, personal)
+		if err != nil {
+			return err
+		}
+		_, err = s.Attach(tx, h)
+		return err
+	}))
+}

@@ -66,18 +66,11 @@ func New(db *store.DB, log *events.Log, hosts Hosts) *Service {
 
 // Attach binds a registered Host to one Machine until removal.
 func (s *Service) Attach(tx *store.Tx, host id.Host) (id.Machine, error) {
-	if host == "" {
-		return "", problem.Invalid.Errorf("a Host is required")
-	}
 	m := id.New[id.Machine]()
-	r, err := tx.Exec(`INSERT INTO machines(id,host) VALUES(?,?) ON CONFLICT(host) DO NOTHING`, m, host)
-	if err != nil {
+	if err := s.AttachAt(tx, m, host); err != nil {
 		return "", err
 	}
-	if n, _ := r.RowsAffected(); n == 0 {
-		return "", problem.Conflict.Errorf("the Host is already attached")
-	}
-	return m, s.log.Touch(tx, events.Machine, string(m))
+	return m, nil
 }
 
 func (s *Service) Host(tx *store.Tx, m id.Machine) (id.Host, error) {
