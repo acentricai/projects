@@ -439,15 +439,22 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
   await heading(p, "Night shift");
   const reason = "The Machine has not answered for 5 minutes.";
-  for (const state of ["starting", "ready", "offline"] as const) {
+  for (const [state, reason] of [
+    ["starting", undefined],
+    ["ready", "Old news."],
+    ["offline", "It sleeps."],
+  ] as const) {
     const [read] = await Promise.all([
       p.waitForResponse((r) => r.url().includes(member.id + "/messages")),
       chat.set(member, { machine: { state, reason, restartable: true } }),
     ]);
     await read.finished();
     await p.waitForTimeout(100);
-    assert.equal(await p.getByText(reason).count(), 0, state);
+    assert.equal(await p.locator(".chat-problem").count(), 0, state);
   }
+  chat.set(member, { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: true } });
+  await p.getByText("The setup script ended with an error.").waitFor();
+  assert.equal(await button(p, "Restart").count(), 0); // A restart would not repeat the setup.
   chat.set(member, { machine: { state: "not_answering", reason, restartable: false } });
   await p.getByText(reason).waitFor(); // An own Machine: nobody can restart it from here.
   assert.equal(await button(p, "Restart").count(), 0);

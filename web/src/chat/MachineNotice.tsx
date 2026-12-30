@@ -12,7 +12,10 @@ type Props = {
   onChange: (machine: MemberMachine) => void;
 };
 
-/** Says that the Machine hangs, and restarts it after a question. Other states are no fault. */
+/**
+ * Says that the setup of the Machine failed, or that it hangs, and then restarts it
+ * after a question. Other states are no fault.
+ */
 export function MachineNotice({ project, member, machine, onChange }: Props) {
   const notify = useToast();
   const [open, setOpen] = useState(false);
@@ -23,6 +26,13 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
     return (
       <div className="chat-problem flex" role="status">
         Restarting the Machine…
+      </div>
+    );
+  // With a reason, the setup failed. Without one, it still runs.
+  if (machine.state === "starting" && machine.reason)
+    return (
+      <div className="chat-problem flex" role="status">
+        {machine.reason}
       </div>
     );
   if (machine.state !== "not_answering") return null;
