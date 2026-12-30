@@ -1,0 +1,430 @@
+package loop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+// world is a Core with one account. The provider survives a crash, as the files of
+// a real one do. Everything in process belongs to the running Core.
+type world struct {
+	t     *testing.T
+	dir   string
+	model *scripted.Provider
+	turns chan *scripted.Turn // Unless the test plays the model itself.
+	tools Tools
+	setup func(*process)
+
+	account id.Account
+	grants  accounts.Grants
+	manager team.Subject
+
+	*process
+}
+
+// process is what a crash ends.
+type process struct {
+	db       *store.DB
+	team     *team.Service
+	loop     *Service
+	accounts *accounts.Service
+	kill     func() // Ends it at once: nothing it does afterwards has an effect.
+
+	dead     atomic.Bool
+	busy     atomic.Int32 // So many leases fail before anything is sent.
+	refusal  atomic.Pointer[provider.LimitError]
+	unsteady atomic.Pointer[provider.SteerReceipt]
+	asked    atomic.Pointer[question]
+}
+
+// question holds the next answer about the status of a session.
+type question struct{ asked, answer chan struct{} }
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func want(t *testing.T, err, target error) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		t.Fatalf("got %v, want %v", err, target)
+	}
+}
+
+func receive[T any](t *testing.T, c <-chan T) T {
+	t.Helper()
+	select {
+	case v := <-c:
+		return v
+	case <-time.After(10 * time.Second):
+		t.Fatal("nothing happened")
+		panic("unreachable")
+	}
+}
+
+// newWorld opens a Core that does not run agents yet. A nil play sends the turns
+// to the test.
+func newWorld(t *testing.T, play func(*scripted.Turn)) *world {
+	t.Helper()
+	w := &world{t: t, dir: storetest.Dir(t), turns: make(chan *scripted.Turn, 100), tools: newGates()}
+	if play == nil {
+		play = func(x *scripted.Turn) { w.turns <- x }
+	}
+	w.model = scripted.New(play)
+	w.open()
+	a, err := w.accounts.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
+	check(t, err)
+	w.account, w.grants = a.ID, accounts.Grants{a.ID: {scripted.Model: {}}}
+	w.write(func(tx *store.Tx) error {
+		w.manager, err = w.team.CreateProject(tx, team.NewProject{Name: "Test", Grants: w.grants,
+			Manager: team.NewMember{Machine: id.New[id.Machine](), Choice: w.choice()}})
+		return err
+	})
+	return w
+}
+
+func (w *world) choice() accounts.Choice {
+	return accounts.Choice{Account: w.account, Model: scripted.Model}
+}
+
+// open builds the modules as Core does when it starts.
+func (w *world) open() {
+	w.t.Helper()
+	db, err := store.Open(w.t.Context(), w.dir, events.Schema, accounts.Schema, team.Schema, Schema)
+	check(w.t, err)
+	log := events.New()
+	p := &process{db: db, team: team.New(log), accounts: accounts.New(db, log, map[string]accounts.Factory{"scripted": w.model.Open})}
+	p.loop, err = New(w.t.Context(), db, log, p)
+	check(w.t, err)
+	p.kill = func() { p.dead.Store(true); p.accounts.Close(); db.Close() }
+	w.process = p
+	w.t.Cleanup(func() { p.kill() })
+}
+
+// start runs the agents until the process is killed or the test ends.
+func (w *world) start() {
+	p := w.process
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := p.loop.Run(ctx, mortal{w.tools, p}); err != nil {
+			w.t.Error(err)
+		}
+	}()
+	p.kill = func() {
+		p.dead.Store(true)
+		p.db.Close()
+		cancel()
+		p.accounts.Close()
+		<-done
+	}
+}
+
+// restart is what happens after a crash.
+func (w *world) restart() {
+	w.kill()
+	w.open()
+	w.start()
+}
+
+var errDead = errors.New("this process has crashed")
+
+func (p *process) WithSelection(ctx context.Context, o accounts.Owner, c accounts.Choice, g accounts.Grants, use func(context.Context, accounts.Sessions) error) error {
+	if p.busy.Add(-1) >= 0 {
+		return provider.ErrCapacityExceeded
+	}
+	return p.accounts.WithSelection(ctx, o, c, g, func(ctx context.Context, s accounts.Sessions) error { return use(ctx, lent{s, p}) })
+}
+
+func (p *process) WithRecovery(ctx context.Context, account id.Account, session string, use func(context.Context, accounts.Repair) error) error {
+	return p.accounts.WithRecovery(ctx, account, session, func(ctx context.Context, r accounts.Repair) error { return use(ctx, repairing{r, p}) })
+}
+
+type lent struct {
+	accounts.Sessions
+	p *process
+}
+
+func (l lent) Create(ctx context.Context, c provider.SessionConfig) (provider.Session, error) {
+	s, err := l.Sessions.Create(ctx, c)
+	return conversation{s, l.p}, err
+}
+
+func (l lent) Open(ctx context.Context, session string) (provider.Session, error) {
+	s, err := l.Sessions.Open(ctx, session)
+	return conversation{s, l.p}, err
+}
+
+type conversation struct {
+	provider.Session
+	p *process
+}
+
+func (c conversation) Run(ctx context.Context, r provider.RunRequest, h provider.Handlers) (provider.Result, error) {
+	if c.p.dead.Load() {
+		return provider.Result{}, errDead
+	}
+	if limit := c.p.refusal.Swap(nil); limit != nil {
+		return provider.Result{}, limit
+	}
+	return c.Session.Run(ctx, r, h)
+}
+
+func (c conversation) Status(ctx context.Context) (provider.SessionStatus, error) {
+	if q := c.p.asked.Swap(nil); q != nil {
+		close(q.asked)
+		<-q.answer
+	}
+	return c.Session.Status(ctx)
+}
+
+func (c conversation) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
+	if c.p.dead.Load() {
+		return provider.SteerReceipt{}, errDead
+	}
+	if x := c.p.unsteady.Swap(nil); x != nil {
+		return provider.SteerReceipt{MessageID: r.MessageID, AttemptID: r.Run.AttemptID, State: x.State}, provider.ErrStaleRun
+	}
+	return c.Session.Steer(ctx, r)
+}
+
+func (c conversation) Rollback(ctx context.Context) error {
+	return repairing{c.Session, c.p}.Rollback(ctx)
+}
+
+type repairing struct {
+	accounts.Repair
+	p *process
+}
+
+func (r repairing) Rollback(ctx context.Context) error {
+	if r.p.dead.Load() {
+		return errDead
+	}
+	return r.Repair.Rollback(ctx)
+}
+
+func (r repairing) Adopt(ctx context.Context, a provider.Adoption) (provider.Result, error) {
+	if r.p.dead.Load() {
+		return provider.Result{}, errDead
+	}
+	return r.Repair.Adopt(ctx, a)
+}
+
+// mortal makes sure that a dead process calls no tools.
+type mortal struct {
+	Tools
+	p *process
+}
+
+func (m mortal) Call(ctx context.Context, at Attempt, c provider.ToolCall, release <-chan struct{}) (provider.ToolResult, error) {
+	if m.p.dead.Load() {
+		return provider.ToolResult{}, errDead
+	}
+	return m.Tools.Call(ctx, at, c, release)
+}
+
+// gates is a tool that the test lets return.
+type gates chan gate
+
+type gate struct {
+	at      Attempt
+	call    provider.ToolCall
+	release <-chan struct{}
+	done    chan struct{}
+}
+
+func newGates() gates { return make(gates, 100) }
+
+func (g gates) Definitions(team.Subject) []provider.Tool {
+	return []provider.Tool{{Name: "test", InputSchema: json.RawMessage(`{"type":"object"}`)}}
+}
+
+func (g gates) Call(ctx context.Context, at Attempt, c provider.ToolCall, release <-chan struct{}) (provider.ToolResult, error) {
+	x := gate{at, c, release, make(chan struct{})}
+	g <- x
+	select {
+	case <-ctx.Done():
+		return provider.ToolResult{}, ctx.Err()
+	case <-release:
+		return provider.ToolResult{Text: "released"}, nil
+	case <-x.done:
+		return provider.ToolResult{Text: "completed"}, nil
+	}
+}
+
+func (g gates) Evidence(context.Context, Attempt, provider.ToolCall) (Evidence, error) {
+	return "", nil
+}
+
+func (w *world) write(fn func(*store.Tx) error) {
+	w.t.Helper()
+	check(w.t, w.db.Write(w.t.Context(), fn))
+}
+
+func (w *world) read(fn func(*store.Tx) error) {
+	w.t.Helper()
+	check(w.t, w.db.Read(w.t.Context(), fn))
+}
+
+func (w *world) member() (m team.Subject) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) (err error) {
+		m, err = w.team.CreateMember(tx, w.manager, team.NewMember{Name: "Member", Machine: id.New[id.Machine](), Choice: w.choice()})
+		return err
+	})
+	return m
+}
+
+// message is an input that the model sees as one readable line.
+func message(key string, d team.Delivery) Input {
+	return Input{Key: key, Kind: KindSystem, Delivery: d, Text: "input " + key, At: time.Unix(1, 0)}
+}
+
+func (w *world) send(a team.Subject, key string, d team.Delivery) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) error { return w.loop.Enqueue(tx, a.Agent, message(key, d)) })
+}
+
+func (w *world) pause(a team.Subject) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) error { return w.loop.Pause(tx, a.Agent) })
+}
+
+func (w *world) resume(a team.Subject) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) error { return w.loop.Resume(tx, a.Agent) })
+}
+
+func (w *world) status(a team.Subject) (st Status) {
+	w.t.Helper()
+	w.read(func(tx *store.Tx) error {
+		all, err := w.loop.Status(tx, []id.Agent{a.Agent})
+		st = all[a.Agent]
+		return err
+	})
+	return st
+}
+
+// wait returns the status once it satisfies the condition.
+func (w *world) wait(a team.Subject, what string, ok func(Status) bool) Status {
+	w.t.Helper()
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(time.Millisecond) {
+		st := w.status(a)
+		if ok(st) {
+			return st
+		}
+		if time.Now().After(deadline) {
+			w.t.Fatalf("the agent is not %s: %+v", what, st)
+		}
+	}
+}
+
+// settled waits until an agent has nothing to do.
+func (w *world) settled(a team.Subject) {
+	w.t.Helper()
+	w.wait(a, "settled", func(st Status) bool {
+		return st.Activity == Idle && st.Problem == "" && st.Waiting == "" && st.Inputs == 0
+	})
+}
+
+func (w *world) stopped(a team.Subject, p Problem) {
+	w.t.Helper()
+	w.wait(a, "stopped with "+string(p), func(st Status) bool { return st.Phase == "" && st.Problem == p })
+}
+
+func (w *world) transcript(a team.Subject) (all []Entry) {
+	w.t.Helper()
+	w.read(func(tx *store.Tx) (err error) {
+		all, err = w.loop.Transcript(tx, a.Agent, Window{}, 1000)
+		return err
+	})
+	return all
+}
+
+func (w *world) inputs(a team.Subject) (all []Received) {
+	w.t.Helper()
+	w.read(func(tx *store.Tx) (err error) { all, err = w.loop.Inputs(tx, a.Agent, 0, 1000); return err })
+	return all
+}
+
+func states(all []Received) (out []State) {
+	for _, in := range all {
+		out = append(out, in.State)
+	}
+	return out
+}
+
+// begin stores a turn with everything that waits, without a provider.
+func (w *world) begin(a team.Subject, run id.Run) (t turn, b batch, err error) {
+	w.t.Helper()
+	t = turn{Subject: a, run: run, session: "session", choice: w.choice()}
+	err = w.db.Write(w.t.Context(), func(tx *store.Tx) error {
+		_, _, revision, err := team.Assignment(tx, a.Agent)
+		if err != nil {
+			return err
+		}
+		if b, err = load(tx, a.Agent, true); err != nil {
+			return err
+		}
+		return w.loop.begin(tx, admission{revision: revision}, t, b)
+	})
+	return t, b, err
+}
+
+func (w *world) steer(t turn, attempt string) (b batch, err error) {
+	w.t.Helper()
+	err = w.db.Write(w.t.Context(), func(tx *store.Tx) error {
+		if b, err = load(tx, t.Agent, false); err != nil {
+			return err
+		}
+		if b.empty() {
+			return errChanged
+		}
+		return bindSteer(tx, t, w.choice(), provider.RunRef{SessionID: t.session, RunID: string(t.run), AttemptID: attempt}, b)
+	})
+	return b, err
+}
+
+func (w *world) record(t turn, sequence uint64, item provider.Item, steered batch) error {
+	return w.db.Write(w.t.Context(), func(tx *store.Tx) error {
+		return record(tx, t.Agent, provider.Event{RunID: string(t.run), Sequence: sequence, Item: item}, steered)
+	})
+}
+
+func (w *world) commit(t turn, c provider.RunCheckpoint) error {
+	c.RunID = string(t.run)
+	return w.db.Write(w.t.Context(), func(tx *store.Tx) error { return w.loop.commit(tx, t, c) })
+}
+
+func (w *world) rollback(t turn) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) error {
+		return errors.Join(w.loop.uncertain(tx, t), w.loop.rollback(tx, t, nil))
+	})
+}
+
+func equal[T comparable](t *testing.T, what string, got []T, want ...T) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s: got %v, want %v", what, got, want)
+	}
+}

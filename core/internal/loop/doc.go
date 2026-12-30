@@ -2,7 +2,16 @@
 //
 // Does: keeps the inputs of each agent, starts and settles its turns, steers,
 // waits, recovers after a crash and writes the transcript.
-// Owns: inputs, turns, transcript, waits, repairs, boundaries.
+// Owns: loops, inputs, turns, transcript, waits, repairs, boundaries.
 // Not here: what the tools of an agent do. They are given to Run.
 // Conversations between people and agents are in messages.
+//
+// The rule behind all of it: save the intent, act, save the result. A turn and its
+// inputs are stored before the provider is called, an event before it is
+// acknowledged, and a tool runs only after its call is stored. After a crash the
+// loop looks at what happened and never repeats it.
+//
+// No transaction and no lock spans a call to a provider, a tool or a wait, so a
+// tool can call back into Core for the same agent. An agent belongs to one
+// goroutine at a time, see slot.
 package loop

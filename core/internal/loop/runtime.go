@@ -1,0 +1,272 @@
+package loop
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+// Run starts turns and repairs until ctx ends, and returns when everything it
+// started has settled. Agents have no goroutine while they are idle.
+func (s *Service) Run(ctx context.Context, t Tools) error {
+	s.tools = t
+	var work sync.WaitGroup
+	defer work.Wait()
+	done := make(chan id.Agent)
+	timer := time.NewTimer(time.Hour)
+	defer timer.Stop()
+	for {
+		found, err := s.scan(ctx)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err != nil {
+			slog.Error("cannot read the inputs of agents, trying again", "error", err)
+			found.next = time.Now().Add(time.Second)
+		}
+		for _, run := range found.repairs {
+			s.start(ctx, &work, done, run.agent, Recovering, func(*slot) error { return s.recover(ctx, run.run) })
+		}
+		for _, a := range found.ready {
+			s.start(ctx, &work, done, a, Starting, func(slot *slot) error { return s.execute(ctx, a, slot) })
+		}
+		timer.Stop()
+		if !found.next.IsZero() {
+			timer.Reset(max(0, time.Until(found.next)))
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-s.changed:
+		case <-timer.C:
+		case a := <-done:
+			// Not earlier, so that a scan cannot start the agent twice. What arrived
+			// while the slot was given back is found by the next scan.
+			s.mu.Lock()
+			delete(s.slots, a)
+			s.mu.Unlock()
+		}
+	}
+}
+
+// start reserves an agent and does the work, or wakes whoever has it already.
+func (s *Service) start(ctx context.Context, all *sync.WaitGroup, done chan<- id.Agent, a id.Agent, phase Phase, work func(*slot) error) {
+	s.mu.Lock()
+	have := s.slots[a]
+	own := &slot{wake: make(chan struct{}, 1), phase: phase, since: time.Now()}
+	if have == nil {
+		s.slots[a] = own
+	}
+	s.mu.Unlock()
+	if have != nil {
+		pulse(have.wake)
+		return
+	}
+	all.Go(func() {
+		err := work(own)
+		if missing := errors.Is(err, problem.NotFound); err != nil && !missing && ctx.Err() == nil {
+			slog.Error("an agent cannot continue, trying again", "agent", a, "error", err)
+			select {
+			case <-time.After(time.Second):
+			case <-ctx.Done():
+			}
+		}
+		select {
+		case done <- a:
+		case <-ctx.Done():
+		}
+	})
+}
+
+func (s *Service) occupy(slot *slot, run id.Run, stop context.CancelFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot.run, slot.stop = run, stop
+}
+
+type found struct {
+	ready   []id.Agent // Can start a turn, or steer into one.
+	repairs []uncertainRun
+	next    time.Time // When something is due that is not yet. Zero if nothing is.
+}
+
+type uncertainRun struct {
+	agent id.Agent
+	run   id.Run
+}
+
+// scan finds all work from the tables alone. Signals only make it look sooner.
+func (s *Service) scan(ctx context.Context) (f found, err error) {
+	now := time.Now().UnixNano()
+	soon := func(due int64) {
+		if at := time.Unix(0, due); f.next.IsZero() || at.Before(f.next) {
+			f.next = at
+		}
+	}
+	err = s.db.Read(ctx, func(tx *store.Tx) error {
+		f = found{}
+		var waiting []id.Agent
+		rows, err := tx.Query(`SELECT i.agent, coalesce(w.due, 0) FROM (SELECT DISTINCT agent FROM inputs WHERE run IS NULL) i
+ LEFT JOIN loops l ON l.agent=i.agent LEFT JOIN waits w ON w.agent=i.agent
+ WHERE coalesce(l.paused, 0)=0 AND coalesce(l.problem, '')='' AND coalesce(w.due, 0)>=0
+ AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.agent=i.agent AND t.state IN ('active', 'uncertain') AND t.state='uncertain')`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a id.Agent
+			var due int64
+			if err := rows.Scan(&a, &due); err != nil {
+				return err
+			}
+			if due > now {
+				soon(due)
+			} else {
+				waiting = append(waiting, a)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if f.ready, err = team.Active(tx, waiting); err != nil {
+			return err
+		}
+		// Also of paused and archived agents. A problem needs somebody to act first.
+		rows, err = tx.Query(`SELECT t.agent, t.run, coalesce(r.due, 0) FROM turns t LEFT JOIN repairs r ON r.run=t.run
+ LEFT JOIN loops l ON l.agent=t.agent WHERE t.state IN ('active', 'uncertain') AND t.state='uncertain' AND coalesce(l.problem, '')=''`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var u uncertainRun
+			var due int64
+			if err := rows.Scan(&u.agent, &u.run, &due); err != nil {
+				return err
+			}
+			if due > now {
+				soon(due)
+			} else {
+				f.repairs = append(f.repairs, u)
+			}
+		}
+		return rows.Err()
+	})
+	return f, err
+}
+
+// execute runs one turn of an agent. Only failures before the turn is stored are
+// repeated here. Afterwards the provider may have seen the prompt.
+func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error {
+	for attempt := 0; ; attempt++ {
+		a, err := s.admit(ctx, agent)
+		if errors.Is(err, errChanged) || errors.Is(err, ErrUnsettled) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		stored := false
+		owner := accounts.Owner{Project: a.Project, Member: a.Member, Agent: a.Agent}
+		err = s.accounts.WithSelection(ctx, owner, a.choice, a.grants, func(ctx context.Context, p accounts.Sessions) error {
+			plan, err := s.prepare(ctx, a, p)
+			if err != nil || plan.batch.empty() {
+				return err
+			}
+			stored = true
+			return s.drive(ctx, a, plan, slot)
+		})
+		switch {
+		case err == nil || errors.Is(err, errChanged) || ctx.Err() != nil:
+			return nil
+		case stored || !transient(err) || attempt == 2:
+			return s.failed(ctx, a, err)
+		}
+		select {
+		case <-time.After(250 * time.Millisecond << attempt):
+		case <-ctx.Done():
+			return nil
+		}
+	}
+}
+
+// failed decides what a failure means for the agent: a delay, or a problem that
+// somebody has to solve. It says nothing about an agent that has changed since.
+func (s *Service) failed(ctx context.Context, a admission, failure error) error {
+	return s.save(ctx, func(tx *store.Tx) error {
+		open, err := unsettled(tx, a.Agent)
+		if err != nil {
+			return err
+		}
+		if open {
+			switch {
+			case permanent(failure):
+				return s.halt(tx, a.Subject, problemOf(failure))
+			case transient(failure) || errors.Is(failure, provider.ErrSessionLost):
+				return s.hold(tx, a.Agent, a.choice, Failure) // After the repair.
+			}
+			return nil
+		}
+		if _, _, revision, err := team.Assignment(tx, a.Agent); err != nil || revision != a.revision {
+			return err
+		}
+		if paused, err := isPaused(tx, a.Agent); err != nil || paused {
+			return err
+		}
+		if _, limited := errors.AsType[*provider.LimitError](failure); limited {
+			return s.hold(tx, a.Agent, a.choice, Limit)
+		}
+		if transient(failure) {
+			return s.hold(tx, a.Agent, a.choice, Failure)
+		}
+		slog.Warn("an agent has stopped", "agent", a.Agent, "problem", problemOf(failure))
+		return s.halt(tx, a.Subject, problemOf(failure))
+	})
+}
+
+func backoff(attempts int) time.Duration {
+	return min(2*time.Second<<min(attempts, 10), 15*time.Minute)
+}
+
+// permanent failures stay the same until somebody signs in, changes the choice or
+// grants more.
+func permanent(err error) bool {
+	for _, target := range []error{
+		provider.ErrNotSignedIn, provider.ErrLogin, provider.ErrModel, provider.ErrUnsupported, provider.ErrIsolation, provider.ErrInvalidRequest,
+		accounts.ErrDenied, accounts.ErrInvalid, accounts.ErrEffortRequired,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func transient(err error) bool {
+	if permanent(err) {
+		return false
+	}
+	for _, target := range []error{
+		provider.ErrSessionBusy, provider.ErrLimitsUnavailable, provider.ErrCapacityExceeded, provider.ErrWorkerLost, provider.ErrProfileBusy,
+		accounts.ErrBusy, problem.Busy, problem.Offline, problem.Unavailable, context.DeadlineExceeded,
+		syscall.ECONNRESET, syscall.ECONNREFUSED, syscall.ENETUNREACH, syscall.EHOSTUNREACH, syscall.EPIPE,
+	} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	n, ok := errors.AsType[net.Error](err)
+	return ok && n.Timeout()
+}
