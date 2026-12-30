@@ -44,6 +44,7 @@ type TemplateAction struct {
 // The previous snapshot remains authoritative until Boat confirms the
 // builder's own save. Private receipts never enter the public view.
 type templateRecord struct {
+	Deleting bool
 	Template
 	ActiveHash                       [32]byte
 	SnapshotID, Builder, Token, Size string
@@ -135,12 +136,8 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 		t.StartedAt = time.Now().UTC()
 	case "clear":
 		if t.Active {
-			var leased bool
-			if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM machines WHERE snapshot=? AND snapshot!='')`, templateName(p)).Scan(&leased); err != nil {
-				return Template{}, err
-			}
-			if leased {
-				return t.Template, problem.Conflict.Errorf("a Machine is being created from this template")
+			if err := checkTemplateLease(tx, p); err != nil {
+				return t.Template, err
 			}
 			t.State, t.Busy, t.Error = "clearing", true, ""
 		} else {
@@ -173,4 +170,38 @@ func activeTemplate(tx *store.Tx, _ id.Machine, p id.Project) (string, error) {
 		return "", errClearing
 	}
 	return templateName(p), nil
+}
+
+func checkTemplateLease(tx *store.Tx, p id.Project) error {
+	var leased bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM machines WHERE snapshot=? AND snapshot!='')`, templateName(p)).Scan(&leased); err != nil {
+		return err
+	}
+	if leased {
+		return problem.Conflict.Errorf("a Machine is being created from this template")
+	}
+	return nil
+}
+
+// DeleteTemplate joins project removal. No provider work happens in the
+// transaction, and no new build can race cleanup after the project is gone.
+func (s *Service) DeleteTemplate(tx *store.Tx, p id.Project) error {
+	t, err := loadTemplate(tx, p)
+	if err != nil || t.Deleting {
+		return err
+	}
+	if t.Busy {
+		return problem.Conflict.Errorf("template in use")
+	}
+	if err := checkTemplateLease(tx, p); err != nil {
+		return err
+	}
+	if !t.Active {
+		_, err := tx.Exec(`DELETE FROM templates WHERE project=?`, p)
+		return err
+	}
+	t.State, t.Busy, t.Deleting = "clearing", true, true
+	t.Logs, t.Script = "", ""
+	tx.AfterCommit(s.signalTemplates)
+	return s.saveTemplate(tx, p, &t)
 }

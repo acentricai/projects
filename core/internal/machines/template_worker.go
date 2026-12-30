@@ -84,7 +84,14 @@ func (s *Service) runTemplate(ctx context.Context, p id.Project) error {
 	}
 	switch t.State {
 	case "clearing":
-		if err := s.removeSnapshot(ctx, p, t); err == nil {
+		err := s.removeSnapshot(ctx, p, t)
+		if t.Deleting {
+			if err != nil && !errors.Is(err, errForeignSnapshot) {
+				return err
+			}
+			return s.db.Write(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`DELETE FROM templates WHERE project=?`, p); return err })
+		}
+		if err == nil {
 			t = templateRecord{Template: Template{State: "idle", Revision: t.Revision}}
 		} else {
 			t.State, t.Error = "failed", "Could not remove the project snapshot. Check Boat and retry."
@@ -199,6 +206,7 @@ func (s *Service) buildTemplate(ctx context.Context, p id.Project, t *templateRe
 	}
 	return nil
 }
+
 func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *templateRecord) error {
 	for {
 		snap, err := s.boat.Snapshot(ctx, templateName(p))
@@ -233,6 +241,8 @@ func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *template
 	}
 }
 
+var errForeignSnapshot = problem.Conflict.Errorf("snapshot changed outside the project")
+
 func (s *Service) removeSnapshot(ctx context.Context, p id.Project, t templateRecord) error {
 	if !t.Active {
 		return nil
@@ -246,8 +256,11 @@ func (s *Service) removeSnapshot(ctx context.Context, p id.Project, t templateRe
 	if err != nil {
 		return err
 	}
-	if snap.SnapshotID != t.SnapshotID || snap.Status != "ready" {
-		return problem.Conflict
+	if snap.SnapshotID != t.SnapshotID {
+		return errForeignSnapshot
+	}
+	if snap.Status != "ready" {
+		return link.ErrUnavailable
 	}
 	return s.boat.DeleteSnapshot(ctx, name)
 }
