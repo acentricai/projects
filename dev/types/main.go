@@ -119,6 +119,10 @@ func (g *generator) declare(t *ast.TypeSpec) error {
 	name := t.Name.Name
 	g.out.WriteByte('\n')
 	g.comment("", g.docs[t])
+	if name == "Upload" {
+		g.out.WriteString("export type Upload = Blob;\n")
+		return nil
+	}
 	s, ok := t.Type.(*ast.StructType)
 	if !ok {
 		ts, err := g.typeOf(t.Type)
