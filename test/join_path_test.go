@@ -184,3 +184,18 @@ func TestRuntimeControl(t *testing.T) {
 		t.Fatal("pause did not stop the original turn")
 	}
 }
+
+// A command can print arbitrary bytes. Its notice must still reach the model
+// and must not permanently block later notices for the same agent.
+func TestBinaryCommandNotice(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.script(t, `[
+ {"when":"first command","steps":[{"calls":[{"id":"one","name":"bash","arguments":{"command":"printf 'a\\000b'","wait":0}}]}]},
+ {"when":"next command","steps":[{"calls":[{"id":"two","name":"bash","arguments":{"command":"printf 'later-%s' output","wait":0}}]}]}]`)
+	path := l.create(t, l.attach(t, l.install(t)))
+	l.send(t, path, "first", "first command")
+	l.waitFor(t, path, "committed", "a\uFFFDb")
+	l.send(t, path, "next", "next command")
+	l.waitFor(t, path, "committed", "later-output")
+}

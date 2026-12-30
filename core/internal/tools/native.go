@@ -240,6 +240,9 @@ func (n *Native) Deliver(tx *store.Tx, st commands.Status, notice commands.Notic
 	if who.Machine != st.Machine {
 		return problem.Conflict
 	}
-	return n.Loop.Enqueue(tx, st.Agent, loop.Input{Key: notice.Key, Kind: loop.KindBash, Delivery: team.Notice, Text: notice.Output, Attachments: notice.Paths, Images: images(notice.Images), At: st.FinishedAt,
+	// A command can print arbitrary bytes. NUL is not valid in an input;
+	// passing one through would roll back every retry of the same notice.
+	text := strings.ReplaceAll(notice.Output, "\x00", "�")
+	return n.Loop.Enqueue(tx, st.Agent, loop.Input{Key: notice.Key, Kind: loop.KindBash, Delivery: team.Notice, Text: text, Attachments: notice.Paths, Images: images(notice.Images), At: st.FinishedAt,
 		Bash: &loop.Bash{Ref: notice.Ref, Exit: notice.Exit, Status: notice.Status, Duration: notice.Duration}})
 }
