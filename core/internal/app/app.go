@@ -101,6 +101,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
+	engine.IsBoat = ms.IsBoat
 	mail, err := messages.Open(ctx, db, log, engine, c.State)
 	if err != nil {
 		return err
@@ -123,10 +124,16 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterAccounts(registry, callers, ac, engine); err != nil {
+		return err
+	}
 	if err := tools.RegisterEvents(registry, callers, log); err != nil {
 		return err
 	}
 	if err := tools.RegisterMessages(registry, callers, post); err != nil {
+		return err
+	}
+	if err := tools.RegisterAutomations(registry, callers, post.Automations, c.MachineOrigin); err != nil {
 		return err
 	}
 	if err := tools.RegisterTemplates(registry, callers); err != nil {
@@ -138,6 +145,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Clients(git.DropClient, invitations.DropClient, ac.DropClient),
 		handlers.Accounts(db, ac),
 		handlers.AccountModels(db, log, ac),
+		handlers.AccountReports(db, ac),
 		handlers.GitHub(git),
 		handlers.Personal(personal, log),
 		handlers.Hosts(links),
@@ -221,12 +229,13 @@ func Run(ctx context.Context, c Config) (err error) {
 	workers := []func() error{
 		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
 		func() error { return jobs.Run(ctx, callbacks) },
+		func() error { post.Automations.Run(ctx); return nil },
 		func() error { return engine.Run(ctx, native) },
 		func() error { return mail.Run(ctx) },
 		func() error { return server.Serve(ctx, client, operator) },
 	}
 	if inbound != nil {
-		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal) })
+		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal, post.Automations) })
 	}
 	return runTogether(cancel, workers)
 }
