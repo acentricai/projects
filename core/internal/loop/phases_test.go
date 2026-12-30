@@ -60,7 +60,11 @@ func TestPhasesAreAnnounced(t *testing.T) {
 	if now := w.head(); now != head {
 		t.Error("a phase was stored", head, now)
 	}
+	reached, release := faulttest.Block(t, "loop/settle/after-commit")
 	x.Finish("done")
+	receive(t, reached)
+	w.told(h, a, "settling", func(st Status) bool { return st.Phase == Settling })
+	release()
 	w.told(h, a, "free", func(st Status) bool { return st.Phase == "" && st.Run == "" })
 }
 
