@@ -28,11 +28,16 @@ type TemplateHandlers struct {
 }
 
 type Template struct {
-	Revision              int64
-	Script, State         string
-	Busy, Active, Changed bool
-	BuiltAt, StartedAt    time.Time
-	Logs, Error           string
+	Revision  int64     `json:"revision"`
+	Script    string    `json:"script"`
+	State     string    `json:"state"` // idle, queued, building, saving, cleaning, ready, failed or clearing
+	Busy      bool      `json:"busy"`
+	Active    bool      `json:"active"`
+	Changed   bool      `json:"changed"` // The draft differs from the active script.
+	BuiltAt   time.Time `json:"built_at,omitzero"`
+	StartedAt time.Time `json:"started_at,omitzero"`
+	Logs      string    `json:"logs,omitempty"`
+	Error     string    `json:"error,omitempty"`
 }
 
 type TemplateAction struct {
@@ -129,6 +134,13 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 	case "build":
 		if strings.TrimSpace(t.Script) == "" || !boat.ValidSize(size) {
 			return Template{}, problem.Invalid.Errorf("expected a nonempty draft and sandbox size")
+		}
+		connected, err := s.Connected(tx)
+		if err != nil {
+			return Template{}, err
+		}
+		if !connected && s.keys.env == "" {
+			return Template{}, problem.Unavailable.Errorf("connect Boat before building a template")
 		}
 		t.State, t.Busy, t.Logs, t.Error = "queued", true, "", ""
 		t.Size = cmp.Or(size, "small")

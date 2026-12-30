@@ -83,6 +83,7 @@ const sampleProject id.Project = "pr-aaaaaaaaaaaaaaaaaaaaaaaaaa"
 func templateService(db *store.DB, b *templateProvider) *Service {
 	s := New(db, events.New(), nil)
 	s.boat = b
+	s.keys.env = "test"
 	s.handlers.Templates = TemplateHandlers{
 		Project:     func(*store.Tx, id.Project) (string, error) { return "small", nil },
 		Environment: func(context.Context) (map[string]string, error) { return map[string]string{"GH_TOKEN": "secret"}, nil },
