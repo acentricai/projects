@@ -66,7 +66,7 @@ func (s *Service) update(m id.Machine) {
 		if r.updating {
 			return nil
 		}
-		if r.token == "" || r.State != Attached && r.State != SettingUp || !hosts.Newer(s.bundled, r.Version) || !s.needsUpdate(r.Host) {
+		if r.token == "" || r.State != Attached && r.State != SettingUp || !hosts.Newer(s.bundled, r.Version) || (!s.needsUpdate(r.Host) && r.updateIssue != "installation") {
 			return problem.Conflict
 		}
 		if r.updateTarget != s.bundled {
@@ -84,7 +84,7 @@ func (s *Service) update(m id.Machine) {
 			return problem.Busy
 		}
 		r.updateTarget = s.bundled
-		_, err = tx.Exec(`UPDATE machines SET updating=1,update_target=?,update_attempts=?,update_after=0,update_issue='' WHERE id=?`, r.updateTarget, r.updateAttempts, m)
+		_, err = tx.Exec(`UPDATE machines SET updating=1,update_target=?,update_attempts=?,update_after=0 WHERE id=?`, r.updateTarget, r.updateAttempts, m)
 		if err != nil {
 			return err
 		}
@@ -94,6 +94,9 @@ func (s *Service) update(m id.Machine) {
 		return
 	}
 	fault.Point("machines/update/claimed")
+	if s.life.Err() != nil {
+		return
+	}
 	issue := s.replaceHost(ctx, r)
 	if s.life.Err() != nil {
 		return
@@ -104,7 +107,7 @@ func (s *Service) update(m id.Machine) {
 	case "":
 		r.Version, r.updateAttempts = r.updateTarget, 0
 	case "skip":
-		issue = ""
+		issue = r.updateIssue
 		after = time.Now().Add(30 * time.Second).UnixMilli()
 	default:
 		r.updateAttempts++
@@ -121,7 +124,7 @@ func (s *Service) update(m id.Machine) {
 
 func (s *Service) replaceHost(ctx context.Context, r record) string {
 	st := s.hostStatus(r.Host)
-	if s.bundled != r.updateTarget || hosts.Newer(st.Version, r.updateTarget) {
+	if s.bundled != r.updateTarget || hosts.Newer(st.Version, r.updateTarget) || (st.Online && !hosts.ValidVersion(st.Version)) {
 		return "skip"
 	}
 	if st.Problem != hosts.Outdated && st.Online {
@@ -139,7 +142,7 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 		if len(sessions) != 0 {
 			return "skip"
 		}
-	} else if st.Problem != hosts.Outdated && !r.updating {
+	} else if st.Problem != hosts.Outdated && r.updateIssue != "installation" {
 		return "skip"
 	}
 	power, err := s.boat.Inspect(ctx, r.Environment, r.token)
@@ -153,9 +156,19 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 	if err != nil {
 		return "channel"
 	}
+	// Mark the first operation that can stop the service. Only from here
+	// may recovery repeat the installer with no Host connection. A crash
+	// before the PTY check above must never bypass that check on startup.
+	if err = s.db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE machines SET update_issue='installation' WHERE id=? AND updating`, r.ID)
+		return err
+	}); err != nil {
+		return "checkpoint"
+	}
 	// The same port request preserves Boat's URL and token. InstallBound
 	// verifies both the existing pin and route, probes the new running tools
 	// and rolls back on failure. A retry recovers an interrupted journal.
+	fault.Point("machines/update/before-install")
 	spec := sandboxHost(r, endpoint, r.updateTarget)
 	_, err = s.handlers.Installer.InstallBound(ctx, run, spec, func(reg hosts.Registration) error {
 		if reg.ID != r.Host {

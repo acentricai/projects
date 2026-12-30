@@ -61,11 +61,11 @@ type Status struct {
 
 // The endpoint, token and setup inputs must never enter Status.
 type record struct {
-	resumeAfter    int64
-	updating       bool
-	updateTarget   string
-	updateAttempts int
-	updateAfter    int64
+	resumeAfter               int64
+	updating                  bool
+	updateTarget, updateIssue string
+	updateAttempts            int
+	updateAfter               int64
 	Status
 	generation                        int64
 	token, snapshot, script, setupKey string
@@ -119,7 +119,7 @@ func load(tx *store.Tx, m id.Machine) (record, error) {
 	r := record{Status: Status{ID: m}}
 	var created int64
 	err := tx.QueryRow(`SELECT coalesce(host,''),state,problem,project,created,size,version,coalesce(environment,''),generation,coalesce(token,''),snapshot,script,timeout_ms,started,preexisting,command_holds,
- attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,network!='',restart_step,stop_id,restart_issue,resume_after,updating,update_target,update_attempts,update_after FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.Networked, &r.restartStep, &r.stopID, &r.restartIssue, &r.resumeAfter, &r.updating, &r.updateTarget, &r.updateAttempts, &r.updateAfter)
+ attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,network!='',restart_step,stop_id,restart_issue,resume_after,updating,update_target,update_attempts,update_after,update_issue FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.Networked, &r.restartStep, &r.stopID, &r.restartIssue, &r.resumeAfter, &r.updating, &r.updateTarget, &r.updateAttempts, &r.updateAfter, &r.updateIssue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return record{}, problem.NotFound.Errorf("no such Machine")
 	}

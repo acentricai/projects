@@ -109,8 +109,8 @@ func (s *Service) run() {
 		var pending []work
 		err := s.db.Read(s.life, func(tx *store.Tx) error {
 			rows, err := tx.Query(`SELECT id,0,'',0 FROM machines WHERE state IN ('removing','restarting') OR (state IN ('provisioning','setting_up') AND problem='')
- UNION ALL SELECT id,1,host,updating FROM machines WHERE token IS NOT NULL AND state IN ('attached','setting_up') AND
- (updating OR (?!='' AND version!=? AND (update_target!=? OR (update_attempts<? AND update_after<=?))))`, s.bundled, s.bundled, s.bundled, maxUpdates, time.Now().UnixMilli())
+ UNION ALL SELECT id,1,host,updating OR update_issue='installation' FROM machines WHERE token IS NOT NULL AND state IN ('attached','setting_up') AND
+ (updating OR (? !='' AND version!=? AND (update_target!=? OR (update_attempts<? AND update_after<=?))))`, s.bundled, s.bundled, s.bundled, maxUpdates, time.Now().UnixMilli())
 			if err != nil {
 				return err
 			}

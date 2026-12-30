@@ -41,9 +41,18 @@ func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool
 		sample.Ready = ready && online
 		st := s.hostStatus(h)
 		if !sample.Existing && target == s.bundled && issue != "" {
-			sample.UpdateReason = "The Host update failed. Core will retry automatically."
+			switch issue {
+			case "inspect":
+				sample.UpdateReason = "Core could not check for open terminals."
+			case "power", "channel":
+				sample.UpdateReason = "Core could not reach the sandbox through Boat."
+			default:
+				sample.UpdateReason = "Core could not confirm installation of the new Host."
+			}
 			if attempts >= maxUpdates {
-				sample.UpdateReason = "The Host update failed repeatedly. Restart the sandbox to try again."
+				sample.UpdateReason += " Restart the sandbox to try the update again."
+			} else {
+				sample.UpdateReason += " Core will retry the update automatically."
 			}
 		} else if sample.Existing {
 			sample.UpdateReason = s.PersonalUpdate(st)

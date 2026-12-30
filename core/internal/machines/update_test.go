@@ -173,7 +173,7 @@ func TestUpgradeRetry(t *testing.T) {
 	}
 }
 func TestUpdateRecovery(t *testing.T) {
-	for _, point := range []string{"claimed", "installed"} {
+	for _, point := range []string{"claimed", "before-install", "installed"} {
 		t.Run(point, func(t *testing.T) {
 			s, u := updateFixture(t)
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
@@ -198,6 +198,10 @@ func TestUpdateRecovery(t *testing.T) {
 			s.cancel()
 			release()
 			s.Close()
+			if point == "before-install" {
+				// A previously stopped service cannot supply another heartbeat.
+				u.current.Store(hosts.Status{Problem: "connection"})
+			}
 			recovered := New(s.db, events.New(), s.hosts)
 			recovered.boat = u
 			check(t, recovered.Start(ctx, Handlers{Installer: u}))
@@ -211,5 +215,19 @@ func TestUpdateRecovery(t *testing.T) {
 				t.Fatal("bad recovery")
 			}
 		})
+	}
+}
+
+func TestIncompatibleHostWithSavedCommand(t *testing.T) {
+	s, u := updateFixture(t)
+	ctx := t.Context()
+	u.current.Store(hosts.Status{Problem: hosts.Outdated})
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`UPDATE machines SET command_holds=1`); return err }))
+	s.leases["m"] = 1
+	s.update("m")
+	r, err := s.read(ctx, "m")
+	check(t, err)
+	if r.Version != "v1.1.0" || r.holds != 1 || !s.busy("m") || u.Starts() != 0 {
+		t.Fatal("durable command must still be held, never repeated")
 	}
 }
