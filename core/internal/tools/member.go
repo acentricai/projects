@@ -55,7 +55,7 @@ func RegisterMembers(r *Registry, m Members) error {
 			"Returns members in creation order. The active array can include agent (primary loop), subagents (child loops) and background_commands. An empty array means idle. A paused member can still have active work. Use --active=false to find idle members. --error matches failures, including a subagent or Machine failure. Automatic waits are separate. Combine filters. Pass next_cursor as --after for the next page (default 100, maximum 1000).",
 			false, m.list),
 		add("get", "ID", "Inspect a member's assignment, Machine, subagents and current activity.",
-			"Includes waits and failures when present. waiting_for ready means that a limit stopped the agent and its choice has changed since: a message or member resume continues it.", false, m.get),
+			"Includes running Bash command previews, waits and failures when present. waiting_for manual_resume means that the choice has changed since a limit stopped the agent: a message or member resume continues it.", false, m.get),
 		add("update", "ID [--name NAME] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
 			"Changing accounts requires --model. Subagents keep compatible settings or inherit the member's new selection. A new model prefers high when available. Use --reasoning persistent where supported. Active turns finish on their original selection. Resume separately after a pause or a limit.",
 			false, m.update),

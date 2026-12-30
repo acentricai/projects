@@ -6,6 +6,7 @@ import { projectList } from "../data/projects.ts";
 import { sizes } from "../project/sizes.ts";
 import { Button, SettingPicker } from "../ui/index.ts";
 import { accountLabel, modelName } from "../ui/providers.ts";
+import { ConnectMachine } from "./ConnectMachine.tsx";
 import type { ModelAccess } from "./useModelAccess.ts";
 
 /** machine is empty for a new Boat sandbox of the given size. */
@@ -79,8 +80,12 @@ export function ManagerChoices({ access, busy, place, setPlace, machines, unavai
           This machine is unavailable. Reconnect it or choose another machine.
         </div>
       ) : (
-        machines.value?.length === 0 && (
-          <div className="secondary">Add computers in Account Settings → Machines.</div>
+        machines.value && (
+          <ConnectMachine
+            machines={machines.value}
+            disabled={busy}
+            connected={(machine) => setPlace({ ...place, machine })}
+          />
         )
       )}
       <div className="setup-note flex secondary">
