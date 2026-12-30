@@ -22,14 +22,14 @@ import (
 
 // liveProvider uses a real subscription, with synthetic data only. The profile
 // must be a private directory that is signed in and that no Core uses.
-func liveProvider(t *testing.T) (open func() *testProvider) {
+func liveProvider(t *testing.T) func() *testProvider {
 	t.Helper()
 	home := os.Getenv("CLAUDE_LIVE_HOME")
 	if home == "" {
 		t.Skip("set CLAUDE_LIVE_HOME to a signed-in profile, this uses its allowance")
 	}
 	return func() *testProvider {
-		p, err := New(t.Context(), Options{Profile: provider.Profile{Home: home, AccountID: "live"}})
+		p, err := open(t.Context(), Options{Profile: provider.Profile{Home: home, AccountID: "live"}}, "")
 		if err != nil {
 			t.Fatal(err)
 		}

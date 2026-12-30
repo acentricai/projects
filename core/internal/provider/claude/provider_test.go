@@ -103,3 +103,10 @@ func TestSessionValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// accounts closes a provider that is not nil, also after an error.
+func TestNewFailure(t *testing.T) {
+	if p, err := New(t.Context(), Options{}); err == nil || p != nil {
+		t.Fatal(p, err)
+	}
+}

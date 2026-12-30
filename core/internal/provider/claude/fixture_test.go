@@ -68,11 +68,17 @@ func modelEndpoint(t *testing.T, answer func(int, wire) string, largeAt, largeIn
 	}, largeAt, largeInput, model, responseSpeed)
 }
 
-func streamEndpoint(t *testing.T, answer func(int, wire, http.ResponseWriter, *http.Request) string, largeAt, largeInput int, model string, responseSpeed func(int) string) (string, *atomic.Int32) {
+// needSDK skips a test in make check, where only Go is installed.
+func needSDK(t *testing.T) {
 	t.Helper()
 	if os.Getenv("SYSTEM_TESTS") == "" {
 		t.Skip("needs the installed Agent SDK, run make contract")
 	}
+}
+
+func streamEndpoint(t *testing.T, answer func(int, wire, http.ResponseWriter, *http.Request) string, largeAt, largeInput int, model string, responseSpeed func(int) string) (string, *atomic.Int32) {
+	t.Helper()
+	needSDK(t)
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/messages" {
@@ -551,6 +557,7 @@ func TestShutdownWhileToolPending(t *testing.T) {
 }
 
 func TestPrivateHomeDoesNotInheritLogin(t *testing.T) {
+	needSDK(t)
 	t.Setenv("ANTHROPIC_API_KEY", "fixture")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "fixture")
 	p, err := New(t.Context(), Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "test"}})

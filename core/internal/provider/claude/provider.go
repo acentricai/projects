@@ -58,7 +58,13 @@ var (
 )
 
 // New checks the pinned installation and subscription before accepting turns.
-func New(ctx context.Context, o Options) (*Provider, error) { return open(ctx, o, "") }
+func New(ctx context.Context, o Options) (provider.Provider, error) {
+	p, err := open(ctx, o, "")
+	if err != nil {
+		return nil, err // Not a nil *Provider, which would not be a nil provider.Provider.
+	}
+	return p, nil
+}
 
 func open(ctx context.Context, o Options, fixtureURL string) (*Provider, error) {
 	p, err := setupProvider(ctx, o, fixtureURL)
