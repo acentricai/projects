@@ -56,7 +56,7 @@ func CheckGrantChanges(ctx context.Context, ac *accounts.Service, k id.Account, 
 		if old == nil {
 			old = &accounts.ModelGrant{}
 		}
-		if len(rule.DisabledReasoning) != 0 && row.Reasoning == nil || rule.DisablePersistent && row.Persistent == nil {
+		if len(rule.DisabledReasoning) != 0 && (row.Reasoning == nil || row.Persistent == nil) || rule.DisablePersistent && row.Persistent == nil {
 			var err error
 			row, err = ac.ModelControls(ctx, k, key, &accounts.ModelGrant{})
 			if err != nil {
