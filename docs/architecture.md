@@ -1,13 +1,13 @@
 # Architecture
 
-What the parts are, which rules hold between them, and why. The architecture lead keeps this file true: a change of the architecture changes it in the same pull request. What a module does exactly is in its `doc.go`.
+What the parts are, which rules hold between them, and why. A change of the architecture changes this file in the same pull request. What a module does exactly is in its `doc.go`, and [Contributing](../CONTRIBUTING.md) says where new code goes.
 
 ## 1. Parts
 
 | Program | What it does | Runs on |
 |---|---|---|
 | `core` | Everything the product does: agents, Machines, commands, accounts, messages, automations. One API. Knows nothing about browsers, logins or public hostnames. | Your server |
-| `gateway` | The door for browsers: pairing, sessions, the web bundle, preview hostnames. Knows nothing about agents. | Your server, beside Core |
+| `gateway` | The door for browsers: pairing, sessions, the web bundle, compression, preview hostnames. Knows nothing about agents. | Your server, beside Core |
 | `host` | Runs commands and terminals on a Machine. The same binary is `tools` and `show` there. | Every Machine |
 | `web` | The React client. | The browser |
 
@@ -65,7 +65,7 @@ Core turns this into a `team.Caller`. Its zero value is refused everywhere, and 
 
 **Retries.** A request that costs money or has an effect carries a key (`Key: true`). The same key with the same request returns the first result, also after a restart. With another request it is refused. The stored result outlives the object, so repeating the creation of a deleted member does not buy another Machine. Edits carry the revision they are based on, and a stale one is refused with the current object. The first project of an installation always uses the key `first-project`, so two tabs that finish the setup create one project.
 
-**Changes for the screen.** `GET /v1/changes` is one stream of server-sent events. Behind it is a table with one row per object and the number of its latest change, written in the transaction of the change. The client continues from its last number and reads what has changed. Lists carry the number they were read at in the header `Projects-Change`. What Core knows only in memory, such as a Host going offline, is read again every 60 seconds. This is separate from the project journal in section 4.
+**Changes for the screen.** `GET /v1/changes` is one stream of server-sent events. Behind it is a table with one row per object and the number of its latest change, written in the transaction of the change. The client continues from its last number and reads what has changed. Lists carry the number they were read at in the header `Projects-Change`, so a client opens the stream without reading them twice. What Core knows only in memory, such as what an agent does right now, is announced without a new number, and a client that was away misses it. So everything on screen is also read again every 60 seconds and after each reconnect. This is separate from the project journal in section 4.
 
 ## 3. Modules inside Core
 
@@ -96,7 +96,7 @@ Below all of them are `id` (typed IDs), `problem` (the few kinds of errors a cal
 - **Imports go one way.** `dev/archcheck/modules.go` lists what each module and program may import, and no more than it needs.
 - **Every table has one owner.** No other module names it in SQL. Foreign keys may point down.
 - **A module gets what it calls when it is constructed, and what calls it back when it starts.** `loop` receives its tools at start, for example. A constructor starts no workers.
-- **Authorization is in `team`, below `loop`.** `team.Resolve` answers who is calling, in which project and role. `team.Route` answers whether one may write to the other. Every module can ask, inside its own transaction.
+- **Authorization is in `team`, below `loop`.** `team.Resolve` answers who is calling, in which project and role. `team.Route` answers whether one may write to the other. Every module can ask, inside its own transaction. The Manager creates members, a member creates subagents, and a subagent creates nobody.
 - **`workflows` has no life of its own:** no SQL, no goroutines, no state. For example, a message to an archived member reopens it, changes its model, stores the message and queues the input, all in one transaction. A rule about one module belongs in that module.
 - **`api` and `tools` call the same functions,** so there is one implementation of each operation.
 
@@ -122,7 +122,7 @@ After any slow step, the code checks the revision or generation again inside the
 
 **One SQLite database** holds everything Core knows. Outside it are only provider profiles, Core's private key, attachment files and Host packages. A backup stops Core and copies them together. Gateway has a small database of its own. Losing it means pairing browsers again.
 
-**One writer.** Writes queue and run one at a time, without network, provider or Machine calls inside. Writes that wait at the same moment share one commit, and each still succeeds or fails alone. With 100 agents starting at once, that brought the 99th percentile of the wait on a slow disk from 190–1,240 ms down to 26–69 ms. `store` logs a write over 100 ms, and a test with one over a second fails.
+**One writer.** Writes queue and run one at a time, without network, provider or Machine calls inside. Writes that wait at the same moment share one commit, and each still succeeds or fails alone. With 100 agents starting at once, that brought the 99th percentile of the wait on a slow disk from 190–1,240 ms down to 26–69 ms. `store` logs a write over 100 ms, and a test with one over a second fails. Reads do not wait for writes. `store` keeps constant statements prepared, so write SQL as a constant with parameters.
 
 **The project journal** holds the 11 public event types that agents and automations see. It is not the screen's list of changes: those would wake automations for the wrong reasons.
 
@@ -137,7 +137,7 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 | Action | What Core does after a crash |
 |---|---|
 | Command | No record: it never started. Recorded as sent: ask the Host by ID and never send again. "Lost" only once the Host is online and does not know the ID. So a crash just before sending can lose a command, and the agent is told. |
-| Model turn | Mark it uncertain and inspect the provider's session without running a model. Finish it if the evidence is complete. Otherwise roll it back if the provider allows, and tell the agent what may already have happened. If neither works, stop and let the owner give the turn up. |
+| Model turn | Mark it uncertain and inspect the provider's session without running a model. Finish it if the evidence is complete. Otherwise roll it back if the provider allows, and tell the agent what may already have happened. If neither works, stop and offer to continue without the turn. Core never decides that by itself, because an answer may be lost. |
 | Steering | Settled with the turn it was tied to |
 | Boat sandbox | Same request key and same body, including the template. After 23 hours only search by private label, and never create again. |
 | Sandbox setup | Rejoin the same command. A failed script is repeated only when someone asks. |
@@ -149,6 +149,14 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 | GitHub token refresh | The old token works once. If the reply is lost, the owner is asked to reconnect. |
 
 **Startup order:** take the process lock, apply schemas, restore leases for unfinished commands, mark running turns uncertain, install all handlers, then accept connections and start workers. An offline Machine delays only its own work.
+
+### When a provider fails
+
+- **An account is refused while a turn runs:** Core still settles the turn, so the agent can go on with another account. Only if that fails is the turn offered as stuck.
+- **An account is busy,** because its runtime is replaced or somebody signs in: that is no failure. Core tries again every 2 seconds.
+- **A worker dies:** the turn ends as uncertain, and other agents on the account go on. The account's runtime is replaced only when it can serve no session any more (`provider.ErrRuntimeLost`).
+- **An input cannot be sent at all,** such as an unreadable image (`provider.ErrInvalidInput`): the agent gets a notice in its place, and the messages after it are not blocked.
+- **A limit is reached:** the agent waits for the reset, and Core looks again before it goes on.
 
 ## 5. Versions
 
@@ -165,7 +173,7 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.
 - On a personal Machine, Core reports an outdated Host, and the owner runs the install command again. Core never changes a program there by itself.
 
-**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. [provider-versions.md](provider-versions.md) gives the reasons for the current ones.
+**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
 
 ## 6. Repository and checks
 
@@ -178,7 +186,7 @@ internal/link/        identity, transport and messages shared by core and host
 web/                  React client; src/api/generated.ts is made from core/api
 deploy/               release build, installer, Caddy, systemd, backup
 test/                 tests of the real programs together
-dev/                  architecture check, type generation, make dev
+dev/                  architecture check, type generation, make check, make dev
 ```
 
 It is one Go module, and Go's `internal` rule keeps Gateway and the Host out of Core.
@@ -186,7 +194,7 @@ It is one Go module, and Go's `internal` rule keeps Gateway and the Host out of 
 | When | What | Blocks |
 |---|---|---|
 | Locally and on every pull request: `make check` | `gofmt`, unchanged schema files, `go vet`, `go test ./...` with the architecture check, one test with the real programs. For `web/`: types, unit tests, build. | The pull request. Target: under two minutes. |
-| After merging | `make system`, browser journeys, `make contract` (adapters against the real provider programs with a scripted model), `make race`, builds for every platform | The next merges, if it fails |
+| After merging | `make system`, browser journeys, the first hour of a new user in a browser with the real programs, `make contract` (adapters against the real provider programs with a scripted model), `make race`, builds for every platform | The next merges, if it fails |
 | By hand | The release workflow. It builds the release, installs it on a clean server and lets an upgrade fail there. | The release |
 
 Go's test cache skips every package that a change does not affect, so no other selection is needed.

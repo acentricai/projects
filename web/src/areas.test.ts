@@ -17,7 +17,7 @@ const allowed: Record<string, string[]> = {
   start: [...shared, "account", "project", "chat"],
 };
 
-test("the pieces stay apart", () => {
+test("the areas stay apart", () => {
   const root = import.meta.dirname;
   const wrong: string[] = [];
   for (const file of globSync("**/*.{ts,tsx}", { cwd: root })) {

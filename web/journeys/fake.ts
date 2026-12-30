@@ -84,7 +84,7 @@ export async function startFake(port = 0) {
     owner: { name: "Test User", avatar: { gradient: 2 }, revision: 1 } as Owner,
     /** A finished installation, whose first project may be gone by now. */
     setup: { accounts: true, boat: true, github: true, owner: true, first_project: "pr-first" } as Setup,
-    /** What a piece needs: "GET /v1/things/{thing}" and what it answers. Raw goes out as it is. */
+    /** What a test needs: "GET /v1/things/{thing}" and what it answers. Raw goes out as it is. */
     routes: new Map<string, Handler>(),
     /** Matches the origins of previews, such as "https://*.preview.example.test". Empty if Gateway has none. */
     previews: "",
