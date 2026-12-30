@@ -139,7 +139,7 @@ func (c *checker) imports(where, from, target string) {
 		return
 	}
 	if name, _, ok := moduleOf(from); ok {
-		if internal && to == name {
+		if internal && to == name || from == contractSuite && pkg == "fault/faulttest" {
 			return
 		}
 		switch {
