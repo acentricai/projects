@@ -38,7 +38,14 @@ func (s *Service) admit(ctx context.Context, agent id.Agent) (a admission, err e
 		if a.choice, a.grants, a.revision, err = team.Assignment(tx, agent); err != nil {
 			return err
 		}
-		a.instructions, err = team.Instructions(tx, agent, time.Now())
+		var boat bool
+		if s.IsBoat != nil {
+			boat, err = s.IsBoat(tx, a.Machine)
+			if err != nil {
+				return err
+			}
+		}
+		a.instructions, err = team.Instructions(tx, a.Subject, time.Now(), boat)
 		return err
 	})
 	return a, err
@@ -144,11 +151,11 @@ func (s *Service) settle(parent context.Context, t turn, saved accounts.Choice, 
 		}
 		return errors.Join(ErrUnsettled, err, failure, s.db.Write(ctx, func(tx *store.Tx) error { return s.uncertain(tx, t) }))
 	}
-	_, limited := errors.AsType[*provider.LimitError](failure)
+	limit, limited := errors.AsType[*provider.LimitError](failure)
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
 		if limited {
 			// Together, or the inputs would be sent into the same limit again.
-			if err := s.hold(tx, t.Agent, saved, Limit); err != nil {
+			if err := s.hold(tx, t.Subject, saved, limit); err != nil {
 				return err
 			}
 		}

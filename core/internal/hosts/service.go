@@ -217,6 +217,10 @@ func (s *Service) Status(host id.Host) (Status, error) {
 	}
 	var protocol *transport.UnsupportedProtocol
 	switch {
+	case snap.TimedOut:
+		st.Problem = "host_timeout"
+	case snap.ProcessBlocked:
+		st.Problem = "process_start"
 	case snap.StorageError != nil:
 		st.Problem = "storage"
 	case !st.Online && errors.As(snap.LastError, &protocol):

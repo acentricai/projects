@@ -28,4 +28,7 @@ type CheckPreview struct {
 // not carry over to a Machine that the Manager gets later.
 type Preview struct {
 	Machine id.Machine `json:"machine"`
+	// What is left of the five seconds for asking the port and recording the access.
+	// They begin when the Machine is awake.
+	LeftMillis int64 `json:"left_ms"`
 }

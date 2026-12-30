@@ -45,8 +45,9 @@ type Status struct {
 }
 
 const (
-	Dispatching link.CommandState = "dispatching"
-	Failed      link.CommandState = "failed"
+	OutcomeUnknown                   = "outcome_unknown"
+	Dispatching    link.CommandState = "dispatching"
+	Failed         link.CommandState = "failed"
 )
 
 func (st Status) Done() bool { return st.Command.State == Failed || st.Command.State.Done() }
