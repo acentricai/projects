@@ -135,6 +135,47 @@ func TestRefusal(t *testing.T) {
 	}
 }
 
+// The owner can choose another account while a turn runs. What the first one refuses then
+// must not stop the second one.
+func TestRefusalAfterSwitch(t *testing.T) {
+	for _, err := range []error{&provider.RefusedError{Refusal: provider.OnHold}, provider.ErrLogin} {
+		w := newWorld(t, nil)
+		a := w.member()
+		w.start()
+		x := w.ask(a, "one")
+		w.move(a, w.second)
+		w.send(a, "two", team.Direct)
+		w.reason.Store(&err)
+		x.Lose(provider.NativeRunInterrupted, "")
+		y := receive(t, w.turns)
+		contains(t, "the prompt", y.Request.Input, true, "input one", "input two")
+		if st := w.status(a); st.Choice.Account != w.second || st.Problem != "" || st.Refusal != "" {
+			t.Fatal(st)
+		}
+		w.finish(a, y, "done")
+	}
+}
+
+// The first account can also refuse when Core looks at the turn. Then the turn stays open,
+// and the second account is not to blame for that either.
+func TestRefusalInRecovery(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		w, x, _ := cut(t)
+		if moved {
+			w.move(x.Subject, w.second)
+		}
+		w.loop.accounts = brokenRepair{w.process, &provider.RefusedError{Refusal: provider.OnHold}}
+		check(t, w.loop.recover(t.Context(), x.run, &slot{}))
+		problem, refusal := AuthenticationRequired, provider.OnHold
+		if moved {
+			problem, refusal = ReconciliationRequired, ""
+		}
+		if st := w.status(x.Subject); st.Problem != problem || st.Refusal != refusal || !st.Stuck {
+			t.Fatal(moved, st)
+		}
+	}
+}
+
 // A try that Core could not finish does not count, so a restart repeats it.
 func TestRefusedAccountRestart(t *testing.T) {
 	w := newWorld(t, nil)
