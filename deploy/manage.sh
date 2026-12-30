@@ -1,48 +1,105 @@
 #!/usr/bin/env bash
-# A release includes its own unit files, web bundle and readiness check.
+# A release includes its own unit files, site settings and readiness check.
 set -euo pipefail
 root=/opt/projects
+state=/var/lib
+backups=/var/backups/projects
+unitdir=/etc/systemd/system
+port=443
+ctl=(systemctl)
+if (( EUID != 0 )); then
+    export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$EUID}
+    root=$HOME/.local/share/projects
+    state=$(systemd-path user-state-private)
+    backups=$root/backups
+    unitdir=$(systemd-path user-configuration)/systemd/user
+    port=8443
+    ctl+=(--user)
+fi
 units=(projects-core.service projects-gateway.service)
+
+fail() { echo "$*" >&2; exit 1; }
+
+# Only validated values go into site.env. Reuse the accepted settings when
+# upgrading without arguments; they roll back with the release, not the state.
+site() {
+    local host=127.0.0.1:8788 origin=http://127.0.0.1:8788
+    if (( $# == 0 )); then
+        if [[ -n $previous && -f $previous/site.env ]]; then
+            cat "$previous/site.env"
+            return
+        fi
+        port=
+    else
+        case $1 in
+            --no-tls) port=; shift ;;
+            --tls-port)
+                port=${2:-}
+                [[ $port =~ ^[1-9][0-9]{0,4}$ && $port -le 65535 ]] || fail 'Invalid TLS port'
+                shift 2 ;;
+        esac
+        host=${1:-}
+        local label='[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?'
+        [[ $# == 1 && ${#host} -le 253 && $host =~ ^($label\.)+$label$ ]] ||
+            fail 'Expected [--no-tls | --tls-port PORT] hostname (lowercase DNS name)'
+        origin=https://$host
+    fi
+    printf 'PROJECTS_HOST=%s\nPROJECTS_ORIGIN=%s\nPROJECTS_PORT=%s\n' "$host" "$origin" "$port"
+}
 
 healthy() {
     local rev
     rev=$(cat "$root/current/commit")
+    # shellcheck disable=SC1091
+    source "$root/current/site.env"
     local probe=(curl -qfs --max-time 2 --noproxy '*')
     for _ in {1..30}; do
-        if systemctl is-active --quiet projects-core && systemctl is-active --quiet projects-gateway &&
-            "${probe[@]}" --unix-socket /var/lib/projects-core/operator.sock http://localhost/v1/status | grep -q "${rev:0:12}" &&
-            "${probe[@]}" -o /dev/null http://127.0.0.1:8788/pair; then
+        if "${ctl[@]}" is-active --quiet projects-core && "${ctl[@]}" is-active --quiet projects-gateway &&
+            { [[ -z $PROJECTS_PORT ]] || "${ctl[@]}" is-active --quiet projects-caddy; } &&
+            "${probe[@]}" --unix-socket "$state/projects-core/operator.sock" http://localhost/v1/status | grep -q "${rev:0:12}" &&
+            "${probe[@]}" -H "Host: $PROJECTS_HOST" -o /dev/null http://127.0.0.1:8788/pair; then
             return 0
         fi
         sleep 1
     done
-    echo 'Startup check failed; see journalctl -u projects-core -u projects-gateway' >&2
-    return 1
+    fail 'Startup check failed; see journalctl -u projects-core -u projects-gateway -u projects-caddy'
 }
 
 backup() (
     local file
-    install -d -m 0700 /var/backups/projects
-    file=$(mktemp /var/backups/projects/"$(date -u +%Y%m%dT%H%M%SZ)".XXXXXXXX)
+    install -d -m 0700 "$backups"
+    file=$(mktemp "$backups/$(date -u +%Y%m%dT%H%M%SZ)".XXXXXXXX)
     trap 'rm -f "$file"' EXIT
-    tar -C / -czf "$file" var/lib/projects-core var/lib/projects-gateway "${previous#/}"
+    tar -C / -czf "$file" "${state#/}/projects-core" "${state#/}/projects-gateway" "${previous#/}"
     mv "$file" "$file.tar.gz"
     echo "Backup: $file.tar.gz"
 )
 
 select_release() {
+    local unit
+    units=(projects-core.service projects-gateway.service)
+    if [[ -f $1/site.env ]] && grep -q '^PROJECTS_PORT=.' "$1/site.env"; then
+        units+=(projects-caddy.service)
+    elif [[ -L $unitdir/projects-caddy.service ]]; then
+        "${ctl[@]}" disable --now projects-caddy.service
+    fi
     if [[ $(readlink "$root/current" || :) != "$1" ]]; then
         ln -sfn "$1" "$root/next"
         mv -Tf "$root/next" "$root/current"
     fi
-    systemctl daemon-reload
+    mkdir -p "$unitdir"
     for unit in "${units[@]}"; do
-        if systemctl is-failed --quiet "$unit"; then
-            systemctl reset-failed "$unit"
+        ln -sfn "$root/current/$unit" "$unitdir/$unit"
+    done
+    "${ctl[@]}" daemon-reload
+    for unit in "${units[@]}"; do
+        if "${ctl[@]}" is-failed --quiet "$unit"; then
+            "${ctl[@]}" reset-failed "$unit"
         fi
     done
-    systemctl restart "${units[@]}"
+    "${ctl[@]}" restart "${units[@]}"
     bash "$root/current/manage.sh" healthy
+    "${ctl[@]}" enable "${units[@]}"
 }
 
 recover() {
@@ -50,7 +107,7 @@ recover() {
         echo "Restoring $previous" >&2
         select_release "$previous"
     else
-        systemctl disable --now "${units[@]}" || :
+        "${ctl[@]}" disable --now "${units[@]}" || :
         rm -f "$root/current"
     fi
 }
@@ -58,11 +115,11 @@ recover() {
 case ${1:-} in
     healthy) healthy; exit ;;
     install|backup) ;;
-    *) echo "Usage: sudo bash $0 backup" >&2; exit 2 ;;
+    *) fail "Usage: bash $0 backup" ;;
 esac
 umask 022
 exec 9>"$root/lock"
-flock -n 9 || { echo 'Install or backup already running' >&2; exit 1; }
+flock -n 9 || fail 'Install or backup already running'
 previous=$(readlink "$root/accepted" || :)
 if [[ $(readlink "$root/current" || :) != "$previous" ]]; then
     echo 'Recovering interrupted activation' >&2
@@ -70,35 +127,49 @@ if [[ $(readlink "$root/current" || :) != "$previous" ]]; then
 fi
 if [[ $1 = backup ]]; then
     [[ -n $previous ]]
-    trap 'systemctl start "${units[@]}"' EXIT
-    systemctl stop "${units[@]}"
+    trap '"${ctl[@]}" start "${units[@]}"' EXIT
+    "${ctl[@]}" stop "${units[@]}"
     backup
     exit 0
 fi
-
+shift
 stage=$(dirname "$(realpath "$0")")
 [[ $stage = "$root/releases/".stage.* ]]
 rev=$(cat "$stage/commit")
 [[ $rev =~ ^[a-f0-9]{40}$ ]]
+site "$@" > "$stage/site.env"
 release=$root/releases/$rev
+if (( $# > 0 )) || grep -q '^PROJECTS_ORIGIN=https:' "$stage/site.env"; then
+    release+=.$(sha256sum "$stage/site.env" | cut -c1-12)
+fi
+if (( EUID != 0 )); then
+    # Keep one unit definition per service. The user manager has no accounts,
+    # low ports or multi-user.target; %h, %S and %t resolve in its own scope.
+    sed -i -e '/^User=/d; /^SupplementaryGroups=/d; /^AmbientCapabilities=/d' \
+        -e 's|/opt/projects/|%h/.local/share/projects/|g' -e 's/ProtectHome=yes/ProtectHome=read-only/' \
+        -e 's/multi-user.target/default.target/' "$stage"/*.service
+else
+    for unit in "$stage"/*.service; do
+        user=$(basename "$unit" .service)
+        id "$user" >/dev/null 2>&1 || useradd --system --user-group --home-dir "/var/lib/$user" --shell /usr/sbin/nologin "$user"
+    done
+fi
 if [[ ! -d $release ]]; then
     mv "$stage" "$release"
 fi
-for unit in "${units[@]}"; do
-    user=${unit%.service}
-    id "$user" >/dev/null 2>&1 || useradd --system --user-group --home-dir "/var/lib/$user" --shell /usr/sbin/nologin "$user"
-    ln -sfn "$root/current/$unit" "/etc/systemd/system/$unit"
-done
 
 trap recover EXIT
 trap 'exit 1' HUP TERM INT
 if [[ -n $previous && $release != "$previous" ]]; then
-    systemctl stop "${units[@]}"
+    "${ctl[@]}" stop projects-core projects-gateway
     backup
 fi
 select_release "$release"
-systemctl enable "${units[@]}"
 ln -sfn "$release" "$root/next"
 mv -Tf "$root/next" "$root/accepted"
 trap - EXIT
 echo "Running $rev"
+# Do not issue a credential into CI output or a redirected install log.
+if [[ -z $previous && -t 1 ]]; then
+    "$release/gateway" pair -state "$state/projects-gateway"
+fi
