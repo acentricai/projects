@@ -645,6 +645,10 @@ export interface Member {
  */
 export interface MemberMachine {
   state: MachineState;
+  /** First observed transition; absent if its time is unknown. */
+  since?: string;
+  /** Offline sandbox with no work or known fault. Wakes on use. */
+  idle?: boolean;
   /** Safe for display, including the last failed restart. */
   reason?: string;
   /** Only for managed Boat sandboxes. */

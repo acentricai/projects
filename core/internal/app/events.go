@@ -25,6 +25,7 @@ func machineSamples(ms *machines.Service) func(*store.Tx) ([]events.MachineSampl
 				out = append(out, sample)
 			}
 		}
+		ms.ObserveHealth(tx, out)
 		return out, nil
 	}
 }

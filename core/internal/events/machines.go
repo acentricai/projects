@@ -50,6 +50,7 @@ type MachineSample struct {
 	Member                        id.Member
 	Machine                       id.Machine
 	Existing, Ready, PowerProblem bool
+	Idle                          bool // Managed and offline without a hold or known fault.
 	Problem                       string
 	Restarting                    bool
 	RestartIssue                  string
