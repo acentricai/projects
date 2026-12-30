@@ -3,8 +3,8 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Plus, SquareTerminal } from "lucide-react";
-import { call, explain } from "../api/client.ts";
-import type { TerminalMessage, TerminalOpen, TerminalResize } from "../api/generated.ts";
+import { call, CallError, explain } from "../api/client.ts";
+import type { Terminal as ShellInfo, TerminalMessage, TerminalOpen, TerminalResize } from "../api/generated.ts";
 import { Button, useToast } from "../ui/index.ts";
 import { address } from "./address.ts";
 import { PaneBar, BarTab } from "./PaneBar.tsx";
@@ -12,6 +12,34 @@ import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 
 const timeout = 90_000; // The Machine may need to wake up.
+const retryDelay = 3000;
+
+// Read once, retrying transient failures while this pane needs the result.
+// A background refresh of a healthy shell must never start or take over a PTY.
+function listShells(project: string, loaded: (items: ShellInfo[]) => void, delay = 0, failed?: (error: string) => void) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  let timer: number;
+  async function read() {
+    let items: ShellInfo[];
+    try {
+      items = await call("GET /v1/projects/{project}/manager/terminals", { params: { project }, timeout, signal });
+    } catch (err) {
+      if (signal.aborted) return;
+      failed?.(explain(err));
+      if (err instanceof CallError && ["busy", "offline", "timeout", "unreachable", "unavailable"].includes(err.code))
+        timer = window.setTimeout(read, retryDelay);
+      return;
+    }
+    if (!signal.aborted) loaded(items);
+  }
+  if (delay) timer = window.setTimeout(read, delay);
+  else void read();
+  return () => {
+    controller.abort();
+    clearTimeout(timer);
+  };
+}
 
 type Shell = {
   key: string;
@@ -36,7 +64,8 @@ function palette() {
 const hints = {
   connecting: "Connecting…",
   detached: "Terminal attached elsewhere.",
-  disconnected: "Terminal disconnected.",
+  disconnected: "Terminal disconnected. Reconnecting…",
+  manual: "Terminal disconnected.",
   busy: "The machine is starting. Try again shortly.",
 };
 
@@ -64,6 +93,17 @@ function Session({
   useEffect(() => {
     if (active && status === "ready") host.current?.querySelector("textarea")?.focus({ preventScroll: true });
   }, [active, status]);
+  useEffect(() => {
+    if (!active || (status !== "disconnected" && status !== "busy")) return;
+    // The shell could now belong to another window. Check before reattaching:
+    // opening the socket directly would silently displace that window.
+    return listShells(project, (items) => {
+      const item = items.find((s) => s.id === shell.id);
+      if (item?.attached) setStatus("detached");
+      else if (shell.id && !item) exited();
+      else reconnect((n) => n + 1);
+    }, retryDelay);
+  }, [active, project, shell.id, status, retry]);
   // The ready message fills in a new shell’s id. Only use it on the next connection.
   useEffect(() => {
     if (shell.attached && !retry) return;
@@ -92,6 +132,7 @@ function Session({
     theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     let socket: WebSocket | undefined;
     let timer: number | undefined;
+    let creating = false;
     let ready = false;
     let closed = false;
     setStatus("connecting");
@@ -114,7 +155,11 @@ function Session({
       ready = false;
       clearTimeout(timer);
       if (reason === "exited" || reason === "gone") exited();
-      else setStatus(reason === "detached" || reason === "busy" ? reason : "disconnected");
+      else if (reason === "detached" || reason === "busy") setStatus(reason);
+      // If a new-shell request lost its ready reply, repeating it could
+      // start a second shell. Only retry an unambiguous refusal in that case.
+      else if (reason === "unavailable" || (!creating && (!reason || reason === "disconnected"))) setStatus("disconnected");
+      else setStatus("manual");
     }
     // Wait for layout before opening the PTY. React may immediately dispose a mount.
     const observer = new ResizeObserver(() => {
@@ -124,13 +169,15 @@ function Session({
       const ws = new WebSocket(`/v1/projects/${encodeURIComponent(project)}/manager/terminal`);
       socket = ws;
       timer = window.setTimeout(() => {
-        end("unavailable");
+        end("");
         ws.close();
       }, timeout);
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
         const open: TerminalOpen = { id: shell.id, cols: term.cols, rows: term.rows };
-        if (!closed) ws.send(JSON.stringify(open));
+        if (closed) return;
+        creating = !open.id;
+        ws.send(JSON.stringify(open));
       };
       ws.onmessage = (e) => {
         if (closed) return;
@@ -141,6 +188,7 @@ function Session({
         const message: TerminalMessage = JSON.parse(e.data);
         if (!ready && message.type === "ready" && message.id) {
           clearTimeout(timer);
+          creating = false;
           ready = true;
           connected(message.id);
           setStatus("ready");
@@ -199,7 +247,6 @@ export default function TerminalView({
   onLink: (url: string) => void;
   onEmpty: () => void;
 }) {
-  // A snapshot on entry: background refreshes must not start a PTY or take one over.
   const [tabs, set] = useState<ReturnType<typeof pick>>();
   const [error, failure] = useState("");
   const [attempt, retry] = useState(0);
@@ -211,21 +258,14 @@ export default function TerminalView({
   }, [tabs]);
   useEffect(() => {
     if (!attach) return;
-    const controller = new AbortController();
-    const { signal } = controller;
     failure("");
-    call("GET /v1/projects/{project}/manager/terminals", { params: { project }, timeout, signal })
-      .then((items) => {
-        if (signal.aborted) return;
-        const list: Shell[] = items.map((item) => ({ ...item, key: item.id }));
-        if (!list.length) list.push(blank());
-        set(pick(list, list.find((s) => s.id === preferred.current) ?? list.find((s) => !s.attached) ?? list[0]));
-      })
-      .catch((err) => {
-        if (!signal.aborted) failure(explain(err));
-      });
+    const stop = listShells(project, (items) => {
+      const list: Shell[] = items.map((item) => ({ ...item, key: item.id }));
+      if (!list.length) list.push(blank());
+      set(pick(list, list.find((s) => s.id === preferred.current) ?? list.find((s) => !s.attached) ?? list[0]));
+    }, 0, failure);
     return () => {
-      controller.abort();
+      stop();
       set(undefined);
     };
   }, [project, attach, attempt]);
