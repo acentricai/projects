@@ -49,20 +49,28 @@ type Service struct {
 	db        *store.DB
 	log       *events.Log
 	providers map[string]Factory
+	dir       string
+	auth      map[string]authenticator
 	life      context.Context
 	stop      context.CancelFunc
 	close     func()
 	ops       sync.WaitGroup // Startups, borrowers and unloads.
 
-	mu     sync.Mutex
-	closed bool
-	live   map[id.Account]*instance
-	held   map[key]*hold // Sessions that a lease has open.
+	mu        sync.Mutex
+	closed    bool
+	exclusive map[id.Account]bool
+	observed  map[id.Account]Observation
+	attempts  map[string]*attempt
+	live      map[id.Account]*instance
+	held      map[key]*hold // Sessions that a lease has open.
 }
 
 // New starts nothing. The first borrower of an account opens its runtime.
 func New(db *store.DB, log *events.Log, providers map[string]Factory) *Service {
 	s := &Service{db: db, log: log, providers: providers, live: map[id.Account]*instance{}, held: map[key]*hold{}}
+	s.exclusive = map[id.Account]bool{}
+	s.observed = map[id.Account]Observation{}
+	s.attempts = map[string]*attempt{}
 	s.life, s.stop = context.WithCancel(context.Background())
 	s.close = sync.OnceFunc(s.shut)
 	return s
@@ -107,12 +115,12 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 
 // Get returns one account, or ErrMissing.
 func Get(tx *store.Tx, account id.Account) (Account, error) {
-	return scan(tx.QueryRow(`SELECT id, provider, name, home, created_at FROM accounts WHERE id=?`, account))
+	return scan(tx.QueryRow(`SELECT id, provider, name, home, created_at FROM accounts WHERE id=? AND lifecycle='ready'`, account))
 }
 
 // List returns all accounts in the order they were added.
 func List(tx *store.Tx) ([]Account, error) {
-	rows, err := tx.Query(`SELECT id, provider, name, home, created_at FROM accounts ORDER BY created_at, rowid`)
+	rows, err := tx.Query(`SELECT id, provider, name, home, created_at FROM accounts WHERE lifecycle='ready' ORDER BY created_at, rowid`)
 	if err != nil {
 		return nil, err
 	}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/store"
 )
 
 // instance is the shared runtime of one account. The first borrower starts it,
@@ -29,8 +28,8 @@ func (s *Service) with(ctx context.Context, account id.Account, use func(context
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	var a Account
-	if err := s.db.Read(ctx, func(tx *store.Tx) (err error) { a, err = Get(tx, account); return err }); err != nil {
+	a, err := s.get(ctx, account)
+	if err != nil {
 		return err
 	}
 	l, err := s.borrow(a)
@@ -47,13 +46,16 @@ func (s *Service) borrow(a Account) (*instance, error) {
 	if open == nil {
 		return nil, provider.ErrUnsupported
 	}
-	if !private(a.Home) {
+	if !private(a.Home) || s.dir != "" && (!private(s.dir) || a.Home != s.home(a.ID)) {
 		return nil, errProfile
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return nil, provider.ErrClosed
+	}
+	if s.exclusive[a.ID] {
+		return nil, ErrBusy
 	}
 	l := s.live[a.ID]
 	if l != nil && l.retiring {
@@ -75,12 +77,23 @@ func (s *Service) borrow(a Account) (*instance, error) {
 func (s *Service) launch(ctx context.Context, a Account, l *instance, open Factory) {
 	defer s.ops.Done()
 	defer l.cancel()
-	p, err := open(ctx, provider.Profile{AccountID: string(a.ID), Home: a.Home})
+	// Removal may have finished between the first read and borrow. Check
+	// again with the runtime reserved, before the adapter touches its home.
+	var p provider.Provider
+	_, err := s.get(ctx, a.ID)
+	if err == nil {
+		p, err = open(ctx, profile(a))
+	}
+	var info provider.Account
 	if err == nil {
 		// Opening may only check the installation. Look at the login as well.
-		var info provider.Account
 		if info, err = p.Account(ctx); err == nil && (info.ID != string(a.ID) || info.Provider != a.Provider) {
 			err = provider.ErrLogin
+		}
+	}
+	if s.dir != "" && (err == nil || errors.Is(err, provider.ErrLogin)) {
+		if e := s.observe(a.ID, observation(a, info, err)); err == nil {
+			err = e
 		}
 	}
 	s.mu.Lock()

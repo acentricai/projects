@@ -5,6 +5,8 @@ CREATE TABLE accounts (
  provider TEXT NOT NULL,
  name TEXT NOT NULL,
  home TEXT NOT NULL UNIQUE,
+ signed_in INTEGER NOT NULL DEFAULT 0,
+ lifecycle TEXT NOT NULL DEFAULT 'ready' CHECK (lifecycle IN ('creating','ready','removed')),
  created_at INTEGER NOT NULL
 ) STRICT;
 
