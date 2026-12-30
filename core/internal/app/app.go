@@ -98,6 +98,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Personal(personal, log),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
+		handlers.MachineLifecycle(db, ms),
 		handlers.Boat(ms),
 		handlers.MachineTerminals(ms),
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
@@ -140,6 +141,23 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	defer links.Close()
+	// Deployments place verified Host releases next to the Core binary.
+	releases := c.HostReleases
+	if releases == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		releases = filepath.Join(filepath.Dir(exe), "hosts")
+	}
+	deploy := &hosts.Deployer{Core: links, Dir: releases}
+	if err := ms.Start(ctx, machines.Handlers{Commands: jobs, Installer: machines.Deployment{Deployer: deploy}}); err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil
+		}
+		return err
+	}
+	defer ms.Close()
 	git.Run()
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
