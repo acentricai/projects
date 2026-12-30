@@ -114,6 +114,10 @@ func (d *Devices) removeIdle() (time.Duration, error) {
 	if err := d.remove(idle, idleSince(now)); err != nil {
 		return cleanEvery, err
 	}
+	var free int
+	if err := d.db.QueryRow(`PRAGMA freelist_count`).Scan(&free); err == nil && free > 0 {
+		_, _ = d.db.Exec(`PRAGMA incremental_vacuum(64)`)
+	}
 	var last sql.NullInt64
 	if err := d.db.QueryRow(`SELECT min(last_used) FROM devices`).Scan(&last); err != nil || !last.Valid {
 		return cleanEvery, err

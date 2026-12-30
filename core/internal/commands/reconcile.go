@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"sync"
 	"time"
 
@@ -45,7 +46,10 @@ func (s *Service) Run(ctx context.Context, h Handlers) error {
 	if err != nil {
 		return err
 	}
-	const retention = 7 * 24 * time.Hour
+	const (
+		retention    = 7 * 24 * time.Hour
+		reclaimPages = 1024 // Up to 4 MiB per hour, in 64-page slices.
+	)
 	if err := s.prune(ctx, time.Now().Add(-retention)); err != nil {
 		return err
 	}
@@ -65,6 +69,12 @@ func (s *Service) Run(ctx context.Context, h Handlers) error {
 		case <-ticker.C:
 			if err := s.prune(ctx, time.Now().Add(-retention)); err != nil {
 				return err
+			}
+			if err := s.db.Reclaim(ctx, reclaimPages); err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				slog.Warn("could not reclaim freed database pages", "error", err)
 			}
 		case job := <-s.launches:
 			tasks.Go(func() {
