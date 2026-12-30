@@ -16,6 +16,7 @@ import { useLive, useLiveStore } from "../api/useLive.ts";
 import type { Query } from "../api/live.ts";
 import { Button, useToast } from "../ui/index.ts";
 import { ResourceDialog, type ResourceAction } from "./ResourceDialog.tsx";
+import { useCurrentMenu } from "./useCurrentMenu.ts";
 import "./resources.css";
 
 export function Resources({ project }: { project: string }) {
@@ -140,6 +141,7 @@ function ResourceRow({
   onUpdated,
   onError,
 }: RowProps) {
+  const menu = useCurrentMenu(row.revision);
   const [expanded, setExpanded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -180,7 +182,7 @@ function ResourceRow({
           </span>
           <ChevronDown aria-hidden="true" />
         </button>
-        <Menu.Root modal={false}>
+        <Menu.Root modal={false} {...menu}>
           <Menu.Trigger asChild>
             <Button
               ref={trigger}

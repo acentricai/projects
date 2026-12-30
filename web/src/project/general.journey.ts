@@ -108,3 +108,20 @@ test("deletion checks the exact name, refreshes on failure and selects the next 
   await p.setViewportSize(phone);
   await shot(p, "delete-phone");
 });
+
+
+test("a timezone search closes when another tab changes that setting", async () => {
+  const server = await fake();
+  const project = fakeProject("pr-orbit", "Orbit");
+  server.projects = [project];
+  const p = await paired(server, { path: "/settings" });
+  await p.getByRole("button", { name: /^Timezone,/ }).click();
+  const search = p.getByPlaceholder("Search timezones");
+  await search.fill("Berlin");
+  project.timezone = "Asia/Tokyo";
+  project.revision++;
+  server.changed("project", project.id);
+  await p.getByText(/changed elsewhere/).waitFor();
+  await search.waitFor({ state: "hidden" });
+  await button(p, "Timezone, Japan Standard Time").waitFor();
+});

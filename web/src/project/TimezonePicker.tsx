@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
+import { useCurrentMenu } from "./useCurrentMenu.ts";
 import * as Popover from "@radix-ui/react-popover";
 import { Command } from "cmdk";
 import { Check, ChevronDown, Search } from "lucide-react";
@@ -11,14 +12,14 @@ export function TimezonePicker({
   value: string;
   onChange: (zone: string) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, onOpenChange } = useCurrentMenu(value);
   const current = describeTimezone(value);
   const zones = useMemo(
     () => (open ? listTimezones(value) : []),
     [open, value],
   );
   return (
-    <Popover.Root open={open} onOpenChange={setOpen} modal>
+    <Popover.Root open={open} onOpenChange={onOpenChange} modal>
       <Popover.Trigger
         className="ade-input settings-field flex"
         aria-label={`Timezone, ${current.name}`}
@@ -61,7 +62,7 @@ export function TimezonePicker({
                     className="zone-row"
                     onSelect={() => {
                       onChange(id);
-                      setOpen(false);
+                      onOpenChange(false);
                     }}
                   >
                     <span className="zone-short">{short}</span>
