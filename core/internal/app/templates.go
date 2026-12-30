@@ -15,11 +15,7 @@ import (
 func templateHandlers(git *github.Service, engine *loop.Service) machines.TemplateHandlers {
 	return machines.TemplateHandlers{
 		Environment: git.Environment,
-		// Replace with team.SandboxSize when project defaults land.
-		Project: func(tx *store.Tx, p id.Project) (string, error) {
-			_, err := team.Resolve(tx, team.Owner(p))
-			return "small", err
-		},
+		Project:     team.SandboxSize,
 		Notice: func(tx *store.Tx, p id.Project, key, text string) error {
 			manager, err := team.Route(tx, team.Subject{Role: team.Human, Project: p}, string(team.Manager))
 			if errors.Is(err, problem.NotFound) {

@@ -73,7 +73,7 @@ func Projects(db *store.DB, log *events.Log, ac *accounts.Service, ms *machines.
 			}
 			n := team.NewProject{Name: in.Name, Grants: grants(in.Grants), Manager: team.NewMember{Machine: in.Machine}}
 			c := in.Manager
-			n.Manager.Choice, err = ac.ValidateChoice(r.Context(), accounts.Choice{Account: c.Account, Model: c.Model, Reasoning: provider.Reasoning(c.Reasoning), Persistent: c.Persistent}, n.Grants)
+			n.Manager.Choice, err = ac.ValidateChoice(r.Context(), choiceOf(c), n.Grants)
 			if err != nil {
 				if errors.Is(err, provider.ErrModel) || errors.Is(err, provider.ErrUnsupported) {
 					err = accounts.ErrDenied

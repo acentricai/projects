@@ -1,0 +1,316 @@
+.pane-toggle {
+  position: absolute;
+  top: 0;
+  right: 8px;
+  height: var(--toolbar);
+  z-index: 4;
+}
+.machine-pane {
+  position: relative;
+  flex: none;
+  background: var(--app);
+  transition: width var(--slide);
+}
+.machine-pane::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-left: var(--hair) solid color-mix(in srgb, var(--ink) 16%, transparent);
+  z-index: 2;
+  pointer-events: none;
+}
+.machine-pane[inert]::before {
+  visibility: hidden;
+}
+.pane-clip {
+  overflow: hidden;
+  height: 100%;
+}
+.pane,
+.pane-stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.pane-header {
+  flex: none;
+  height: var(--toolbar);
+  /* The pane toggle floats over the right corner. */
+  padding-inline: 8px 48px;
+  gap: 4px;
+}
+.pane-divider {
+  position: absolute;
+  inset: 0 auto 0 -4px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.pane-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0 3px;
+  background: var(--secondary);
+  opacity: 0;
+  transition: opacity var(--ui);
+}
+.pane-divider:is(:hover, :focus-visible, :active)::after {
+  opacity: 0.55;
+}
+.machine-pane[data-dragging] {
+  transition: none;
+  user-select: none;
+}
+.machine-pane[data-dragging] iframe {
+  pointer-events: none;
+}
+.pane-shade {
+  position: absolute;
+  inset: 0;
+  background: #0006;
+  z-index: 2;
+}
+.machine-pane[data-overlay] {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(440px, 92%);
+  z-index: 3;
+  transition: transform var(--slide);
+}
+.machine-pane[data-overlay][inert] {
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform var(--slide),
+    visibility 0s var(--panel);
+}
+.home[data-mobile] .pane-toggle {
+  right: 4px;
+}
+.home[data-mobile] .pane-toggle button {
+  width: 44px;
+  height: 44px;
+}
+.home[data-mobile] .pane-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+.pane-option {
+  flex: none;
+  height: 32px;
+  font: 400 13px/20px var(--sans);
+  text-align: left;
+  display: flex;
+  align-items: center;
+  padding: 0 8px;
+  gap: 8px;
+  cursor: pointer;
+  border-radius: var(--radius-control);
+  outline: none;
+  transition: background-color var(--ui);
+}
+.pane-menu {
+  width: 224px;
+  z-index: 125;
+  padding: 4px;
+  border-radius: var(--radius-menu);
+  border: var(--stroke);
+  background: var(--app);
+  box-shadow: var(--shadow-menu);
+  color: var(--secondary);
+}
+.pane-menu .pane-option[data-highlighted] {
+  background: var(--active);
+  color: var(--ink);
+}
+.pane-content[data-state="inactive"] {
+  display: none;
+}
+.pane-options {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  max-width: 266px;
+  margin: 0 auto;
+  padding: 0 8px var(--toolbar);
+  transition: opacity var(--ui);
+  color: var(--subtle);
+}
+/* Closing the last tab closes the pane, so the list shouldn't flash by. */
+.machine-pane[inert] .pane-options {
+  opacity: 0;
+}
+.pane-option:is(:hover, :focus-visible) {
+  background: var(--active);
+  color: var(--ink);
+  outline: none;
+}
+.pane-key {
+  color: var(--muted);
+  font-size: 12px;
+}
+.pane-scroll {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.pane-tabs {
+  display: flex;
+  gap: 2px;
+  width: max-content;
+}
+.pane-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+  transition:
+    background-color var(--ui),
+    color var(--ui);
+}
+.pane-tab:hover {
+  color: var(--ink);
+}
+.pane-tab[data-active] {
+  background: var(--active);
+  color: var(--ink);
+}
+.pane-tab [role="tab"] {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 28px 0 8px;
+  border-radius: inherit;
+  font: 400 13px/20px var(--sans);
+  white-space: nowrap;
+}
+.pane-tab [role="tab"] span {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pane-tab [role="tab"]:focus-visible {
+  outline-offset: -1px;
+}
+.pane-tab svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.pane-close {
+  position: absolute;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  opacity: 0;
+  transition:
+    opacity var(--ui),
+    background-color var(--ui),
+    color var(--ui);
+}
+.pane-tab:is([data-active], :hover) .pane-close,
+.pane-close:focus-visible {
+  opacity: 1;
+}
+.pane-close:hover {
+  background: var(--soft);
+  color: var(--ink);
+}
+.pane-close svg.lucide.lucide {
+  width: 12px;
+  height: 12px;
+}
+.pane-content {
+  container: pane / inline-size;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+  animation: ade-fade var(--ui);
+}
+.pane-content[hidden] {
+  display: none;
+}
+.pane-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  height: 40px;
+  padding: 0 8px;
+  border-bottom: var(--stroke);
+}
+.pane-bar .pane-tabs {
+  align-items: center;
+}
+.pane-bar-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+  font: 400 13px/20px var(--sans);
+  transition:
+    background-color var(--ui),
+    color var(--ui);
+}
+.pane-bar-tab:hover {
+  color: var(--subtle);
+}
+.pane-bar-tab[data-active] {
+  background: var(--active);
+  color: var(--ink);
+}
+.pane-bar-tab > :first-child {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  font: inherit;
+  padding: 0 26px 0 8px;
+  border-radius: inherit;
+  white-space: nowrap;
+}
+.pane-bar-tab > :first-child:focus-visible {
+  outline-offset: -1px;
+}
+.pane-bar-tab .pane-close {
+  right: 3px;
+}
+.pane-bar-tab:is([data-active], :hover) .pane-close {
+  opacity: 1;
+}
+.pane-hint {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 24px var(--toolbar);
+  text-align: center;
+  color: var(--muted);
+}
+.pane-hint p {
+  margin: 0;
+  font: 400 13px/20px var(--sans);
+}
+
+@media (hover: none) {
+  .pane-close {
+    opacity: 1;
+  }
+  .pane-option {
+    height: 40px;
+  }
+}
