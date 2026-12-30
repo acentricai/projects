@@ -192,7 +192,7 @@ func record(tx *store.Tx, a id.Agent, e provider.Event, steered batch) error {
 		if err := tx.QueryRow(`SELECT event FROM transcript WHERE run=? AND sequence=?`, e.RunID, e.Sequence).Scan(&have); err != nil {
 			return err
 		}
-		if body, err := json.Marshal(e); err != nil || string(body) != have {
+		if body, err := json.Marshal(e); err != nil || !sameObject(body, []byte(have)) {
 			return errors.Join(ErrConflict, err)
 		}
 		return nil

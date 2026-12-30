@@ -2,6 +2,7 @@ package turn_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -29,6 +30,8 @@ func TestReturnLongPrefix(t *testing.T) {
 	for range 500 {
 		history.Turns = append(history.Turns, adaptertest.History().Turns[0])
 	}
+	call := &history.Turns[0].Events[2]
+	call.Item = provider.ToolCall{ID: "private-a", Name: "bash", Arguments: []byte(`{ "command":"echo ok && echo done > out.txt", "n":9007199254740993 }`)}
 	opts := provider.HandoffOptions{MaxBytes: 1 << 20}
 	h, err := target.Prepare(req, history, opts)
 	if err != nil {
@@ -51,6 +54,15 @@ func TestReturnLongPrefix(t *testing.T) {
 		return a
 	}
 	full := commit(h)
+	// Core returns events read from storage. HTML escaping and compaction
+	// must not change the provider's anchor for this prefix.
+	raw, err := json.Marshal(call)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, call); err != nil {
+		t.Fatal(err)
+	}
 	if full.Turns != 501 {
 		t.Fatal(full)
 	}

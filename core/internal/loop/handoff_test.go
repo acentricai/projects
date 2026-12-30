@@ -220,6 +220,13 @@ func TestSwitchTools(t *testing.T) {
 	}
 	contains(t, "the new session", y.Request.Handoff.Preview(), true, "input one", "first answer")
 	w.finish(a, y, "second answer")
+	// The same schema formatted differently must not force another handoff.
+	files.change(func() { files.more[0].InputSchema = json.RawMessage(`{ "type": "obj\u0065ct" }`) })
+	z := w.ask(a, "three")
+	if z.Config.ID != y.Config.ID || z.Request.Handoff != nil {
+		t.Fatal("switched sessions on a formatting change")
+	}
+	w.finish(a, z, "third answer")
 }
 
 // Nothing is sent before the history is safe. A Machine that is away is tried

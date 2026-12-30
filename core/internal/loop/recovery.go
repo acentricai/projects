@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"reflect"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -179,7 +178,7 @@ func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, ev
 		return ErrConflict
 	}
 	for i, e := range events {
-		if !reflect.DeepEqual(e.Item, report.Items[i]) {
+		if !sameItem(e.Item, report.Items[i]) {
 			return ErrConflict
 		}
 	}
