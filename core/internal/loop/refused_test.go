@@ -92,6 +92,49 @@ func TestRefusedAccountStuck(t *testing.T) {
 	w.finish(a, y, "second answer")
 }
 
+// The provider can say why it does not accept the account. That stays with the problem,
+// also after a restart, and not longer.
+func TestRefusal(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	refused := func(refusal provider.Refusal) func(Status) bool {
+		return func(st Status) bool {
+			return st.Problem == AuthenticationRequired && st.Refusal == refusal && st.Run == "" && !st.Stuck
+		}
+	}
+	x := w.ask(a, "one")
+	err := error(&provider.RefusedError{Refusal: provider.OnHold})
+	w.reason.Store(&err)
+	x.Lose(provider.NativeRunInterrupted, "")
+	w.resting(a, "on hold", refused(provider.OnHold))
+	w.restart()
+	w.resting(a, "on hold", refused(provider.OnHold))
+
+	// The previous release knows only the problem.
+	w.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE loops SET problem='model_unavailable' WHERE agent=?`, a.Agent)
+		return err
+	})
+	if st := w.status(a); st.Problem != ModelUnavailable || st.Refusal != "" {
+		t.Fatal(st)
+	}
+	w.resume(a)
+	w.refuse(receive(t, w.turns), provider.NativeRunInterrupted)
+	w.resting(a, "signed out", refused(""))
+
+	// Before a turn is sent, too.
+	w.fail(err)
+	w.resume(a)
+	w.resting(a, "on hold again", refused(provider.OnHold))
+	w.move(a, w.second)
+	w.resume(a)
+	w.finish(a, receive(t, w.turns), "done")
+	if st := w.status(a); st.Refusal != "" {
+		t.Fatal(st)
+	}
+}
+
 // A try that Core could not finish does not count, so a restart repeats it.
 func TestRefusedAccountRestart(t *testing.T) {
 	w := newWorld(t, nil)

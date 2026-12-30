@@ -370,6 +370,10 @@ func TestMemberFacts(t *testing.T) {
 	if d := o.details(m); d.Subagents[0].Error != "failure" {
 		t.Fatal(d.Subagents)
 	}
+	o.write(`INSERT INTO loops(agent,problem,refusal) VALUES(?,'authentication_required','on_hold') ON CONFLICT(agent) DO UPDATE SET problem=excluded.problem, refusal=excluded.refusal`, o.agent(m))
+	fails("authentication_required", "on hold. Signing in again does not help")
+	o.write(`UPDATE loops SET refusal='' WHERE agent=?`, o.agent(m))
+	fails("authentication_required", "needs to sign in again")
 	o.write(`UPDATE loops SET problem='model_unavailable' WHERE agent=?`, o.agent(m))
 	fails("model_unavailable", "model")
 	o.write(`UPDATE machines SET state='setting_up',problem='setup',setup_state='failed',exit_code=7 WHERE id=?`, o.details(m).Machine.ID)

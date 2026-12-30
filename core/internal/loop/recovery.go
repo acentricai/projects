@@ -89,7 +89,7 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 		if permanent(failure) {
 			reason = problemOf(failure)
 		}
-		return s.halt(tx, t.Subject, reason)
+		return s.halt(tx, t.Subject, reason, refusalOf(failure))
 	})
 }
 

@@ -74,7 +74,20 @@ type Stop struct {
 	Reason StopReason `json:"reason"`
 	Resume bool       `json:"resume"`         // Resuming, or a new message, continues it. Otherwise it continues by itself.
 	Until  time.Time  `json:"until,omitzero"` // When it continues by itself, if that is known.
+
+	// Only with StopSignIn: the provider does not accept the account, although its login
+	// is valid. Signing in again does not help then. Suggest another account, or to solve
+	// it with the provider.
+	Account AccountRefusal `json:"account,omitempty"`
 }
+
+type AccountRefusal string
+
+const (
+	AccountOnHold     AccountRefusal = "on_hold"
+	AccountUnverified AccountRefusal = "unverified"  // The person has to verify something first.
+	AccountNotAllowed AccountRefusal = "not_allowed" // Its organization does not allow this use.
+)
 
 type StopReason string
 

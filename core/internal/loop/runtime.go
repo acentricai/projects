@@ -245,7 +245,7 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 		if open {
 			switch {
 			case permanent(failure):
-				return s.halt(tx, a.Subject, problemOf(failure))
+				return s.halt(tx, a.Subject, problemOf(failure), refusalOf(failure))
 			case limited:
 				return nil // Stored with the turn, see settle.
 			case transient(failure) || errors.Is(failure, provider.ErrSessionLost):
@@ -263,7 +263,7 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 			return s.hold(tx, a.Subject, a.choice, limit)
 		}
 		slog.Warn("an agent has stopped", "agent", a.Agent, "problem", problemOf(failure))
-		return s.halt(tx, a.Subject, problemOf(failure))
+		return s.halt(tx, a.Subject, problemOf(failure), refusalOf(failure))
 	})
 }
 
