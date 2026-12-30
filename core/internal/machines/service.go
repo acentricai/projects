@@ -36,6 +36,8 @@ type provider interface {
 	Installer(context.Context, string, string) (string, func(context.Context, string, []byte) ([]byte, error), error)
 	Delete(context.Context, string, string, time.Time) error
 	Inspect(context.Context, string, string) (boat.PowerStatus, error)
+	Stop(context.Context, string, string) (boat.StopOperation, error)
+	FreshResume(context.Context, string, string) (bool, error)
 	Maintain(context.Context, string, string, bool, int) error
 }
 

@@ -293,3 +293,54 @@ func TestNoRedirectOrErrorBody(t *testing.T) {
 		t.Fatal("unexpected provider error")
 	}
 }
+
+func TestRestartRequests(t *testing.T) {
+	var stopped atomic.Bool
+	b := fakeBoat(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.RequestURI() {
+		case "GET /sandboxes/bx?include=dataExpiresAt":
+			state := "running"
+			if stopped.Load() {
+				state = "archived"
+			}
+			fmt.Fprintf(w, `{"ok":true,"sandbox":{"id":"bx","labels":{"core-machine":"owned"},"state":%q,"stop":{"id":"stop_id","status":"completed"}}}`, state)
+		case "POST /sandboxes/bx/stop":
+			var input map[string]any
+			if json.NewDecoder(r.Body).Decode(&input) != nil || len(input) != 0 {
+				t.Error("unexpected stop options")
+			}
+			stopped.Store(true)
+			fmt.Fprint(w, `{"ok":true,"id":"bx","status":"archiving","operation":{"id":"stop_id","status":"pending"}}`)
+		case "POST /sandboxes/bx/resume?include=freshMachine":
+			var input struct {
+				FreshMachine, NoEnv bool
+				TTLSeconds          int
+			}
+			if json.NewDecoder(r.Body).Decode(&input) != nil || !input.FreshMachine || !input.NoEnv || input.TTLSeconds != IdleSeconds {
+				t.Error("not a fresh, bounded resume")
+			}
+			fmt.Fprint(w, `{"ok":true,"id":"bx","freshMachine":true}`)
+		default:
+			t.Error(r.URL)
+		}
+	})
+	ctx := t.Context()
+	if _, err := b.Stop(ctx, "bx", "wrong"); !errors.Is(err, link.ErrConflict) || stopped.Load() {
+		t.Fatal("wrong owner", err)
+	}
+	if _, err := b.FreshResume(ctx, "bx", "owned"); !errors.Is(err, link.ErrConflict) {
+		t.Fatal("not saved yet", err)
+	}
+	op, err := b.Stop(ctx, "bx", "owned")
+	check(t, err)
+	st, err := b.Inspect(ctx, "bx", "owned")
+	check(t, err)
+	if op.Status != "pending" || st.Stop.ID != op.ID || st.Stop.Status != "completed" {
+		t.Fatal(st)
+	}
+	fresh, err := b.FreshResume(ctx, "bx", "owned")
+	check(t, err)
+	if !fresh {
+		t.Fatal("memory restoration not disabled")
+	}
+}
