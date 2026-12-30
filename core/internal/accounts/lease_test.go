@@ -456,3 +456,31 @@ func TestSessionsApplyCompaction(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestOpenWithoutPendingUsageSkipsWrite(t *testing.T) {
+	s, p, _, c, g := scriptedAccount(t)
+	_, err := p.CreateSession(t.Context(), provider.SessionConfig{ID: "idle-s", Model: c.Model})
+	check(t, err)
+	// Hold the single SQLite writer busy in another goroutine; Open with no
+	// pending usage must complete via db.Read without waiting for the writer.
+	held := make(chan struct{})
+	release := make(chan struct{})
+	writerDone := make(chan error, 1)
+	go func() {
+		writerDone <- s.db.Write(t.Context(), func(tx *store.Tx) error {
+			close(held)
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	defer func() {
+		close(release)
+		check(t, <-writerDone)
+	}()
+
+	check(t, s.WithSelection(t.Context(), owner, c, g, func(ctx context.Context, l Sessions) error {
+		_, err := l.Open(ctx, "idle-s")
+		return err
+	}))
+}

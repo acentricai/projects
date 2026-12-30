@@ -47,7 +47,7 @@ func (s *Service) begin(tx *store.Tx, a admission, t turn, b batch) error {
 	if err := ready(tx, t.Agent); err != nil {
 		return err
 	}
-	if _, _, revision, err := team.Assignment(tx, t.Agent); err != nil {
+	if _, revision, err := team.AgentChoice(tx, t.Agent); err != nil {
 		return err
 	} else if revision != a.revision {
 		return errChanged
@@ -103,7 +103,7 @@ func active(tx *store.Tx, a id.Agent) error {
 // result of a tool can still be recorded before the message. A choice that was
 // saved after the turn began keeps new inputs for the next turn.
 func bindSteer(tx *store.Tx, t turn, saved accounts.Choice, ref provider.RunRef, b batch) error {
-	if now, _, _, err := team.Assignment(tx, t.Agent); err != nil {
+	if now, _, err := team.AgentChoice(tx, t.Agent); err != nil {
 		return err
 	} else if now != saved {
 		return errChanged

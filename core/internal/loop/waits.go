@@ -68,7 +68,7 @@ func backoff(first time.Duration, attempts int) time.Duration {
 // known time the wait gets longer with each attempt. It does nothing if the next
 // turn uses another choice, because this says nothing about that one.
 func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, limit *provider.LimitError) error {
-	if now, _, _, err := team.Assignment(tx, who.Agent); err != nil || now != saved {
+	if now, _, err := team.AgentChoice(tx, who.Agent); err != nil || now != saved {
 		return err
 	}
 	last, err := readWait(tx, who.Agent)
@@ -144,7 +144,7 @@ func (s *Service) check(ctx context.Context, a id.Agent, slot *slot) error {
 		if now, err := readWait(tx, a); err != nil || now != w {
 			return err
 		}
-		if _, _, now, err := team.Assignment(tx, a); err != nil || now != revision {
+		if _, now, err := team.AgentChoice(tx, a); err != nil || now != revision {
 			return err
 		}
 		who, err := team.Find(tx, a)

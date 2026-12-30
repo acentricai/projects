@@ -130,7 +130,7 @@ type StuckTurn struct {
 
 // StuckTurns returns the turns of all projects that somebody can abandon now.
 func (s *Service) StuckTurns(tx *store.Tx) (out []StuckTurn, err error) {
-	left, err := runs(tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='uncertain' ORDER BY number`))
+	left, err := runs(tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='uncertain' ORDER BY +number`))
 	if err != nil {
 		return nil, err
 	}

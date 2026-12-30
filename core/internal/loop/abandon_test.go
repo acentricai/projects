@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
@@ -265,5 +266,30 @@ func TestCrashDuringAbandon(t *testing.T) {
 			w.finish(a, y, "second answer")
 			equal(t, "states", states(w.inputs(a)), Delivered, Delivered)
 		})
+	}
+}
+
+func TestStuckTurnsUsesPartialIndex(t *testing.T) {
+	w := newWorld(t, nil)
+	var plan []string
+	check(t, w.db.Read(t.Context(), func(tx *store.Tx) error {
+		rows, err := tx.Query(`EXPLAIN QUERY PLAN SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='uncertain' ORDER BY +number`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id, parent, notused int
+			var detail string
+			if err := rows.Scan(&id, &parent, &notused, &detail); err != nil {
+				return err
+			}
+			plan = append(plan, detail)
+		}
+		return rows.Err()
+	}))
+	joined := strings.Join(plan, "; ")
+	if !strings.Contains(joined, "turns_unfinished") {
+		t.Fatalf("StuckTurns query fell off turns_unfinished partial index: %s", joined)
 	}
 }

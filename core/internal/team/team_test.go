@@ -309,3 +309,23 @@ func TestAccountRemovalGuard(t *testing.T) {
 		return err
 	}), accounts.ErrMissing)
 }
+
+func TestAgentChoiceMatchesAssignment(t *testing.T) {
+	f := newFamily(t)
+	check(t, f.db.Read(t.Context(), func(tx *store.Tx) error {
+		wantChoice, _, wantRev, err := Assignment(tx, f.manager.Agent)
+		if err != nil {
+			return err
+		}
+		gotChoice, gotRev, err := AgentChoice(tx, f.manager.Agent)
+		if err != nil {
+			return err
+		}
+		if gotChoice != wantChoice || gotRev != wantRev {
+			t.Fatalf("AgentChoice=(%v,%d), want (%v,%d)", gotChoice, gotRev, wantChoice, wantRev)
+		}
+		_, _, err = AgentChoice(tx, "ag-missing")
+		want(t, err, problem.NotFound)
+		return nil
+	}))
+}

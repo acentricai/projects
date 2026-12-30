@@ -106,16 +106,29 @@ func (d Draft) digest() ([]byte, error) {
 	return sum[:], err
 }
 
+// Validate checks the request key and text of a draft before replay or routing.
+func (d Draft) Validate() error {
+	switch {
+	case d.Key == "" || len(d.Key) > 512 || !valid(d.Key):
+		return problem.Invalid.Errorf("a message needs a request key")
+	case strings.TrimSpace(d.Content) == "" || !valid(d.Content):
+		return problem.Invalid.Errorf("a message needs text")
+	case len(d.Content) > maxContent:
+		return problem.TooLarge.Errorf("a message can have up to 2 MiB of text")
+	}
+	return nil
+}
+
 // Replay returns the message that an earlier request with this key stored. A
 // different request under the same key is a conflict, and so is one that would reach
 // somebody else now. Files are not needed.
 func Replay(tx *store.Tx, d Draft) (Message, bool, error) {
-	want, err := d.digest()
-	if err != nil {
-		return Message{}, false, err
-	}
 	m, have, err := sent(tx, d.From, d.Key)
 	if err != nil || have == nil {
+		return Message{}, false, err
+	}
+	want, err := d.digest()
+	if err != nil {
 		return Message{}, false, err
 	}
 	to, err := team.Route(tx, d.From, d.To)
@@ -131,35 +144,36 @@ func Replay(tx *store.Tx, d Draft) (Message, bool, error) {
 // Append stores a message and queues it for its recipient. Everything it changes
 // is part of tx, so a message without its input cannot exist.
 func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
-	switch {
-	case d.Key == "" || len(d.Key) > 512 || !valid(d.Key):
-		return Message{}, problem.Invalid.Errorf("a message needs a request key")
-	case strings.TrimSpace(d.Content) == "" || !valid(d.Content):
-		return Message{}, problem.Invalid.Errorf("a message needs text")
-	case len(d.Content) > maxContent:
-		return Message{}, problem.TooLarge.Errorf("a message can have up to 2 MiB of text")
+	if err := d.Validate(); err != nil {
+		return Message{}, err
 	}
 	// Before anything else, because replies and archives may have changed since, and
 	// its uploads are used up.
 	if m, ok, err := Replay(tx, d); ok || err != nil {
 		return m, err
 	}
+	to, err := team.Route(tx, d.From, d.To)
+	if err != nil {
+		return Message{}, err
+	}
+	return s.AppendTo(tx, d, to)
+}
+
+// AppendTo stores a message whose draft has already been validated, checked for
+// replay, and routed in tx.
+func (s *Service) AppendTo(tx *store.Tx, d Draft, to team.Recipient) (Message, error) {
 	if d.Files.err != nil {
 		return Message{}, d.Files.err
 	}
 	if (len(d.Attachments) == 0) != (len(d.Files.list) == 0) {
 		return Message{}, errors.New("the attachments of a message were not prepared")
 	}
+	if d.From.Archived || to.Archived {
+		return Message{}, problem.Conflict.Errorf("%s is archived", d.To)
+	}
 	digest, err := d.digest()
 	if err != nil {
 		return Message{}, err
-	}
-	to, err := team.Route(tx, d.From, d.To)
-	if err != nil {
-		return Message{}, err
-	}
-	if d.From.Archived || to.Archived {
-		return Message{}, problem.Conflict.Errorf("%s is archived", d.To)
 	}
 	m := Message{ID: id.New[id.Message](), Project: d.From.Project, Member: home(d.From, to), From: d.From.Address(), To: to.Address(),
 		Delivery: to.Delivery, Content: d.Content, At: time.Now().UTC().Truncate(time.Millisecond)}
@@ -179,14 +193,16 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 	if err := s.claim(tx, &m, to, d.Files.list); err != nil {
 		return Message{}, err
 	}
+	touched := false
 	if to.Delivery != team.ToHuman {
 		in := input(m, d.From, to.Subject, quoted)
 		in.Attachments, in.Images = m.Paths(), d.Files.images
 		if err := s.loop.Enqueue(tx, to.Agent, in); err != nil {
 			return Message{}, err
 		}
+		touched = m.Member == to.Member
 	}
-	return m, s.record(tx, m, d.From, to.Subject)
+	return m, s.record(tx, m, d.From, to.Subject, !touched)
 }
 
 func input(m Message, from, to team.Subject, quoted Message) loop.Input {
@@ -212,7 +228,7 @@ func home(from team.Subject, to team.Recipient) id.Member {
 	return to.Member
 }
 
-func (s *Service) record(tx *store.Tx, m Message, from, to team.Subject) error {
+func (s *Service) record(tx *store.Tx, m Message, from, to team.Subject, touch bool) error {
 	if from.Role == team.Subagent || to.Role == team.Subagent {
 		return nil // Between a member and its subagents.
 	}
@@ -220,10 +236,11 @@ func (s *Service) record(tx *store.Tx, m Message, from, to team.Subject) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(
-		s.log.Record(tx, events.Event{Project: m.Project, Member: m.Member, Type: events.MessageSent, Sender: from.Agent, Data: data}),
-		s.log.TouchMember(tx, m.Project, m.Member),
-	)
+	err = s.log.Record(tx, events.Event{Project: m.Project, Member: m.Member, Type: events.MessageSent, Sender: from.Agent, Data: data})
+	if !touch {
+		return err
+	}
+	return errors.Join(err, s.log.TouchMember(tx, m.Project, m.Member))
 }
 
 func valid(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
