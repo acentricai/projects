@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/fault"
@@ -49,7 +50,10 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	if err != nil {
 		return "release"
 	}
-	if r.started == 0 {
+	// Do not consume the lease or start Boat’s idempotency window until
+	// an in-flight clear has settled. Never wait inside the writer.
+	for r.started == 0 {
+		changed := s.log.Next()
 		next := *r
 		next.Version = version
 		next.started = time.Now().Unix()
@@ -63,6 +67,14 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 			}
 			return s.save(tx, next)
 		})
+		if errors.Is(err, errClearing) {
+			select {
+			case <-changed:
+				continue
+			case <-ctx.Done():
+				return "allocation"
+			}
+		}
 		if err != nil {
 			return "allocation"
 		}
