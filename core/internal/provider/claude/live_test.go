@@ -1,4 +1,4 @@
-//go:build e2e && live
+//go:build live
 
 package claude
 
@@ -15,8 +15,9 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/session"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
 )
 
 // This test uses the default Claude subscription. Synthetic data only.
@@ -26,7 +27,7 @@ func TestLiveClaude(t *testing.T) {
 	}
 	ctx := t.Context()
 	opts := Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo", Mode: provider.ProfileDevice}}
-	start := func() *Provider {
+	start := func() *testProvider {
 		p, err := New(ctx, opts)
 		if err != nil {
 			t.Fatal(err)
@@ -46,7 +47,7 @@ func TestLiveClaude(t *testing.T) {
 		}
 		return provider.ToolResult{Text: label}, nil
 	}}
-	run := func(r provider.Request, expected string, h provider.Handlers) {
+	run := func(r adapter.Request, expected string, h provider.Handlers) {
 		t.Helper()
 		var last string
 		h.OnEvent = func(_ context.Context, e provider.Event) error {
@@ -116,7 +117,7 @@ func TestLiveClaude(t *testing.T) {
 	if len(report.Items) > 0 && report.Items[0] != (provider.UserMessage{Text: req.Input}) {
 		t.Fatal("inspected the wrong prompt")
 	}
-	if err := p.Rollback(ctx, "demo", "live"); err != nil {
+	if err := p.Rollback(ctx, "live"); err != nil {
 		t.Fatal(err)
 	}
 	req.RunID = ""
@@ -132,7 +133,7 @@ func TestLiveAdoption(t *testing.T) {
 	}
 	ctx := t.Context()
 	opts := Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo", Mode: provider.ProfileDevice}}
-	open := func() *Provider {
+	open := func() *testProvider {
 		p, err := New(ctx, opts)
 		if err != nil {
 			t.Fatal(err)
@@ -177,7 +178,7 @@ func TestLiveAdoption(t *testing.T) {
 	if err != nil || report.RunID != original.RunID || !report.CanAdopt || len(report.Items) < 4 {
 		t.Fatal("candidate", report.NativeState, len(report.Items), err)
 	}
-	got, err := p.Adopt(ctx, r.AccountID, r.SessionID, provider.Adoption{RunID: report.RunID, EvidenceID: report.EvidenceID, FinalSequence: original.FinalSequence, Reconciled: true})
+	got, err := p.Adopt(ctx, r.SessionID, provider.Adoption{RunID: report.RunID, EvidenceID: report.EvidenceID, FinalSequence: original.FinalSequence, Reconciled: true})
 	if err != nil || got.Text != original.Text || got.FinalSequence != original.FinalSequence || got.Usage != nil {
 		t.Fatal("adoption", err)
 	}
@@ -262,7 +263,7 @@ func TestLiveImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	testkit.LiveImages(t, p, example("image", "prompt"), "mcp__app__lookup")
+	adaptertest.LiveImages(t, p, example("image", "prompt"), "mcp__app__lookup")
 }
 
 func TestLiveToolImages(t *testing.T) {
@@ -274,5 +275,5 @@ func TestLiveToolImages(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	testkit.LiveToolImages(t, p, example("image", "prompt"), "mcp__app__lookup")
+	adaptertest.LiveToolImages(t, p, example("image", "prompt"), "mcp__app__lookup")
 }

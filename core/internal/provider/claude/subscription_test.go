@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
@@ -14,19 +13,19 @@ import (
 
 func TestAliasCapabilities(t *testing.T) {
 	rows, err := parseModels([]byte(`[
- {"value":"fable","resolvedModel":"claude-fable-5-2","supportsFastMode":true,"supportedEffortLevels":["high","max","ultra"]},
- {"value":"a","supportsFastMode":false,"supportsEffort":false,"supportedEffortLevels":["low"]},
+ {"value":"fable","resolvedModel":"claude-fable-5-2","supportedEffortLevels":["high","max","ultra"]},
+ {"value":"a","supportsEffort":false,"supportedEffortLevels":["low"]},
  {"value":"b"},{"value":"b"},{"value":""}
  ]`))
 	if err != nil || len(rows) != 3 {
 		t.Fatal(err, rows)
 	}
 	m, ok := rows.Find("fable")
-	if !ok || m.ResolvedID != "claude-fable-5-2" || !strings.Contains(m.Capabilities.Speed.Descriptions["fast"], "credits") || !slices.Equal(m.Capabilities.Reasoning.Levels, []provider.Reasoning{"high", "max"}) {
+	if !ok || m.ResolvedID != "claude-fable-5-2" || !slices.Equal(m.Capabilities.Reasoning.Levels, []provider.Reasoning{"high", "max"}) {
 		t.Fatal(m)
 	}
 	a, b := rows[1].Capabilities, rows[2].Capabilities
-	if !slices.Equal(a.Speed.Modes, []provider.Speed{"standard"}) || a.Reasoning.Levels == nil || len(a.Reasoning.Levels) != 0 || b.Reasoning.Levels != nil || b.Speed.Modes != nil {
+	if a.Reasoning.Levels == nil || len(a.Reasoning.Levels) != 0 || b.Reasoning.Levels != nil {
 		t.Fatal("unknown and explicit false merged")
 	}
 }
@@ -50,7 +49,7 @@ func TestManagedLoginAndReconnect(t *testing.T) {
 		}
 	}
 	for _, pkg := range []string{sdk, native} {
-		write(filepath.Join(pkg, "package.json"), `{"version":"`+sdkVersion+`"}`)
+		write(filepath.Join(pkg, "package.json"), `{"version":"`+provider.ClaudeVersion+`"}`)
 	}
 	write(filepath.Join(dir, "host.mjs"), "")
 	write(filepath.Join(native, "claude"), `#!/bin/sh

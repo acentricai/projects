@@ -3,14 +3,10 @@ package auth
 import (
 	"context"
 	"errors"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/session"
-	"github.com/gofrs/flock"
 )
 
 // Open returns one locked native profile. Close releases both the native
@@ -25,12 +21,11 @@ type Profile struct {
 
 type authenticator struct {
 	Manager
-	open   Open
-	device bool
+	open Open
 }
 
-func New(device bool, open Open) provider.Authenticator {
-	return &authenticator{device: device, open: open}
+func New(open Open) provider.Authenticator {
+	return &authenticator{open: open}
 }
 
 func (a *authenticator) use(ctx context.Context, fn func(context.Context, *Profile) error) error {
@@ -65,9 +60,6 @@ func (a *authenticator) Status(ctx context.Context) (account provider.Account, e
 }
 
 func (a *authenticator) StartSignIn(ctx context.Context) (provider.SignIn, error) {
-	if a.device {
-		return provider.SignIn{}, provider.ErrUnsupported
-	}
 	return a.Start(ctx, func(life context.Context) (Challenge, error) {
 		setup, cancel := context.WithTimeout(life, 30*time.Second)
 		defer cancel()
@@ -101,9 +93,6 @@ func (a *authenticator) CompleteSignIn(ctx context.Context, id string, input pro
 func (a *authenticator) CancelSignIn(ctx context.Context, id string) error { return a.Cancel(ctx, id) }
 
 func (a *authenticator) SignOut(ctx context.Context) error {
-	if a.device {
-		return provider.ErrUnsupported
-	}
 	return a.use(ctx, func(ctx context.Context, p *Profile) error {
 		if _, err := p.Read(ctx); err != nil {
 			return err
@@ -120,28 +109,6 @@ func (a *authenticator) SignOut(ctx context.Context) error {
 		}
 		return err
 	})
-}
-
-// LockCLI shares the provider's exclusive lease and binds the local label
-// before a challenge can start, even if no native credentials exist yet.
-func LockCLI(home, work, label string) (func(), error) {
-	f := flock.New(filepath.Join(home, ".provider-sdk.lock"))
-	held, err := f.TryLock()
-	if err != nil {
-		return nil, err
-	}
-	if !held {
-		f.Close()
-		return nil, provider.ErrProfileBusy
-	}
-	if err = os.MkdirAll(work, 0700); err == nil {
-		err = session.ReserveLabel(filepath.Dir(work), label)
-	}
-	if err != nil {
-		f.Close()
-		return nil, err
-	}
-	return func() { f.Close() }, nil
 }
 
 func Logout(ctx context.Context, cmd *exec.Cmd) error {

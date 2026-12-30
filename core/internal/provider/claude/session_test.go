@@ -1,15 +1,12 @@
-//go:build e2e
-
 package claude
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 )
 
 func TestSessionSettings(t *testing.T) {
@@ -38,7 +35,7 @@ func TestSessionSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.EffectiveSettings == nil || first.EffectiveSettings.Speed != provider.SpeedStandard || first.Settings.Reasoning != provider.ReasoningLow || first.ConfigRevision != 1 {
+	if e := first.EffectiveSettings; e != nil && e.Reasoning != provider.ReasoningLow || first.Settings.Reasoning != provider.ReasoningLow || first.ConfigRevision != 1 {
 		t.Fatalf("first: %+v, evidence: %+v", first, first.EffectiveSettings)
 	}
 	p.Close()
@@ -53,61 +50,8 @@ func TestSessionSettings(t *testing.T) {
 	if err := s.UpdateCompaction(ctx, provider.CompactionSettings{ClaudeAutoCompactWindow: 150000}); err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.Run(ctx, provider.RunRequest{Input: "continue"}, provider.Handlers{OnToolCall: testkit.Lookup})
+	result, err := s.Run(ctx, provider.RunRequest{Input: "continue"}, provider.Handlers{OnToolCall: adaptertest.Lookup})
 	if err != nil || result.Context == nil || result.Context.WindowTokens != 150000 || n.Load() != 3 {
 		t.Fatal(result, err, n.Load())
-	}
-}
-
-func TestPremiumValidation(t *testing.T) {
-	ctx := t.Context()
-	const fable = "claude-fable-5-2"
-	url, calls := modelEndpoint(t, func(i int, req wire) string {
-		if (i <= 2) != (req.Speed == "fast") {
-			t.Errorf("unexpected speed %q on request %d", req.Speed, i)
-		}
-		return "ok"
-	}, 0, 34, fable, func(i int) string {
-		if i == 2 {
-			return "standard"
-		}
-		return ""
-	})
-	p := openFixture(t, Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "demo"}}, url)
-	c := provider.SessionConfig{ID: "premium", Model: model, Instructions: "Follow the application instructions."}
-	s, err := p.CreateSession(ctx, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = s.UpdateSettings(ctx, provider.SettingsPatch{Speed: provider.SpeedFast}); !errors.Is(err, provider.ErrUnsupported) {
-		t.Fatalf("unadvertised fast: %v", err)
-	}
-	if saved, err := s.Config(ctx); err != nil || saved.Revision != 1 || saved.Settings.Speed != "" || calls.Load() != 0 {
-		t.Fatal("rejection changed config or sent inference")
-	}
-	c.ID = "opt-in"
-	c.Model = fable
-	c.Settings.Speed = provider.SpeedFast
-	s, err = p.CreateSession(ctx, c)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, want := range []provider.Speed{provider.SpeedFast, provider.SpeedFast, provider.SpeedStandard} {
-		if want == provider.SpeedStandard {
-			if err = s.UpdateSettings(ctx, provider.SettingsPatch{Speed: want}); err != nil {
-				t.Fatal(err)
-			}
-		}
-		res, err := s.Run(ctx, provider.RunRequest{Input: "hello"}, provider.Handlers{})
-		effective := want
-		if i == 1 {
-			effective = provider.SpeedStandard
-		}
-		if err != nil || res.EffectiveSettings == nil || res.EffectiveSettings.Speed != effective || res.EffectiveSettings.SpeedChanged != (i == 1) || res.Settings.Speed != want {
-			t.Fatalf("requested %s, observed %+v: %v", want, res.EffectiveSettings, err)
-		}
-	}
-	if calls.Load() != 3 {
-		t.Fatal("wrong request count", calls.Load())
 	}
 }

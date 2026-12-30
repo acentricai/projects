@@ -1,8 +1,7 @@
-// Package catalog filters native choices through the SDK's execution vocabulary.
+// Package catalog filters native choices through the vocabulary of package provider.
 package catalog
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -43,10 +42,6 @@ func Build(name string, rows []provider.Model) provider.Catalog {
 		if !slices.Contains(r.Levels, r.Default) {
 			r.Default = ""
 		}
-		speed := &m.Capabilities.Speed
-		if !slices.Contains(speed.Modes, speed.Default) {
-			speed.Default = ""
-		}
 		out = append(out, m)
 	}
 	return out
@@ -57,8 +52,6 @@ func Clone(c provider.Catalog) provider.Catalog {
 	for i := range out {
 		x := &out[i].Capabilities
 		x.Reasoning.Levels = slices.Clone(x.Reasoning.Levels)
-		x.Speed.Modes = slices.Clone(x.Speed.Modes)
-		x.Speed.Descriptions = maps.Clone(x.Speed.Descriptions)
 		for _, p := range []**bool{&x.Reasoning.Supported, &x.Persistent.Supported, &x.Output.SupportsVerbosity} {
 			if *p != nil {
 				*p = new(**p)

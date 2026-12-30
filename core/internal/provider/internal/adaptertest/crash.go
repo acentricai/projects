@@ -1,6 +1,4 @@
-//go:build e2e
-
-package testkit
+package adaptertest
 
 import (
 	"context"
@@ -15,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/fault"
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 type crashPoint struct {
@@ -32,12 +32,16 @@ type crashPoint struct {
 // Crash runs the actual adapter in a disposable application process. The
 // model endpoint stays alive in the parent so a native continuation after
 // SIGKILL would be observable. The child never defers Close or Shutdown.
-func Crash(t *testing.T, req provider.Request, endpoint func(*testing.T, bool) (string, func() int32), open func(*testing.T, string, string) provider.Provider, extra ...string) {
+func Crash(t *testing.T, req adapter.Request, endpoint func(*testing.T, bool) (string, func() int32), open func(*testing.T, string, string) Provider, extra ...string) {
 	t.Helper()
 	if stage := os.Getenv("PROVIDER_TEST_KILL_AT"); stage != "" {
 		home := os.Getenv("PROVIDER_TEST_HOME")
 		p := open(t, home, os.Getenv("PROVIDER_TEST_ENDPOINT"))
-		if mode, when, ok := strings.Cut(stage, "/"); ok {
+		switch mode, when, ok := strings.Cut(stage, "/"); {
+		case mode == "publish":
+			interruptPublication(t, p, req, home, when)
+			return
+		case ok:
 			interruptRecovery(t, p, req, home, mode, when)
 			return
 		}
@@ -60,9 +64,6 @@ func Crash(t *testing.T, req provider.Request, endpoint func(*testing.T, bool) (
 	}
 	for _, mode := range append([]string{"rollback"}, extra...) {
 		for _, stage := range []string{"publishing", "publishing-return"} {
-			if mode == "restore" && stage == "publishing-return" {
-				continue
-			}
 			name := mode
 			if stage == "publishing-return" {
 				name = "return-" + mode
@@ -70,10 +71,11 @@ func Crash(t *testing.T, req provider.Request, endpoint func(*testing.T, bool) (
 			t.Run(name, func(t *testing.T) {
 				home := t.TempDir()
 				url, calls := endpoint(t, false)
-				recoveryCrashes(t, req, home, mode, stage, calls, func() provider.Provider { return open(t, home, url) }, func(stage string) { kill(t, t.Context(), home, url, stage) })
+				recoveryCrashes(t, req, home, mode, stage, calls, func() Provider { return open(t, home, url) }, func(stage string) { kill(t, t.Context(), home, url, stage) })
 			})
 		}
 	}
+	publicationCrashes(t, req, endpoint, open, kill)
 	for _, stage := range []string{"first", "handoff", "return", "requested", "effect", "saved", "final", "committed"} {
 		t.Run(stage, func(t *testing.T) {
 			home := t.TempDir()
@@ -119,8 +121,7 @@ func Crash(t *testing.T, req provider.Request, endpoint func(*testing.T, bool) (
 					t.Fatal("inspection after commit", err)
 				}
 			} else {
-				_, restore := p.(provider.RestoreProvider)
-				if err != nil || report.RunID != point.RunID || report.CanRestore != restore || !report.CanRollback {
+				if err != nil || report.RunID != point.RunID || !report.CanRollback {
 					t.Fatalf("unexpected inspection %+v: %v", report, err)
 				}
 				if len(report.Items) > 0 && report.Items[0] != (provider.UserMessage{Text: "run"}) {
@@ -131,7 +132,7 @@ func Crash(t *testing.T, req provider.Request, endpoint func(*testing.T, bool) (
 				}
 				if !report.CanAdopt {
 					ack := provider.Adoption{RunID: point.RunID, EvidenceID: "unverified", FinalSequence: point.Sequence, Reconciled: true}
-					if _, err := p.Adopt(ctx, r.AccountID, r.SessionID, ack); !errors.Is(err, provider.ErrCannotAdopt) {
+					if _, err := p.Adopt(ctx, r.SessionID, ack); !errors.Is(err, provider.ErrCannotAdopt) {
 						t.Fatal("unverified adoption", err)
 					}
 				}
@@ -166,22 +167,14 @@ func Crash(t *testing.T, req provider.Request, endpoint func(*testing.T, bool) (
 				if calls != nil {
 					before = calls()
 				}
-				if err := p.Rollback(ctx, r.AccountID, r.SessionID); err != nil {
+				if err := p.Rollback(ctx, r.SessionID); err != nil {
 					t.Fatal(err)
 				}
 				after, err := p.SessionStatus(ctx, r.SessionID)
-				if firstAttempt(stage) {
-					if !errors.Is(err, provider.ErrSessionNotFound) {
-						t.Fatal(after, err)
-					}
-				} else if err != nil || after.State != provider.SessionIdle || after.Interrupted != nil || !reflect.DeepEqual(after.LastCommitted, s.LastCommitted) {
+				if err != nil || after.State != provider.SessionIdle || after.Interrupted != nil || !reflect.DeepEqual(after.LastCommitted, s.LastCommitted) {
 					t.Fatal("rollback lost receipt", after, err)
 				}
-				want := provider.ErrNoRecoveryRequired
-				if firstAttempt(stage) {
-					want = provider.ErrSessionNotFound
-				}
-				if err := p.Rollback(ctx, r.AccountID, r.SessionID); !errors.Is(err, want) {
+				if err := p.Rollback(ctx, r.SessionID); !errors.Is(err, provider.ErrNoRecoveryRequired) {
 					t.Fatal("repeated rollback", err)
 				}
 				if calls != nil && calls() != before {
@@ -207,19 +200,25 @@ func noTools() provider.Handlers {
 	}}
 }
 
-// Signal delivery can lag behind a successful kill syscall on macOS.
-// The parent still requires an actual SIGKILL exit status.
-func killCrashChild() {
-	if err := syscall.Kill(os.Getpid(), syscall.SIGKILL); err != nil {
+// The adapters publish every checkpoint through these two points.
+const (
+	beforePublish = "provider/checkpoint/before-publish"
+	afterPublish  = "provider/checkpoint/after-publish"
+)
+
+func save(home, name string, v any) {
+	data, err := json.Marshal(v)
+	if err == nil {
+		err = os.WriteFile(filepath.Join(home, name), data, 0600)
+	}
+	if err != nil {
 		panic(err)
 	}
-	time.Sleep(time.Second)
-	panic("SIGKILL was not delivered")
 }
 
 func firstAttempt(stage string) bool { return stage == "first" || stage == "handoff" }
 
-func crashChild(t *testing.T, p provider.Provider, r provider.Request, home, stage string) {
+func crashChild(t *testing.T, p Provider, r adapter.Request, home, stage string) {
 	ctx := t.Context()
 	point := crashPoint{Stage: stage}
 	if !firstAttempt(stage) {
@@ -254,24 +253,9 @@ func crashChild(t *testing.T, p provider.Provider, r provider.Request, home, sta
 		if at != stage {
 			return
 		}
-		data, err := json.Marshal(point)
-		if err != nil || os.WriteFile(filepath.Join(home, "point"), data, 0600) != nil {
-			panic("unable to save test marker")
-		}
-		killCrashChild()
-	}
-	if stage == "publishing" || stage == "publishing-return" {
-		// The first write arms the pending marker. The second publishes
-		// a fully completed turn, after native cleanup and acknowledgments.
-		writes := 0
-		checkpoint.OnPublicationForTest(func(when string) {
-			if when == "before" {
-				writes++
-				if writes == 2 {
-					crash(stage)
-				}
-			}
-		})
+		save(home, "point", point)
+		faulttest.StopAt(stage)
+		fault.Point(stage)
 	}
 	res, err := p.Run(ctx, r, provider.Handlers{
 		OnEvent: func(ctx context.Context, e provider.Event) error {
@@ -293,6 +277,11 @@ func crashChild(t *testing.T, p provider.Provider, r provider.Request, home, sta
 			case provider.AssistantMessage:
 				if v.Text == "answer" {
 					crash("final")
+					// Only the commit of the completed turn is published after this.
+					if strings.HasPrefix(stage, "publishing") {
+						save(home, "point", point)
+						faulttest.StopAt(beforePublish)
+					}
 				}
 			}
 			return nil

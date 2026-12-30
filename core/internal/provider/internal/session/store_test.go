@@ -3,13 +3,12 @@ package session
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
@@ -17,12 +16,12 @@ import (
 func TestFirstTurnNativeIdentity(t *testing.T) {
 	ctx := t.Context()
 	home := t.TempDir()
-	s, err := Open(ctx, home, filepath.Join(home, "sessions"), "a", provider.RuntimeOptions{}, func(context.Context) (string, error) { return "owner", nil })
+	s, err := Open(ctx, home, "a", provider.RuntimeOptions{}, func(context.Context) (string, error) { return "owner", nil })
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	req := provider.Request{AccountID: "a", SessionID: "s", Model: "model", Input: "private"}
+	req := adapter.Request{AccountID: "a", SessionID: "s", Model: "model", Input: "private"}
 	b, err := turn.New(req, provider.Handlers{})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +51,7 @@ func TestFirstTurnNativeIdentity(t *testing.T) {
 		if err != nil || active.State != provider.SessionRecovering || s.Stats().ActiveRuns != 1 {
 			t.Fatal(active, err)
 		}
-		if err := s.Rollback(ctx, "a", "s", nil); !errors.Is(err, provider.ErrSessionBusy) {
+		if err := s.Rollback(ctx, "s", nil); !errors.Is(err, provider.ErrSessionBusy) {
 			t.Fatal("overlapping rollback", err)
 		}
 		return "", provider.ErrWorkerLost
@@ -64,26 +63,11 @@ func TestFirstTurnNativeIdentity(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(before, after) || s.Stats().ActiveRuns != 0 {
 		t.Fatal("failed inspection changed state", after, err)
 	}
-	if err := s.Rollback(ctx, "a", "s", nil); err != nil {
+	if err := s.Rollback(ctx, "s", nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.SessionStatus(ctx, "s"); !errors.Is(err, provider.ErrSessionNotFound) {
 		t.Fatal(err)
-	}
-}
-
-func TestLegacyBindings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "legacy")
-	for _, raw := range []string{
-		`{"Session":"native","Last":"message","Config":"hash","Pending":false}`,
-		`{"Session":"","Last":"","Config":"hash","Pending":true}`,
-	} {
-		if err := os.WriteFile(path, []byte(raw), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if b, err := load(path); err != nil || b.LastCommitted != nil || b.Interrupted != nil {
-			t.Fatal(b, err)
-		}
 	}
 }
 

@@ -1,4 +1,4 @@
-package testkit
+package adaptertest
 
 import (
 	"context"
@@ -9,11 +9,12 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // Record simulates an application that persists the input and all events,
 // then publishes the receipt. Round-trip through JSON like a durable log.
-func Record(t *testing.T, p provider.Provider, r provider.Request, execute func(context.Context, provider.ToolCall) (provider.ToolResult, error)) provider.HistoryTurn {
+func Record(t *testing.T, p Provider, r adapter.Request, execute func(context.Context, provider.ToolCall) (provider.ToolResult, error)) provider.HistoryTurn {
 	t.Helper()
 	events := []provider.Event{{RunID: r.RunID, Item: r.UserMessage()}}
 	result, err := p.Run(t.Context(), r, provider.Handlers{
@@ -48,7 +49,7 @@ func Lookup(_ context.Context, c provider.ToolCall) (provider.ToolResult, error)
 	return provider.ToolResult{Text: c.ID, IsError: c.ID == "t2"}, nil
 }
 
-func Return(t *testing.T, open func() provider.Provider, r provider.Request) {
+func Return(t *testing.T, open func() Provider, r adapter.Request) {
 	t.Helper()
 	ctx := t.Context()
 	p := open()
@@ -74,7 +75,7 @@ func Return(t *testing.T, open func() provider.Provider, r provider.Request) {
 		return h
 	}
 	changed := r
-	changed.Instructions += " changed"
+	changed.Tools = nil
 	if _, err := p.PrepareReturn(ctx, changed, log, opts); !errors.Is(err, provider.ErrConfigChanged) {
 		t.Fatal("changed target", err)
 	}
@@ -112,7 +113,7 @@ func Return(t *testing.T, open func() provider.Provider, r provider.Request) {
 	if len(inspection.Items) > 0 && inspection.Items[0] != (provider.UserMessage{Text: r.Input}) {
 		t.Fatal("history leaked into user prompt")
 	}
-	if err := p.Rollback(ctx, r.AccountID, r.SessionID); err != nil {
+	if err := p.Rollback(ctx, r.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	after, err := p.SessionStatus(ctx, r.SessionID)

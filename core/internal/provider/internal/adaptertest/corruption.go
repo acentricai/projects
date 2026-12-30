@@ -1,6 +1,4 @@
-//go:build e2e
-
-package testkit
+package adaptertest
 
 import (
 	"bytes"
@@ -9,14 +7,15 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // Corruption tests both torn data and valid JSON with a changed attempt ID.
-// Codex validates the shared index on open. The other adapters validate on access.
-func Corruption(t *testing.T, r provider.Request, path string, open func() (provider.Provider, error)) {
+// An adapter with one shared index checks it on open, the others on access.
+func Corruption(t *testing.T, r adapter.Request, path string, index bool, open func() (Provider, error)) {
 	t.Helper()
 	ctx := t.Context()
-	start := func() provider.Provider {
+	start := func() Provider {
 		p, err := open()
 		if err != nil {
 			t.Fatal(err)
@@ -32,7 +31,6 @@ func Corruption(t *testing.T, r provider.Request, path string, open func() (prov
 	if err != nil || before.LastCommitted == nil {
 		t.Fatal(err)
 	}
-	_, index := p.(provider.RestoreProvider)
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -67,9 +65,9 @@ func Corruption(t *testing.T, r provider.Request, path string, open func() (prov
 			check(err)
 			_, err = p.InspectRecovery(ctx, r.SessionID)
 			check(err)
-			_, err = p.Adopt(ctx, r.AccountID, r.SessionID, provider.Adoption{})
+			_, err = p.Adopt(ctx, r.SessionID, provider.Adoption{})
 			check(err)
-			check(p.Rollback(ctx, r.AccountID, r.SessionID))
+			check(p.Rollback(ctx, r.SessionID))
 			_, err = p.Run(ctx, r, noTools())
 			check(err)
 			if err := p.Close(); err != nil {

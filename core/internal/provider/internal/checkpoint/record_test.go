@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 func TestReceiptOwnershipAndPersistence(t *testing.T) {
@@ -88,7 +89,7 @@ func TestContextFollowsReceipt(t *testing.T) {
 	}
 }
 
-func TestInvalidAndLegacyReceipts(t *testing.T) {
+func TestInvalidReceipts(t *testing.T) {
 	for _, r := range []Record{
 		{Interrupted: &provider.InterruptedRun{RunID: "one", StartedAt: time.Now()}},
 		{Pending: true, Interrupted: &provider.InterruptedRun{}},
@@ -161,38 +162,22 @@ func TestSteerReceiptOwnership(t *testing.T) {
 	}
 }
 
-func TestCompactionReceipts(t *testing.T) {
-	attempt := &provider.CompactionAttempt{OperationID: "m1", StartedAt: time.Now()}
-	r := Record{Pending: true, Compaction: attempt}
-	if r.Valid() {
-		t.Fatal("accepted compaction without a committed run")
-	}
-	r.Commit(provider.Result{RunID: "r", FinalSequence: 1})
-	r.Compaction = attempt
-	if r.Valid() {
-		t.Fatal("accepted compaction without pending marker")
-	}
-	r.Pending = true
-	r.LastCompaction = &provider.CompactResult{OperationID: "m0", CompletedAt: time.Now(), Usage: &provider.Usage{InputTokens: new(int64(40))}, Context: &provider.ContextUsage{Basis: provider.ContextSessionEstimate, WindowTokens: 200, AutoCompactAt: new(int64(120))}}
-	s := r.Status("session", "model")
-	s.Compaction.OperationID = ""
-	*s.LastCompaction.Usage.InputTokens = 50
-	*s.LastCompaction.Context.AutoCompactAt = 150
-	if !r.Valid() || *r.LastCompaction.Usage.InputTokens != 40 || *r.LastCompaction.Context.AutoCompactAt != 120 {
-		t.Fatal("aliased status")
-	}
-	r.Begin("next", time.Now(), UUID())
-	if r.Valid() {
-		t.Fatal("simultaneous run and compaction")
+func TestAdoptionPreservesOnlyRequestedSettings(t *testing.T) {
+	r := Record{}
+	req := adapter.Request{ConfigRevision: 4, Settings: provider.Settings{Reasoning: provider.ReasoningHigh}}
+	r.BeginRequest(req, "recover", time.Now().UTC(), UUID())
+	res := r.Adopt(provider.Result{RunID: "recover", FinalSequence: 1, EffectiveSettings: &provider.EffectiveSettings{Reasoning: provider.ReasoningHigh}})
+	if !r.Valid() || r.LastCommitted.EffectiveSettings != nil || res.EffectiveSettings != nil || res.ConfigRevision != 4 || res.Settings != req.Settings || r.LastCommitted.Settings != req.Settings {
+		t.Fatal("adoption lost requested settings or invented confirmation")
 	}
 }
 
-func TestAdoptionPreservesOnlyRequestedSettings(t *testing.T) {
-	r := Record{}
-	req := provider.Request{ConfigRevision: 4, Settings: provider.Settings{Speed: provider.SpeedFast, Reasoning: provider.ReasoningHigh}}
-	r.BeginRequest(req, "recover", time.Now().UTC(), UUID())
-	res := r.Adopt(provider.Result{RunID: "recover", FinalSequence: 1, EffectiveSettings: &provider.EffectiveSettings{Speed: provider.SpeedFast}})
-	if !r.Valid() || r.LastCommitted.EffectiveSettings != nil || res.EffectiveSettings != nil || res.ConfigRevision != 4 || res.Settings != req.Settings || r.LastCommitted.Settings != req.Settings {
-		t.Fatal("adoption lost requested settings or invented confirmation")
+// A run whose program reported no settings must stay readable after a restart.
+func TestCommitWithoutEvidence(t *testing.T) {
+	var r Record
+	r.Begin("run", time.Now(), "prompt")
+	result := r.Commit(provider.Result{RunID: "run", FinalSequence: 1, EffectiveSettings: &provider.EffectiveSettings{}})
+	if result.EffectiveSettings != nil || !r.Valid() {
+		t.Fatal("committed a record that cannot be loaded", r.LastCommitted)
 	}
 }

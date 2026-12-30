@@ -1,6 +1,4 @@
-//go:build stress && e2e
-
-package testkit
+package adaptertest
 
 import (
 	"context"
@@ -11,17 +9,18 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // Stress exercises a three-slot provider with independent blocked callbacks.
 // The first tool in each turn waits, so reaching capacity is deterministic.
-func Stress(t *testing.T, p provider.Provider, base provider.Request) {
+func Stress(t *testing.T, p Provider, base adapter.Request) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
 	for round := range 3 {
 		gate := make(chan struct{})
-		start := func(i int) (provider.Request, context.CancelFunc, <-chan error) {
+		start := func(i int) (adapter.Request, context.CancelFunc, <-chan error) {
 			req := base
 			req.SessionID = fmt.Sprintf("stress-%d-%d", round, i)
 			req.RunID = "run-" + req.SessionID
@@ -51,7 +50,7 @@ func Stress(t *testing.T, p provider.Provider, base provider.Request) {
 			}()
 			return req, stop, done
 		}
-		var req [4]provider.Request
+		var req [4]adapter.Request
 		var stop [4]context.CancelFunc
 		var done [4]<-chan error
 		waitForTools := func(indices ...int) {

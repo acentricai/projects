@@ -5,9 +5,6 @@ import (
 	"io/fs"
 )
 
-// Version is the Claude Agent SDK release that this package works with.
-const Version = sdkVersion
-
 //go:embed host.mjs models.mjs package.json package-lock.json
 var files embed.FS
 

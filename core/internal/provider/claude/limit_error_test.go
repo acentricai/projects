@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // Exercise the real JS bridge, worker and session wrapper without a login.
@@ -44,7 +45,7 @@ func TestTurnLimitError(t *testing.T) {
 				"node_modules/@anthropic-ai/claude-agent-sdk/index.js": `
 exports.forkSession = exports.getSessionMessages = () => {};
 exports.query = () => ({
-  initializationResult() { return { fast_mode_state: "off" }; },
+  initializationResult() { return { fast_mode_state: "off", models: [{ value: "claude-test" }] }; },
   async *[Symbol.asyncIterator]() { yield* JSON.parse(process.env.TEST_EVENTS); },
   close() {}
 });`,
@@ -65,7 +66,7 @@ exports.query = () => ({
 			}
 			defer p.Close()
 			p.env = append(p.env, "TEST_EVENTS=["+tc.events+"]")
-			_, err = p.Run(t.Context(), provider.Request{AccountID: "a", SessionID: "one", Model: "claude-test", Input: "test"}, provider.Handlers{})
+			_, err = managed(p).Run(t.Context(), adapter.Request{AccountID: "a", SessionID: "one", Model: "claude-test", Input: "test"}, provider.Handlers{})
 			limit, ok := errors.AsType[*provider.LimitError](err)
 			if !errors.Is(err, provider.ErrSessionLost) || !errors.Is(err, ErrTurn) || ok != (tc.want != "") || ok && (limit.Kind != tc.want || limit.WindowID != tc.window || limit.ResetsAt != tc.reset) {
 				t.Fatalf("%v, limit %+v", err, limit)

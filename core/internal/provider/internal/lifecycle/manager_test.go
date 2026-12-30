@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 )
 
@@ -24,7 +25,7 @@ func TestConcurrentAdmission(t *testing.T) {
 			releases := make(chan func(), contenders)
 			for i := range contenders {
 				wg.Go(func() {
-					req := provider.Request{SessionID: strconv.Itoa(i)}
+					req := adapter.Request{SessionID: strconv.Itoa(i)}
 					_, end, err := m.Begin(t.Context(), req, nil)
 					switch {
 					case err == nil:
@@ -50,7 +51,7 @@ func TestConcurrentAdmission(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
-			req := provider.Request{SessionID: "reuse"}
+			req := adapter.Request{SessionID: "reuse"}
 			if _, _, err := m.Begin(ctx, req, nil); !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
@@ -71,7 +72,7 @@ func TestEscalateGracefulShutdown(t *testing.T) {
 		failure := errors.New("cleanup failed")
 		calls := 0
 		m := New(provider.RuntimeOptions{}, func() error { calls++; return failure })
-		ctx, end, err := m.Begin(t.Context(), provider.Request{SessionID: "a"}, nil)
+		ctx, end, err := m.Begin(t.Context(), adapter.Request{SessionID: "a"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +110,7 @@ func TestStatusDuringCheckpointWrite(t *testing.T) {
 		if reads == 1 {
 			// A complete operation overlaps the checkpoint read. The reader
 			// opened the old write-ahead marker before its atomic replacement.
-			_, end, err := m.Begin(t.Context(), provider.Request{SessionID: id}, nil)
+			_, end, err := m.Begin(t.Context(), adapter.Request{SessionID: id}, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

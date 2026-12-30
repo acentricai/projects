@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
 
 var tools = []provider.Tool{{Name: "lookup", InputSchema: json.RawMessage(`{"type":"object"}`)}}
 
-var request = provider.Request{AccountID: "account", SessionID: "session", Model: "model", Input: "test", Tools: tools}
+var request = adapter.Request{AccountID: "account", SessionID: "session", Model: "model", Input: "test", Tools: tools}
 
 func lookup(id string) provider.ToolCall {
 	return provider.ToolCall{ID: id, Name: "lookup", Arguments: json.RawMessage(`{"order":42}`)}
@@ -317,7 +318,7 @@ func TestFailedCallbackStopsQueuedTools(t *testing.T) {
 }
 
 func TestToolImages(t *testing.T) {
-	images := []provider.Image{testkit.Swatches(false), testkit.Swatches(true)}
+	images := []provider.Image{adaptertest.Swatches(false), adaptertest.Swatches(true)}
 	digest := provider.DigestImages(images)
 	var finished int
 	b, err := turn.New(request, provider.Handlers{

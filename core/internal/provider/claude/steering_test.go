@@ -1,5 +1,3 @@
-//go:build e2e
-
 package claude
 
 import (
@@ -15,11 +13,15 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/session"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
 )
 
+// The result of the tool that a steer arrives with can reach the model first. The
+// model then answers once without the steer, and again with it. Both are correct,
+// as long as the steer arrives exactly once and before the final answer.
 func TestSteer(t *testing.T) {
+	const early = "early"
 	for _, mode := range []string{"tool", "multiple", "late", "images", "blocks"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx := t.Context()
@@ -27,10 +29,13 @@ func TestSteer(t *testing.T) {
 			home := t.TempDir()
 			var initial, edit []provider.Image
 			if mode == "images" || mode == "blocks" {
-				initial = []provider.Image{testkit.Swatches(false), testkit.Swatches(true)}
-				edit = []provider.Image{testkit.Swatches(false)}
+				initial = []provider.Image{adaptertest.Swatches(false), adaptertest.Swatches(true)}
+				edit = []provider.Image{adaptertest.Swatches(false)}
 			}
 			url, count := fixtureEndpoint(t, func(i int, w wire) string {
+				if i == 2 && mode != "late" && !strings.Contains(string(w.Messages), text) {
+					return early
+				}
 				if mode == "images" {
 					data := string(w.Messages)
 					want := initial
@@ -83,7 +88,7 @@ func TestSteer(t *testing.T) {
 				}
 				return "final"
 			})
-			open := func() *Provider {
+			open := func() *testProvider {
 				return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}}, url)
 			}
 			p := open()
@@ -133,10 +138,22 @@ func TestSteer(t *testing.T) {
 				}
 				return provider.ToolResult{Text: "tool-output"}, send()
 			}})
-			if err != nil || res.Text != "final" || len(events) < 2 || events[len(events)-2].Item != (provider.SteerMessage{MessageID: "key", Text: editText, ImageDigest: provider.DigestImages(edit)}) || count.Load() != 2 {
+			requests, steers := 2, 0
+			for _, e := range events {
+				switch v := e.Item.(type) {
+				case provider.AssistantMessage:
+					if v.Text == early {
+						requests = 3
+					}
+				case provider.SteerMessage:
+					steers++
+				}
+			}
+			if err != nil || res.Text != "final" || steers != 1 || len(events) < 2 || events[len(events)-2].Item != (provider.SteerMessage{MessageID: "key", Text: editText, ImageDigest: provider.DigestImages(edit)}) || int(count.Load()) != requests {
 				t.Fatalf("result %+v, %v events %+v count %d", res, err, events, count.Load())
 			}
-			if *res.Usage.InputTokens != 90 || *res.Usage.OutputTokens != 30 || *res.Usage.CachedInputTokens != 12 || res.Usage.CacheWriteTokens == nil || *res.Usage.CacheWriteTokens != 10 {
+			n := int64(requests)
+			if *res.Usage.InputTokens != 45*n || *res.Usage.OutputTokens != 15*n || *res.Usage.CachedInputTokens != 6*n || res.Usage.CacheWriteTokens == nil || *res.Usage.CacheWriteTokens != 5*n {
 				t.Fatal("usage", *res.Usage.InputTokens, *res.Usage.OutputTokens)
 			}
 			p.Close()
@@ -148,10 +165,10 @@ func TestSteer(t *testing.T) {
 			if err != nil || !report.CanAdopt || len(report.Steers) != 1 || report.Steers[0].State != provider.SteerRecorded {
 				t.Fatal(report, err)
 			}
-			if (mode == "images" || mode == "blocks") && (len(report.Items) != 5 || report.Items[0] != r.UserMessage() || report.Items[3] != events[2].Item) {
+			if (mode == "images" || mode == "blocks") && (len(report.Items) != requests+3 || report.Items[0] != r.UserMessage() || report.Items[requests+1] != events[requests].Item) {
 				t.Fatal("lost image digests", report)
 			}
-			if _, err := p.Adopt(ctx, r.AccountID, r.SessionID, provider.Adoption{RunID: report.RunID, FinalSequence: res.FinalSequence, Reconciled: true, EvidenceID: report.EvidenceID}); err != nil {
+			if _, err := p.Adopt(ctx, r.SessionID, provider.Adoption{RunID: report.RunID, FinalSequence: res.FinalSequence, Reconciled: true, EvidenceID: report.EvidenceID}); err != nil {
 				t.Fatal(err)
 			}
 			p.Close()
@@ -197,7 +214,7 @@ func TestSteerInterrupted(t *testing.T) {
 	if err != nil || report.CanAdopt || len(report.Steers) != 1 || report.Steers[0].State != provider.SteerUncertain || count.Load() != 1 {
 		t.Fatal(report, err)
 	}
-	if err := p.Rollback(t.Context(), r.AccountID, r.SessionID); err != nil {
+	if err := p.Rollback(t.Context(), r.SessionID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -217,7 +234,7 @@ func TestSteerInference(t *testing.T) {
 			} else {
 				r.Tools = nil
 			}
-			var p *Provider
+			var p *testProvider
 			interrupted := make(chan struct{})
 			url, count := streamEndpoint(t, func(i int, req wire, w http.ResponseWriter, httpReq *http.Request) string {
 				if i < at {

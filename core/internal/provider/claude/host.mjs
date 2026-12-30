@@ -168,7 +168,7 @@ function inspectContent(parts, tool = false) {
 function inspect(req, history) {
   const evidence = { blocks: [] };
   const reply = { type: "inspection", session: req.Resume, inspection: evidence };
-  const start = req.Last ? history.findIndex(m => m.type === (req.Summary ? "user" : "assistant") && m.uuid === req.Last) + 1 : 0;
+  const start = req.Last ? history.findIndex(m => m.type === "assistant" && m.uuid === req.Last) + 1 : 0;
   if (req.Last && !start) return reply;
   evidence.anchor = true;
   if (!req.PromptID) return reply;
@@ -248,101 +248,75 @@ async function contextUsage(q) {
 
 async function run(req) {
   if (req.Inspect) return inspect(req, await getSessionMessages(req.Resume, { dir }));
-  let session = req.NativeID;
+  const session = req.NativeID;
   if (req.Resume) {
     const history = await getSessionMessages(req.Resume, { dir });
-    if (req.Rollback || req.Compact) {
-      const kind = req.Summary ? "user" : "assistant";
-      const index = history.findIndex(m => m.type === kind && m.uuid === req.Last);
-      if (req.Compact && index !== history.length - 1) return { type: "lost" };
+    if (req.Rollback) {
+      const index = history.findIndex(m => m.type === "assistant" && m.uuid === req.Last);
       if (index < 0) return { type: "lost" };
       const { sessionId } = await forkSession(req.Resume, { dir, upToMessageId: req.Last });
       const fork = await getSessionMessages(sessionId, { dir });
-      if (sessionId === req.Resume || fork.length !== index + 1 || fork.at(-1)?.type !== kind ||
+      if (sessionId === req.Resume || fork.length !== index + 1 || fork.at(-1)?.type !== "assistant" ||
           JSON.stringify(fork.at(-1).message.content) !== JSON.stringify(history[index].message.content))
         return { type: "lost" };
-      if (req.Rollback) return { type: "result", session: sessionId, last: fork.at(-1).uuid };
-      session = sessionId;
+      return { type: "result", session: sessionId, last: fork.at(-1).uuid };
     }
     if (history.at(-1)?.uuid !== req.Last) return { type: "lost" };
   }
 
-  const tools = req.Compact ? [] : req.Tools ?? [];
+  const tools = req.Tools ?? [];
   const allowedTools = tools.map(t => wireName(t.Name));
   let release;
   const startedIds = new Set();
   const ready = new Promise(resolve => { release = resolve; });
-  const fast = !req.Compact && req.Settings?.Speed === "fast";
-  const effort = req.Compact ? undefined : req.Settings?.Reasoning || undefined;
+  const effort = req.Settings?.Reasoning || undefined;
   const q = query({
-    prompt: prompt(req.Compact ? "/compact" : req.Input, req.Images, req.PromptID, ready, req.Parts),
+    prompt: prompt(req.Input, req.Images, req.PromptID, ready, req.Parts),
     options: {
       pathToClaudeCodeExecutable: process.argv[2], cwd: dir,
       abortController: controller, model: req.Model, effort,
       systemPrompt: { type: "custom", prompt: req.Instructions, snapshot: false },
-      // Only the fixed maintenance command can enter command interpretation.
-      verbatimPrompts: !req.Compact, persistSession: true,
+      // User text is never interpreted as a command.
+      verbatimPrompts: true, persistSession: true,
       ...(req.Resume ? { resume: session } : { sessionId: session }),
       tools: [], allowedTools, strictMcpConfig: true,
       mcpServers: tools.length ? applicationTools(tools) : {},
       permissionMode: "dontAsk", permissionPrompts: "none",
       settingSources: [], settingsDelivery: "initialize",
       settings: { ...(req.Compaction?.ClaudeAutoCompactWindow ? { autoCompactWindow: req.Compaction.ClaudeAutoCompactWindow } : {}),
-        fastMode: fast, disableAllHooks: true, disableBundledSkills: true, autoMemoryEnabled: false },
+        fastMode: false, disableAllHooks: true, disableBundledSkills: true, autoMemoryEnabled: false },
     },
   });
   let initialized = false;
   let compacted = false;
   const progress = (stage, metadata) => {
     send({ type: "compaction", update: {
-      stage, trigger: req.Compact ? "manual" : "automatic",
+      stage,
       beforeTokens: metadata?.pre_tokens, afterTokens: metadata?.post_tokens,
     } });
   };
   let last, text, result, runUsage, rejected;
   try {
     const init = await q.initializationResult();
-    if (init.fast_mode_state !== (fast ? "on" : "off"))
-      return { type: fast ? "unsupported" : "isolation" };
-    const managed = req.ConfigRevision && !req.Compact;
+    // Standard speed only. An account default must not turn on anything else.
+    if (init.fast_mode_state !== "off") return { type: "isolation" };
     const effective = {};
-    let configuredSpeed;
     const observe = event => {
-      // The SDK synthesizes "standard" on aggregate result.usage even when
-      // the endpoint omits speed. Use native state changes and explicit
-      // assistant usage instead. A repeated state cannot erase a fallback.
-      const state = event.fast_mode_state;
-      if (state && state !== configuredSpeed) {
-        if (configuredSpeed) effective.SpeedChanged = true;
-        configuredSpeed = state;
-        if (state === "on") effective.Speed = "fast";
-        else if (state === "off") effective.Speed = "standard";
-        else delete effective.Speed;
-      }
-      const speed = event.type === "assistant" && event.message?.usage?.speed;
-      if (speed === "standard" || speed === "fast") {
-        if (effective.Speed && effective.Speed !== speed) effective.SpeedChanged = true;
-        effective.Speed = speed;
-      }
       if (["low", "medium", "high", "xhigh", "max"].includes(event.effort))
         effective.Reasoning = event.effort;
       else if (event.effort === null) delete effective.Reasoning;
     };
-    if (managed) {
-      observe(init);
-      const selected = init.models?.find(m => m.value === req.Model || m.resolvedModel === req.Model);
-      if (!selected || selected.hidden) return { type: "model_unavailable" };
-      if (effort && (selected.supportsEffort === false || !selected.supportedEffortLevels?.includes(effort)))
-        return { type: "unsupported" };
-      if (fast && (selected.supportsFastMode !== true || init.fast_mode_disabled_reason))
-        return { type: "unsupported" };
-      // The parent persists intent before the prompt stream can yield.
-      await new Promise(resolve => { authorize = resolve; send({ type: "authorize" }); });
-      authorize = undefined;
-    }
+    observe(init);
+    const selected = init.models?.find(m => m.value === req.Model || m.resolvedModel === req.Model);
+    if (!selected || selected.hidden) return { type: "model_unavailable" };
+    if (effort && (selected.supportsEffort === false || !selected.supportedEffortLevels?.includes(effort)))
+      return { type: "unsupported" };
+    // The parent persists intent before the prompt stream can yield.
+    await new Promise(resolve => { authorize = resolve; send({ type: "authorize" }); });
+    authorize = undefined;
     release(true);
     for await (const event of q) {
-      if (managed) observe(event);
+      observe(event);
       if (event.session_id && event.session_id !== session) return { type: "isolation" };
       // A warning, a retry, or a transition to overage can precede success.
       // Only attach this evidence to a terminal rate-limit error.
@@ -359,13 +333,13 @@ async function run(req) {
         compacting = true;
       }
       if (event.type === "system" && event.subtype === "compact_boundary") {
-        if (event.compact_metadata?.trigger !== (req.Compact ? "manual" : "auto")) return { type: "isolation" };
+        if (event.compact_metadata?.trigger !== "auto") return { type: "isolation" };
         if (!compacting) progress("started");
         progress("completed", event.compact_metadata);
         compacted = true;
         compacting = false;
       }
-      if (!req.Compact && event.type === "command_lifecycle" && event.state === "started") {
+      if (event.type === "command_lifecycle" && event.state === "started") {
         if (event.session_id !== session || !event.command_uuid || startedIds.has(event.command_uuid))
           return { type: "isolation" };
         startedIds.add(event.command_uuid);
@@ -392,15 +366,7 @@ async function run(req) {
             allowedTools.some(name => !event.tools.includes(name))) return { type: "isolation" };
         initialized = true;
       }
-      if (req.Compact && event.type === "result") {
-        if (!initialized || !compacted || event.subtype !== "success" || event.is_error || result)
-          return { type: "failure" };
-        result = { type: "result", session, usage: sessionUsage(event.modelUsage), context: await contextUsage(q) };
-        prompts.end();
-        continue;
-      }
       if (event.type === "assistant") {
-        if (req.Compact) return { type: "isolation" };
         if (event.error === "rate_limit") {
           const window = rejected?.rateLimitType;
           const reset = rejected?.resetsAt;
@@ -458,7 +424,7 @@ async function run(req) {
           send({ type: "boundary" });
           continue;
         }
-        result = { type: "result", session, last, text, compacted, effectiveSettings: managed ? effective : undefined, totals: sessionUsage(event.modelUsage), usage: totals, context: await contextUsage(q) };
+        result = { type: "result", session, last, text, compacted, effectiveSettings: effective, totals: sessionUsage(event.modelUsage), usage: totals, context: await contextUsage(q) };
         send({ type: "boundary" });
       }
     }
@@ -470,10 +436,5 @@ async function run(req) {
   }
   if (!result || startedIds.size) return { type: "failure" };
   const history = await getSessionMessages(session, { dir });
-  if (req.Compact) {
-    const tail = history.at(-1);
-    if (tail?.type !== "user" || !tail.uuid || tail.uuid === req.Last) return { type: "lost" };
-    return { ...result, last: tail.uuid };
-  }
   return history.at(-1)?.uuid === last ? result : { type: "lost" };
 }

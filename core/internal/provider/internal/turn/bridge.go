@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/media"
 )
 
@@ -41,7 +42,7 @@ func (b *Bridge) StartedAt() time.Time  { return b.started }
 func (b *Bridge) RunID() string         { return b.runID }
 func (b *Bridge) PendingToolCalls() int { return int(b.pending.Load()) }
 
-func validateRequest(r provider.Request) error {
+func validateRequest(r adapter.Request) error {
 	for _, v := range []string{r.AccountID, r.SessionID, r.Model, r.Input} {
 		if strings.TrimSpace(v) == "" || !utf8.ValidString(v) {
 			return fmt.Errorf("%w: account, session, model and input must be nonblank UTF-8", provider.ErrInvalidRequest)
@@ -56,7 +57,7 @@ func validateRequest(r provider.Request) error {
 	return media.Validate(r.Images)
 }
 
-func New(r provider.Request, handlers provider.Handlers) (*Bridge, error) {
+func New(r adapter.Request, handlers provider.Handlers) (*Bridge, error) {
 	if err := validateRequest(r); err != nil {
 		return nil, err
 	}

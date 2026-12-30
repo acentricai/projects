@@ -1,5 +1,5 @@
 // Package testkit exercises the same lifecycle contract through each adapter.
-package testkit
+package adaptertest
 
 import (
 	"context"
@@ -9,11 +9,12 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // Lifecycle expects a one-slot provider, a tool-using request and a fixture
 // that finishes successfully after all tools have returned.
-func Lifecycle(t *testing.T, open func() provider.Provider, r provider.Request) {
+func Lifecycle(t *testing.T, open func() Provider, r adapter.Request) {
 	t.Helper()
 	for _, mode := range []string{"drain", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
@@ -27,10 +28,10 @@ func Lifecycle(t *testing.T, open func() provider.Provider, r provider.Request) 
 			release := sync.OnceFunc(func() { close(resume) })
 			defer release()
 			done := make(chan error, 1)
-			if _, err := p.Adopt(ctx, r.AccountID, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrSessionNotFound) {
+			if _, err := p.Adopt(ctx, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrSessionNotFound) {
 				t.Fatal("adoption", err)
 			}
-			if err := p.Rollback(ctx, r.AccountID, r.SessionID); !errors.Is(err, provider.ErrSessionNotFound) {
+			if err := p.Rollback(ctx, r.SessionID); !errors.Is(err, provider.ErrSessionNotFound) {
 				t.Fatal("rollback", err)
 			}
 			if _, err := p.InspectRecovery(ctx, r.SessionID); !errors.Is(err, provider.ErrSessionNotFound) {
@@ -41,19 +42,19 @@ func Lifecycle(t *testing.T, open func() provider.Provider, r provider.Request) 
 			}
 			cancelled, stopRead := context.WithCancel(ctx)
 			stopRead()
-			if _, err := p.Adopt(cancelled, r.AccountID, r.SessionID, provider.Adoption{}); !errors.Is(err, context.Canceled) {
+			if _, err := p.Adopt(cancelled, r.SessionID, provider.Adoption{}); !errors.Is(err, context.Canceled) {
 				t.Fatal("adoption", err)
 			}
-			if err := p.Rollback(cancelled, r.AccountID, r.SessionID); !errors.Is(err, context.Canceled) {
+			if err := p.Rollback(cancelled, r.SessionID); !errors.Is(err, context.Canceled) {
 				t.Fatal("rollback", err)
 			}
 			if _, err := p.InspectRecovery(cancelled, r.SessionID); !errors.Is(err, context.Canceled) {
 				t.Fatal("cancelled inspection", err)
 			}
-			if _, err := p.Adopt(ctx, r.AccountID, " ", provider.Adoption{}); !errors.Is(err, provider.ErrInvalidRequest) {
+			if _, err := p.Adopt(ctx, " ", provider.Adoption{}); !errors.Is(err, provider.ErrInvalidRequest) {
 				t.Fatal("adoption", err)
 			}
-			if err := p.Rollback(ctx, r.AccountID, " "); !errors.Is(err, provider.ErrInvalidRequest) {
+			if err := p.Rollback(ctx, " "); !errors.Is(err, provider.ErrInvalidRequest) {
 				t.Fatal("rollback", err)
 			}
 			if _, err := p.InspectRecovery(ctx, " "); !errors.Is(err, provider.ErrInvalidRequest) {
@@ -107,10 +108,10 @@ func Lifecycle(t *testing.T, open func() provider.Provider, r provider.Request) 
 			if got := p.Stats(); got != want {
 				t.Fatal(got)
 			}
-			if _, err := p.Adopt(ctx, r.AccountID, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrSessionBusy) {
+			if _, err := p.Adopt(ctx, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrSessionBusy) {
 				t.Fatal("adoption", err)
 			}
-			if err := p.Rollback(ctx, r.AccountID, r.SessionID); !errors.Is(err, provider.ErrSessionBusy) {
+			if err := p.Rollback(ctx, r.SessionID); !errors.Is(err, provider.ErrSessionBusy) {
 				t.Fatal("rollback", err)
 			}
 			if _, err := p.InspectRecovery(ctx, r.SessionID); !errors.Is(err, provider.ErrSessionBusy) {
@@ -120,27 +121,20 @@ func Lifecycle(t *testing.T, open func() provider.Provider, r provider.Request) 
 				t.Fatal(err)
 			}
 			other := r
-			other.SessionID = "other"
+			other.SessionID += "-other"
+			if _, err := p.SessionStatus(ctx, other.SessionID); !errors.Is(err, provider.ErrSessionNotFound) {
+				t.Fatal(err)
+			}
 			if _, err := p.InspectRecovery(ctx, other.SessionID); !errors.Is(err, provider.ErrCapacityExceeded) {
 				t.Fatal("inspection", err)
 			}
 			if _, err := p.Run(ctx, other, h); !errors.Is(err, provider.ErrCapacityExceeded) {
 				t.Fatal(err)
 			}
-			if _, err := p.Adopt(ctx, r.AccountID, other.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrCapacityExceeded) {
+			if _, err := p.Adopt(ctx, other.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrCapacityExceeded) {
 				t.Fatal("adoption", err)
 			}
-			if err := p.Rollback(ctx, r.AccountID, other.SessionID); !errors.Is(err, provider.ErrCapacityExceeded) {
-				t.Fatal(err)
-			}
-			if adapter, ok := p.(provider.RestoreProvider); ok {
-				config := other
-				config.Input = ""
-				if err := adapter.Restore(ctx, config, []provider.Item{provider.UserMessage{Text: "restore"}}); !errors.Is(err, provider.ErrCapacityExceeded) {
-					t.Fatal(err)
-				}
-			}
-			if _, err := p.SessionStatus(ctx, other.SessionID); !errors.Is(err, provider.ErrSessionNotFound) {
+			if err := p.Rollback(ctx, other.SessionID); !errors.Is(err, provider.ErrCapacityExceeded) {
 				t.Fatal(err)
 			}
 			if mode == "drain" {
@@ -186,10 +180,10 @@ func Lifecycle(t *testing.T, open func() provider.Provider, r provider.Request) 
 			if err := p.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := p.Adopt(ctx, r.AccountID, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrClosed) {
+			if _, err := p.Adopt(ctx, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrClosed) {
 				t.Fatal("adoption", err)
 			}
-			if err := p.Rollback(ctx, r.AccountID, r.SessionID); !errors.Is(err, provider.ErrClosed) {
+			if err := p.Rollback(ctx, r.SessionID); !errors.Is(err, provider.ErrClosed) {
 				t.Fatal("rollback", err)
 			}
 			if _, err := p.InspectRecovery(ctx, r.SessionID); !errors.Is(err, provider.ErrClosed) {
@@ -209,17 +203,11 @@ func Lifecycle(t *testing.T, open func() provider.Provider, r provider.Request) 
 			if s, err := reopened.SessionStatus(ctx, r.SessionID); err != nil || s.State != state || s.Model != r.Model || s.RunID != "" || !s.StartedAt.IsZero() {
 				t.Fatal(s, err)
 			}
-			if _, err := reopened.Adopt(ctx, "foreign", r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrInvalidRequest) {
-				t.Fatal("adoption", err)
-			}
-			if err := reopened.Rollback(ctx, "foreign", r.SessionID); !errors.Is(err, provider.ErrInvalidRequest) {
-				t.Fatal("foreign account", err)
-			}
 			if mode == "drain" {
-				if _, err := reopened.Adopt(ctx, r.AccountID, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrNoRecoveryRequired) {
+				if _, err := reopened.Adopt(ctx, r.SessionID, provider.Adoption{}); !errors.Is(err, provider.ErrNoRecoveryRequired) {
 					t.Fatal("adoption", err)
 				}
-				if err := reopened.Rollback(ctx, r.AccountID, r.SessionID); !errors.Is(err, provider.ErrNoRecoveryRequired) {
+				if err := reopened.Rollback(ctx, r.SessionID); !errors.Is(err, provider.ErrNoRecoveryRequired) {
 					t.Fatal("healthy rollback", err)
 				}
 			}

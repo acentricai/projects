@@ -4,12 +4,13 @@ import (
 	"context"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
-func (h *handle) request(ctx context.Context, in provider.RunRequest) (provider.Request, error) {
+func (h *handle) request(ctx context.Context, in provider.RunRequest) (adapter.Request, error) {
 	c, err := h.Config(ctx)
 	if err != nil {
-		return provider.Request{}, err
+		return adapter.Request{}, err
 	}
 	r := h.s.request(c)
 	r.Layout = in.Layout
@@ -49,23 +50,7 @@ func (h *handle) Steer(ctx context.Context, r provider.SteerRequest) (provider.S
 	if r.Run.SessionID != h.id {
 		return provider.SteerReceipt{}, provider.ErrStaleRun
 	}
-	p, ok := h.s.p.(provider.Steering)
-	if !ok {
-		return provider.SteerReceipt{}, provider.ErrUnsupported
-	}
-	return p.Steer(ctx, r)
-}
-
-func (h *handle) Compact(ctx context.Context, id string, onProgress provider.CompactionHandler) (provider.CompactResult, error) {
-	p, ok := h.s.p.(provider.Compactor)
-	if !ok {
-		return provider.CompactResult{}, provider.ErrUnsupported
-	}
-	r, err := h.request(ctx, provider.RunRequest{})
-	if err != nil {
-		return provider.CompactResult{}, err
-	}
-	return p.Compact(ctx, provider.CompactRequest{Config: r, OperationID: id, OnCompaction: onProgress})
+	return h.s.p.Steer(ctx, r)
 }
 
 func (h *handle) InspectRecovery(ctx context.Context) (provider.RecoveryReport, error) {
@@ -73,9 +58,9 @@ func (h *handle) InspectRecovery(ctx context.Context) (provider.RecoveryReport, 
 }
 
 func (h *handle) Rollback(ctx context.Context) error {
-	return h.s.p.Rollback(ctx, h.s.account, h.id)
+	return h.s.p.Rollback(ctx, h.id)
 }
 
 func (h *handle) Adopt(ctx context.Context, a provider.Adoption) (provider.Result, error) {
-	return h.s.p.Adopt(ctx, h.s.account, h.id, a)
+	return h.s.p.Adopt(ctx, h.id, a)
 }

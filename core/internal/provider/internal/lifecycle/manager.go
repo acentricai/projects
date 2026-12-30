@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
@@ -29,18 +30,21 @@ type Manager struct {
 	closeErr  error // read only after done closes
 }
 
+// Steering accepts input for one running attempt.
+type Steering interface {
+	Steer(context.Context, provider.SteerRequest) (provider.SteerReceipt, error)
+}
+
 type operation struct {
-	revision    uint64
-	compaction  *provider.CompactionAttempt
-	lastCompact *provider.CompactResult
-	ctx         context.Context
-	cancel      context.CancelFunc
-	started     time.Time
-	previous    *provider.RunCheckpoint
-	model       string
-	ref         provider.RunRef
-	steering    provider.Steering
-	bridge      *turn.Bridge // nil for recovery operations
+	revision uint64
+	ctx      context.Context
+	cancel   context.CancelFunc
+	started  time.Time
+	previous *provider.RunCheckpoint
+	model    string
+	ref      provider.RunRef
+	steering Steering
+	bridge   *turn.Bridge // nil for recovery operations
 }
 
 func Validate(o provider.RuntimeOptions) error {
@@ -56,7 +60,7 @@ func New(o provider.RuntimeOptions, cleanup func() error) *Manager {
 
 // Begin reserves the session and its capacity in one critical section.
 // Defer the returned function until native work and checkpointing are complete.
-func (m *Manager) Begin(ctx context.Context, r provider.Request, b *turn.Bridge) (context.Context, func(), error) {
+func (m *Manager) Begin(ctx context.Context, r adapter.Request, b *turn.Bridge) (context.Context, func(), error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	id := r.SessionID
@@ -92,26 +96,14 @@ func (m *Manager) Begin(ctx context.Context, r provider.Request, b *turn.Bridge)
 
 // Previous publishes the loaded receipt before native work starts. Handlers
 // can read status without touching the filesystem or the delivery lock.
-func (m *Manager) Previous(id string, c *provider.RunCheckpoint, compact *provider.CompactResult) {
+func (m *Manager) Previous(id string, c *provider.RunCheckpoint) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.active[id].previous = c
-	m.active[id].lastCompact = compact
-}
-
-func (m *Manager) Compacting(id string, attempt provider.CompactionAttempt) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.active[id].compaction = &attempt
 }
 
 func (op *operation) status(id string) provider.SessionStatus {
-	s := provider.SessionStatus{ActiveRevision: op.revision, SessionID: id, LastCommitted: checkpoint.Copy(op.previous), Model: op.model, StartedAt: op.started, State: provider.SessionRecovering, LastCompaction: checkpoint.CopyCompact(op.lastCompact)}
-	if op.compaction != nil {
-		s.Compaction = new(*op.compaction)
-		s.State = provider.SessionCompacting
-		s.StartedAt = op.compaction.StartedAt
-	}
+	s := provider.SessionStatus{ActiveRevision: op.revision, SessionID: id, LastCommitted: checkpoint.Copy(op.previous), Model: op.model, StartedAt: op.started, State: provider.SessionRecovering}
 	if op.bridge != nil {
 		if op.steering != nil && op.ctx.Err() == nil {
 			s.RunRef = new(op.ref)
@@ -132,7 +124,7 @@ func (op *operation) status(id string) provider.SessionStatus {
 
 // EnableSteering publishes an attempt only after native startup. Remove it
 // before waiting for any in-flight submissions to finish.
-func (m *Manager) EnableSteering(ref provider.RunRef, target provider.Steering) func() {
+func (m *Manager) EnableSteering(ref provider.RunRef, target Steering) func() {
 	m.mu.Lock()
 	op := m.active[ref.SessionID]
 	op.ref, op.steering = ref, target
@@ -143,7 +135,7 @@ func (m *Manager) EnableSteering(ref provider.RunRef, target provider.Steering) 
 func (m *Manager) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
 	m.mu.Lock()
 	op := m.active[r.Run.SessionID]
-	var target provider.Steering
+	var target Steering
 	if op != nil && op.ref == r.Run && op.ctx.Err() == nil {
 		target = op.steering
 	}

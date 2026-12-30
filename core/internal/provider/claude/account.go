@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,8 +19,8 @@ func NewAuthenticator(o Options) (provider.Authenticator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return auth.New(o.Mode == provider.ProfileDevice, func(ctx context.Context) (*auth.Profile, error) {
-		release, err := auth.LockCLI(p.home, p.work(), o.AccountID)
+	return auth.New(func(ctx context.Context) (*auth.Profile, error) {
+		unlock, err := session.Lock(p.home)
 		if err != nil {
 			return nil, err
 		}
@@ -30,12 +29,12 @@ func NewAuthenticator(o Options) (provider.Authenticator, error) {
 			if err != nil {
 				return provider.Account{}, err
 			}
-			if err = session.BindOwner(filepath.Dir(p.work()), p.account, owner); err != nil {
+			if err = session.BindOwner(p.home, owner); err != nil {
 				return provider.Account{}, err
 			}
 			return a, nil
 		}
-		return &auth.Profile{Read: read, Close: release,
+		return &auth.Profile{Read: read, Close: func() { unlock() },
 			Begin: func(life context.Context) (auth.Challenge, error) {
 				return auth.Login(life, "claude", p.command(life, "login", "--claudeai"), read)
 			},
@@ -71,7 +70,9 @@ func (p *Provider) readAccount(ctx context.Context) (provider.Account, string, e
 	if err != nil || a.AuthMethod != "claude.ai" || a.APIProvider != "firstParty" || a.Email == "" {
 		return provider.Account{}, "", ErrLogin
 	}
-	owner := session.Digest(strings.Join([]string{p.account, a.Email, a.OrgID, a.ConfigDirectory}, "\x00"))
+	// Only what identifies the login, so that the profile can move to another
+	// database and to a new version of the program.
+	owner := session.Digest(strings.Join([]string{a.Email, a.OrgID, a.ConfigDirectory}, "\x00"))
 	return provider.Account{Provider: "claude", ID: p.account, Email: a.Email, Plan: a.SubscriptionType}, owner, nil
 }
 

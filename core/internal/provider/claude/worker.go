@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/session"
 	"github.com/acentricai/projects/core/internal/provider/internal/steering"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
@@ -17,11 +18,9 @@ import (
 )
 
 type request struct {
-	provider.Request
+	adapter.Request
 	Parts              []provider.InputBlock `json:",omitempty"`
 	begin              *session.Begin
-	Compact, Summary   bool
-	notify             provider.CompactionHandler
 	NativeID, PromptID string
 	Resume, Last       string
 	Rollback, Inspect  bool
@@ -73,7 +72,7 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 		fail(ErrWorkerLost)
 	}
 	var result event
-	var compacting, compacted, authorized bool
+	var compacting, authorized bool
 	var attempt *steering.Attempt
 	var awaiting *time.Timer
 	defer func() {
@@ -127,7 +126,7 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 		}
 		switch e.Type {
 		case "authorize":
-			if authorized || r.ConfigRevision == 0 || r.begin == nil || bridge == nil {
+			if authorized || r.begin == nil || bridge == nil {
 				fail(ErrIsolation)
 				break
 			}
@@ -145,19 +144,19 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 			fail(provider.ErrUnsupported)
 		case "compaction":
 			u := e.Update
-			if r.Compact && u.Trigger != provider.CompactionManual || !r.Compact && (bridge == nil || u.Trigger != provider.CompactionAutomatic) {
+			if bridge == nil {
 				fail(ErrIsolation)
 				break
 			}
 			switch u.Stage {
 			case provider.CompactionStarted:
-				if compacting || r.Compact && compacted {
+				if compacting {
 					fail(ErrIsolation)
 					break
 				}
 				compacting = true
 			case provider.CompactionSkipped:
-				if r.Compact || !compacting {
+				if !compacting {
 					fail(ErrIsolation)
 					break
 				}
@@ -167,7 +166,6 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 					fail(ErrIsolation)
 					break
 				}
-				compacted = true
 				compacting = false
 			default:
 				fail(ErrIsolation)
@@ -175,14 +173,8 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 			if ctx.Err() != nil {
 				break
 			}
-			notify := r.notify
-			if bridge != nil {
-				notify = bridge.Compaction
-			}
-			if notify != nil {
-				if err := notify(ctx, u); err != nil {
-					fail(err)
-				}
+			if err := bridge.Compaction(ctx, u); err != nil {
+				fail(err)
 			}
 		case "ready":
 			if bridge == nil || r.begin == nil || attempt != nil {
@@ -266,8 +258,7 @@ func (p *Provider) run(parent context.Context, r request, bridge *turn.Bridge) (
 			result = e
 		case "result":
 			// A normal resume must keep its ID. A rollback must produce a new one.
-			fork := r.Rollback || r.Compact
-			if compacting || r.Compact && !compacted || bridge != nil && !sealed || r.Inspect || e.Session == "" || e.Last == "" || (fork && e.Session == r.Resume) || (!fork && e.Session != r.NativeID) {
+			if compacting || bridge != nil && !sealed || r.Inspect || e.Session == "" || e.Last == "" || (r.Rollback && e.Session == r.Resume) || (!r.Rollback && e.Session != r.NativeID) {
 				fail(ErrIsolation)
 				break
 			}

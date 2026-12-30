@@ -7,13 +7,14 @@ import (
 	"testing/synctest"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 func TestCoalescedReads(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := New(provider.RuntimeOptions{MaxConcurrentRuns: 1}, func() error { return nil })
 		ctx := t.Context()
-		_, release, err := m.Begin(ctx, provider.Request{SessionID: "busy"}, nil)
+		_, release, err := m.Begin(ctx, adapter.Request{SessionID: "busy"}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -26,7 +27,7 @@ func TestCoalescedReads(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			return provider.Catalog{{ID: "a", Capabilities: provider.ModelCapabilities{Persistent: provider.PersistentCapabilities{Supported: new(true)}, Speed: provider.SpeedCapabilities{Modes: []provider.Speed{"fast"}, Descriptions: map[provider.Speed]string{"fast": "test"}}}}}, nil
+			return provider.Catalog{{ID: "a", Capabilities: provider.ModelCapabilities{Persistent: provider.PersistentCapabilities{Supported: new(true)}, Reasoning: provider.ReasoningCapabilities{Levels: []provider.Reasoning{"low"}}}}}, nil
 		}
 		first, cancel := context.WithCancel(ctx)
 		done := make(chan error, 1)
@@ -52,11 +53,10 @@ func TestCoalescedReads(t *testing.T) {
 		if calls != 1 || len(a) != 1 || len(b) != 1 {
 			t.Fatal("read not shared")
 		}
-		a[0].Capabilities.Speed.Modes[0] = "other"
-		a[0].Capabilities.Speed.Descriptions["fast"] = "other"
+		a[0].Capabilities.Reasoning.Levels[0] = "high"
 		*a[0].Capabilities.Persistent.Supported = false
 		c := b[0].Capabilities
-		if c.Speed.Modes[0] != "fast" || c.Speed.Descriptions["fast"] != "test" || !*c.Persistent.Supported {
+		if c.Reasoning.Levels[0] != "low" || !*c.Persistent.Supported {
 			t.Fatal("shared mutable result")
 		}
 		release()

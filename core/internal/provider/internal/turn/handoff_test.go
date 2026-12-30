@@ -7,16 +7,17 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
 
 func TestHandoffSelection(t *testing.T) {
 	target := turn.Target{Adapter: "claude", Account: "a", Profile: "test"}
-	req := provider.Request{AccountID: "a", SessionID: "target", Model: "m", Input: "new"}
+	req := adapter.Request{AccountID: "a", SessionID: "target", Model: "m", Input: "new"}
 	for _, tools := range []bool{false, true} {
 		for _, interim := range []bool{false, true} {
-			history := testkit.History()
+			history := adaptertest.History()
 			history.Turns = append(history.Turns, history.Turns[0])
 			opts := provider.HandoffOptions{IncludeTools: tools, IncludeInterim: interim}
 			h, err := target.Prepare(req, history, opts)
@@ -60,7 +61,7 @@ func TestHandoffSelection(t *testing.T) {
 
 func TestHandoffInvalidHistory(t *testing.T) {
 	target := turn.Target{Account: "a"}
-	r := provider.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "now"}
+	r := adapter.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "now"}
 	for name, edit := range map[string]func(*provider.HistoryTurn){
 		"sequence":          func(h *provider.HistoryTurn) { h.Events[1].Sequence++ },
 		"attempt":           func(h *provider.HistoryTurn) { h.Events[2].RunID = "other" },
@@ -77,9 +78,9 @@ func TestHandoffInvalidHistory(t *testing.T) {
 		"UTF8":              func(h *provider.HistoryTurn) { h.Events[1].Item = provider.AssistantMessage{Text: "\xff"} },
 	} {
 		t.Run(name, func(t *testing.T) {
-			bad := testkit.History()
+			bad := adaptertest.History()
 			edit(&bad.Turns[0])
-			bad.Turns = append(bad.Turns, testkit.History().Turns...)
+			bad.Turns = append(bad.Turns, adaptertest.History().Turns...)
 			if _, err := target.Prepare(r, bad, provider.HandoffOptions{AllowTrim: true, MaxBytes: 300}); !errors.Is(err, provider.ErrInvalidHistory) {
 				t.Fatal(err)
 			}
@@ -89,8 +90,8 @@ func TestHandoffInvalidHistory(t *testing.T) {
 
 func TestHandoffBindingAndBudget(t *testing.T) {
 	target := turn.Target{Account: "a", Adapter: "claude", Profile: "one"}
-	r := provider.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "now"}
-	history := testkit.History()
+	r := adapter.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "now"}
+	history := adaptertest.History()
 	history.Summary = "你好 🌍"
 	plan, err := target.Prepare(r, history, provider.HandoffOptions{})
 	if err != nil {
@@ -98,7 +99,7 @@ func TestHandoffBindingAndBudget(t *testing.T) {
 	}
 	n := len(plan.Preview())
 	opts := provider.HandoffOptions{MaxBytes: n}
-	history.Turns = append(testkit.History().Turns, history.Turns...)
+	history.Turns = append(adaptertest.History().Turns, history.Turns...)
 	history.Turns[0].Events[0].Item = provider.UserMessage{Text: "omit old turn"}
 	if _, err := target.Prepare(r, history, opts); !errors.Is(err, provider.ErrHistoryTooLarge) {
 		t.Fatal(err)
@@ -117,16 +118,16 @@ func TestHandoffBindingAndBudget(t *testing.T) {
 	if err := target.Check(r); err != nil {
 		t.Fatal(err)
 	}
-	for _, change := range []func(*provider.Request, *turn.Target){
-		func(r *provider.Request, t *turn.Target) { t.Adapter = "antigravity" },
-		func(r *provider.Request, t *turn.Target) { t.Profile = "two" },
-		func(r *provider.Request, t *turn.Target) { r.AccountID = "b" },
-		func(r *provider.Request, t *turn.Target) { r.SessionID = "different" },
-		func(r *provider.Request, t *turn.Target) { r.Input += "new" },
-		func(r *provider.Request, t *turn.Target) { r.Model = "other" },
-		func(r *provider.Request, t *turn.Target) { r.Instructions = "other" },
-		func(r *provider.Request, t *turn.Target) { r.Tools = []provider.Tool{{Name: "another"}} },
-		func(r *provider.Request, t *turn.Target) { r.Handoff = &provider.Handoff{} },
+	for _, change := range []func(*adapter.Request, *turn.Target){
+		func(r *adapter.Request, t *turn.Target) { t.Adapter = "antigravity" },
+		func(r *adapter.Request, t *turn.Target) { t.Profile = "two" },
+		func(r *adapter.Request, t *turn.Target) { r.AccountID = "b" },
+		func(r *adapter.Request, t *turn.Target) { r.SessionID = "different" },
+		func(r *adapter.Request, t *turn.Target) { r.Input += "new" },
+		func(r *adapter.Request, t *turn.Target) { r.Model = "other" },
+		func(r *adapter.Request, t *turn.Target) { r.Instructions = "other" },
+		func(r *adapter.Request, t *turn.Target) { r.Tools = []provider.Tool{{Name: "another"}} },
+		func(r *adapter.Request, t *turn.Target) { r.Handoff = &provider.Handoff{} },
 	} {
 		next, other := r, target
 		change(&next, &other)
@@ -137,12 +138,12 @@ func TestHandoffBindingAndBudget(t *testing.T) {
 }
 
 func TestHandoffTextEscaping(t *testing.T) {
-	history := testkit.History()
+	history := adaptertest.History()
 	history.Summary = "use /usage and /learn"
 	h := history.Turns[0]
 	h.Events[2].Item = provider.ToolCall{ID: "private-a", Name: "retired", Arguments: []byte(`{"path":"a \/plan /usage \\/learn"}`)}
 	target := turn.Target{Account: "a"}
-	req := provider.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "now"}
+	req := adapter.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "now"}
 	plan, err := target.Prepare(req, history, provider.HandoffOptions{IncludeTools: true, IncludeInterim: true})
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +165,7 @@ func TestHandoffTextEscaping(t *testing.T) {
 }
 
 func TestSteeredHistory(t *testing.T) {
-	req := provider.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "follow up"}
+	req := adapter.Request{AccountID: "a", SessionID: "s", Model: "m", Input: "follow up"}
 	events := []provider.Event{
 		{RunID: "one", Item: provider.UserMessage{Text: "original"}},
 		{RunID: "one", Sequence: 1, Item: provider.SteerMessage{MessageID: "private-1", Text: "change"}},

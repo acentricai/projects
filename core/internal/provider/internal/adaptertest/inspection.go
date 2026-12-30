@@ -1,6 +1,4 @@
-//go:build e2e
-
-package testkit
+package adaptertest
 
 import (
 	"context"
@@ -10,17 +8,18 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // CompletedInspection reproduces the gap between native completion and
-// SDK commit deterministically. Restore only the SDK's pending marker,
+// our commit deterministically. It puts back only the pending marker,
 // leaving the actual native transcript untouched.
-func CompletedInspection(t *testing.T, open func() provider.Provider, req provider.Request, path string, calls func() int32) {
+func CompletedInspection(t *testing.T, open func() Provider, req adapter.Request, path string, calls func() int32) {
 	t.Helper()
 	InspectToolResult(t, open, req, path, calls, provider.ToolResult{Text: "saved"})
 }
 
-func InspectToolResult(t *testing.T, open func() provider.Provider, req provider.Request, path string, calls func() int32, output provider.ToolResult) {
+func InspectToolResult(t *testing.T, open func() Provider, req adapter.Request, path string, calls func() int32, output provider.ToolResult) {
 	t.Helper()
 	ctx := t.Context()
 	p := open()
@@ -81,7 +80,7 @@ func InspectToolResult(t *testing.T, open func() provider.Provider, req provider
 	} {
 		wrong := ack
 		bad.edit(&wrong)
-		if got, err := p.Adopt(ctx, req.AccountID, req.SessionID, wrong); !errors.Is(err, bad.want) || got != (provider.Result{}) {
+		if got, err := p.Adopt(ctx, req.SessionID, wrong); !errors.Is(err, bad.want) || got != (provider.Result{}) {
 			t.Fatal("invalid adoption", got, err)
 		}
 	}
@@ -90,11 +89,11 @@ func InspectToolResult(t *testing.T, open func() provider.Provider, req provider
 		t.Fatal(err)
 	}
 	p = open()
-	result, err := p.Adopt(ctx, req.AccountID, req.SessionID, ack)
-	if err != nil || result != (provider.Result{RunID: req.RunID, Text: "answer", FinalSequence: 17}) || calls() != before {
+	result, err := p.Adopt(ctx, req.SessionID, ack)
+	if err != nil || result != (provider.Result{ConfigRevision: 1, Settings: req.Settings, RunID: req.RunID, Text: "answer", FinalSequence: 17}) || calls() != before {
 		t.Fatal("adoption", result, err)
 	}
-	if _, err := p.Adopt(ctx, req.AccountID, req.SessionID, ack); !errors.Is(err, provider.ErrNoRecoveryRequired) {
+	if _, err := p.Adopt(ctx, req.SessionID, ack); !errors.Is(err, provider.ErrNoRecoveryRequired) {
 		t.Fatal("duplicate adoption", err)
 	}
 	if err := p.Close(); err != nil {
@@ -116,12 +115,9 @@ func InspectToolResult(t *testing.T, open func() provider.Provider, req provider
 	}
 	req.RunID = "later"
 	req.Input = "unrelated"
-	next, err := p.Run(ctx, req, noTools())
+	_, err = p.Run(ctx, req, noTools())
 	if err != nil || calls() != before+1 {
 		t.Fatal("followup", err)
-	}
-	if _, isCodex := p.(provider.RestoreProvider); isCodex && next.Usage != nil && *next.Usage != (provider.Usage{}) {
-		t.Fatal("usage charged twice", next.Usage)
 	}
 	req.RunID = "one-more"
 	final, err := p.Run(ctx, req, noTools())
@@ -142,7 +138,7 @@ func InspectToolResult(t *testing.T, open func() provider.Provider, req provider
 	if err != nil || stale.RunID != "candidate" || stale.NativeState != provider.NativeRunUnknown || len(stale.Items) != 0 || stale.CanAdopt || calls() != before {
 		t.Fatal("stale evidence", stale, err)
 	}
-	if _, err := p.Adopt(ctx, req.AccountID, req.SessionID, ack); !errors.Is(err, provider.ErrCannotAdopt) || calls() != before {
+	if _, err := p.Adopt(ctx, req.SessionID, ack); !errors.Is(err, provider.ErrCannotAdopt) || calls() != before {
 		t.Fatal("adopted stale history", err)
 	}
 }

@@ -1,7 +1,6 @@
 package claude
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"os"
@@ -38,7 +37,7 @@ func (p *Provider) probeCommand(ctx context.Context, operation string) *exec.Cmd
 func parseModels(out []byte) (provider.Catalog, error) {
 	var models []struct {
 		Value, ResolvedModel, DisplayName, Description string
-		SupportsEffort, SupportsFastMode               *bool
+		SupportsEffort                                 *bool
 		SupportedEffortLevels                          []provider.Reasoning
 		IsDefault, Hidden                              bool
 	}
@@ -53,28 +52,9 @@ func parseModels(out []byte) (provider.Catalog, error) {
 		row := provider.Model{ID: m.Value, ResolvedID: m.ResolvedModel, Name: m.DisplayName, Description: m.Description, IsDefault: m.IsDefault}
 		caps := &row.Capabilities
 		caps.Reasoning = provider.ReasoningCapabilities{Supported: m.SupportsEffort, Levels: m.SupportedEffortLevels}
-		if m.SupportsFastMode != nil {
-			caps.Speed.Modes = []provider.Speed{provider.SpeedStandard}
-			if *m.SupportsFastMode {
-				caps.Speed.Modes = append(caps.Speed.Modes, provider.SpeedFast)
-				caps.Speed.Descriptions = map[provider.Speed]string{provider.SpeedFast: fastUsage(cmp.Or(m.ResolvedModel, m.Value))}
-			}
-		}
 		rows = append(rows, row)
 	}
 	return catalog.Build("claude", rows), nil
-}
-
-// Claude subscriptions draw Fast usage directly from credits. Quote the
-// token rate only for models with published standard and Fast prices.
-// https://code.claude.com/docs/en/fast-mode#understand-the-cost-tradeoff
-func fastUsage(model string) string {
-	switch model {
-	case "claude-opus-5-5", "claude-opus-5", "claude-fable-5-2":
-		return "2× standard token price, billed to usage credits only."
-	default:
-		return "Billed to usage credits even with included usage left."
-	}
 }
 
 // ValidateSettings accepts either the native alias or the saved concrete ID.

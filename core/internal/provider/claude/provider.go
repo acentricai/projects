@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/contextusage"
 	"github.com/acentricai/projects/core/internal/provider/internal/lifecycle"
@@ -48,9 +49,10 @@ type Provider struct {
 	sessions                       *session.Store
 }
 
-var _ provider.Subscription = (*Provider)(nil)
-
-const sdkVersion = "0.3.355"
+var (
+	_ provider.Provider = (*Provider)(nil)
+	_ adapter.Adapter   = (*Provider)(nil)
+)
 
 // New checks the pinned installation and subscription before accepting turns.
 func New(ctx context.Context, o Options) (*Provider, error) { return open(ctx, o, "") }
@@ -60,7 +62,7 @@ func open(ctx context.Context, o Options, fixtureURL string) (*Provider, error) 
 	if err != nil {
 		return nil, err
 	}
-	p.sessions, err = session.Open(ctx, p.home, filepath.Dir(p.work()), o.AccountID, o.Runtime, p.identity)
+	p.sessions, err = session.Open(ctx, p.home, o.AccountID, o.Runtime, p.identity)
 	if err != nil {
 		return nil, err
 	}
@@ -103,8 +105,8 @@ func setupProvider(ctx context.Context, o Options, fixtureURL string) (*Provider
 	for _, pkg := range []string{sdk, native} {
 		var meta struct{ Version string }
 		b, err := os.ReadFile(filepath.Join(pkg, "package.json"))
-		if err != nil || json.Unmarshal(b, &meta) != nil || meta.Version != sdkVersion {
-			return nil, errors.New("claude: install Agent SDK " + sdkVersion + " and its native binary with make claude-install")
+		if err != nil || json.Unmarshal(b, &meta) != nil || meta.Version != provider.ClaudeVersion {
+			return nil, fmt.Errorf("claude: %s needs Agent SDK %s with its native program, run npm ci there", dir, provider.ClaudeVersion)
 		}
 	}
 	home, err := filepath.EvalSymlinks(o.Home)
@@ -132,18 +134,13 @@ func setupProvider(ctx context.Context, o Options, fixtureURL string) (*Provider
 		}
 	}
 	p.env = append(p.env, "BROWSER=true", "DISABLE_AUTOUPDATER=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "ENABLE_TOOL_SEARCH=false")
-	if o.Mode == provider.ProfileDevice && !p.fixture {
-		p.env = append(p.env, "HOME="+user)
-	} else {
-		// macOS resolves the login Keychain relative to HOME. Use the
-		// user's actual home there, but scope both Claude's files and
-		// its Keychain service name to this managed profile.
-		processHome := home
-		if runtime.GOOS == "darwin" && !p.fixture {
-			processHome = user
-		}
-		p.env = append(p.env, "HOME="+processHome, "CLAUDE_CONFIG_DIR="+home, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+home)
+	// macOS finds the login keychain through HOME. Use the user's own there, but
+	// scope Claude's files and the name of its keychain entry to this profile.
+	processHome := home
+	if runtime.GOOS == "darwin" && !p.fixture {
+		processHome = user
 	}
+	p.env = append(p.env, "HOME="+processHome, "CLAUDE_CONFIG_DIR="+home, "CLAUDE_SECURESTORAGE_CONFIG_DIR="+home)
 	if p.fixture {
 		p.env = append(p.env, "ANTHROPIC_BASE_URL="+fixtureURL, "ANTHROPIC_API_KEY=fixture")
 	}
@@ -152,18 +149,18 @@ func setupProvider(ctx context.Context, o Options, fixtureURL string) (*Provider
 
 func (p *Provider) identity(ctx context.Context) (string, error) {
 	if p.fixture {
-		return session.Digest("fixture\x00" + p.account), nil
+		return session.Digest("fixture"), nil
 	}
 	_, owner, err := p.readAccount(ctx)
 	return owner, err
 }
 
-func (p *Provider) work() string { return filepath.Join(p.home, ".provider-sdk-claude", "work") }
+func (p *Provider) work() string { return session.Work(p.home) }
 
 // Reserve ten characters for the mcp__app__ prefix.
 var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,54}$`)
 
-func validateTarget(r provider.Request) error {
+func validateTarget(r adapter.Request) error {
 	if r.Settings.Persistent || r.Settings.Verbosity != "" {
 		return provider.ErrUnsupported
 	}
@@ -179,14 +176,14 @@ func validateTarget(r provider.Request) error {
 	return nil
 }
 
-func (p *Provider) PrepareHandoff(r provider.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
+func (p *Provider) PrepareHandoff(r adapter.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
 	if err := validateTarget(r); err != nil {
 		return nil, err
 	}
 	return p.sessions.Target("claude").Prepare(r, h, opts)
 }
 
-func (p *Provider) PrepareReturn(ctx context.Context, r provider.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
+func (p *Provider) PrepareReturn(ctx context.Context, r adapter.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
 	if err := validateTarget(r); err != nil {
 		return nil, err
 	}
@@ -195,7 +192,7 @@ func (p *Provider) PrepareReturn(ctx context.Context, r provider.Request, h prov
 
 // Run sends new input only. The same account, model, instructions and
 // ordered tools must be supplied on every turn of a session.
-func (p *Provider) Run(ctx context.Context, r provider.Request, h provider.Handlers) (provider.Result, error) {
+func (p *Provider) Run(ctx context.Context, r adapter.Request, h provider.Handlers) (provider.Result, error) {
 	if err := validateTarget(r); err != nil {
 		return provider.Result{}, err
 	}
@@ -212,15 +209,9 @@ func (p *Provider) Run(ctx context.Context, r provider.Request, h provider.Handl
 			native = checkpoint.UUID()
 		}
 		prompt := checkpoint.UUID()
-		// Managed sessions wait for native settings validation before arming.
-		if r.ConfigRevision == 0 {
-			if err := begin.Start(native, prompt); err != nil {
-				return b, provider.Result{}, err
-			}
-		}
 		r.Layout = session.PromptLayout(r)
 		r.Input = session.Prompt(r)
-		reply, err := p.run(ctx, request{Summary: b.Summary, begin: begin, Request: r, NativeID: native, PromptID: prompt, Resume: b.Session, Last: b.Last}, bridge)
+		reply, err := p.run(ctx, request{begin: begin, Request: r, NativeID: native, PromptID: prompt, Resume: b.Session, Last: b.Last}, bridge)
 		if err != nil {
 			return b, provider.Result{}, err
 		}
@@ -262,31 +253,14 @@ func compactUsage(total *provider.Usage, b session.Checkpoint) *provider.Usage {
 	}
 }
 
-var _ provider.Compactor = (*Provider)(nil)
-
-func (p *Provider) Compact(ctx context.Context, req provider.CompactRequest) (provider.CompactResult, error) {
-	if err := validateTarget(req.Config); err != nil {
-		return provider.CompactResult{}, err
-	}
-	return p.sessions.Compact(ctx, req, func(ctx context.Context, b session.Checkpoint) (session.Checkpoint, provider.CompactResult, error) {
-		e, err := p.run(ctx, request{Request: req.Config, Resume: b.Session, Last: b.Last, Summary: b.Summary, PromptID: checkpoint.UUID(), Compact: true, notify: req.OnCompaction}, nil)
-		c := e.Context
-		return session.Checkpoint{Session: e.Session, Last: e.Last, Summary: true, Totals: e.Usage}, provider.CompactResult{
-			Usage: e.Usage, Context: contextusage.Snapshot(provider.ContextSessionEstimate, c.Used, c.Window, c.Threshold),
-		}, err
-	})
-}
-
 // Rollback forks at the last committed answer, discarding the interrupted turn
 // from future context. Reconcile external effects first. This never runs a model.
-func (p *Provider) Rollback(ctx context.Context, account, id string) error {
-	return p.sessions.Rollback(ctx, account, id, func(ctx context.Context, b session.Checkpoint) (session.Checkpoint, error) {
-		reply, err := p.run(ctx, request{Resume: b.Session, Last: b.Last, Summary: b.Summary, Rollback: true}, nil)
-		return session.Checkpoint{Session: reply.Session, Last: reply.Last, Summary: b.Summary}, err
+func (p *Provider) Rollback(ctx context.Context, id string) error {
+	return p.sessions.Rollback(ctx, id, func(ctx context.Context, b session.Checkpoint) (session.Checkpoint, error) {
+		reply, err := p.run(ctx, request{Resume: b.Session, Last: b.Last, Rollback: true}, nil)
+		return session.Checkpoint{Session: reply.Session, Last: reply.Last}, err
 	})
 }
-
-var _ provider.Steering = (*Provider)(nil)
 
 func (p *Provider) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
 	return p.sessions.Steer(ctx, r)
@@ -321,7 +295,7 @@ func (p *Provider) CreateSession(ctx context.Context, config provider.SessionCon
 	return p.managed.CreateSession(ctx, config)
 }
 
-// OpenSession returns a handle to a previously created SDK-managed session.
+// OpenSession returns a handle to a stored session.
 func (p *Provider) OpenSession(ctx context.Context, id string) (provider.Session, error) {
 	return p.managed.OpenSession(ctx, id)
 }

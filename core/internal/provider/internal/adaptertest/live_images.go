@@ -1,6 +1,6 @@
-//go:build e2e && live
+//go:build live
 
-package testkit
+package adaptertest
 
 import (
 	"context"
@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // LiveImages checks that both attachments reach a vision model without
 // revealing the expected colors in text.
-func LiveImages(t *testing.T, p provider.SessionProvider, r provider.Request, toolName string) {
+func LiveImages(t *testing.T, p provider.SessionProvider, r adapter.Request, toolName string) {
 	for _, mode := range []string{"tool", "inference"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -90,7 +91,7 @@ func LiveImages(t *testing.T, p provider.SessionProvider, r provider.Request, to
 }
 
 // LiveToolImages checks that the next inference sees the tool's images in order.
-func LiveToolImages(t *testing.T, p provider.Provider, r provider.Request, toolName string) {
+func LiveToolImages(t *testing.T, p Provider, r adapter.Request, toolName string) {
 	t.Helper()
 	for _, tc := range []struct{ name, label, prefix, want string }{
 		{"mixed", "PINE", "the returned text label followed by ", "pine blue yellow red green"},

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/provider"
 )
 
@@ -41,22 +42,12 @@ func encode(path string, payload []byte) ([]byte, error) {
 	return json.Marshal(envelope{Version: 1, Checksum: fmt.Sprintf("%x", h.Sum(nil)), Payload: payload})
 }
 
-// Decode accepts legacy unwrapped checkpoints. The caller still validates
-// the decoded binding, including its owner and native coordinates.
+// Decode checks the envelope. The caller still validates what is in it, including
+// its owner and native coordinates.
 func Decode(path string, data []byte, v any) error {
-	return decode(path, data, v, true)
-}
-
-// DecodeStrict requires a checksummed envelope for new file formats.
-func DecodeStrict(path string, data []byte, v any) error { return decode(path, data, v, false) }
-
-func decode(path string, data []byte, v any, legacy bool) error {
 	var file envelope
 	if err := json.Unmarshal(data, &file); err != nil {
 		return err
-	}
-	if legacy && file.Version == 0 && file.Checksum == "" && file.Payload == nil {
-		return json.Unmarshal(data, v)
 	}
 	expected, err := encode(path, file.Payload)
 	if err != nil || !bytes.Equal(expected, data) {
@@ -80,11 +71,11 @@ func WriteBytes(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	publicationPoint("before")
+	fault.Point("provider/checkpoint/before-publish")
 	if err = os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	publicationPoint("after")
+	fault.Point("provider/checkpoint/after-publish")
 	return syncParent(path)
 }
 

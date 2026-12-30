@@ -10,22 +10,21 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/contextusage"
 )
 
 // Record is embedded in bindings so the native position and run receipt
-// change in one atomic replacement. Pending also covers older checkpoints
-// and lost transcripts for which no particular run was dispatched.
+// change in one atomic replacement. Pending also covers lost transcripts for
+// which no particular run was dispatched.
 type Record struct {
-	Compaction     *provider.CompactionAttempt `json:",omitempty"`
-	LastCompaction *provider.CompactResult     `json:",omitempty"`
-	SteerLog       []SteerIntent               `json:",omitempty"`
-	Pending        bool
-	LastCommitted  *provider.RunCheckpoint  `json:",omitempty"`
-	Interrupted    *provider.InterruptedRun `json:",omitempty"`
-	PromptLayout   provider.InputLayout     `json:",omitempty"`
-	PromptImages   provider.ImageDigest     `json:",omitempty"`
-	PromptID       string                   `json:",omitempty"` // native user-message ID of the pending attempt
+	SteerLog      []SteerIntent `json:",omitempty"`
+	Pending       bool
+	LastCommitted *provider.RunCheckpoint  `json:",omitempty"`
+	Interrupted   *provider.InterruptedRun `json:",omitempty"`
+	PromptLayout  provider.InputLayout     `json:",omitempty"`
+	PromptImages  provider.ImageDigest     `json:",omitempty"`
+	PromptID      string                   `json:",omitempty"` // native user-message ID of the pending attempt
 }
 
 func (r *Record) Begin(id string, started time.Time, promptID string) {
@@ -36,7 +35,7 @@ func (r *Record) Begin(id string, started time.Time, promptID string) {
 	r.PromptImages = ""
 }
 
-func (r *Record) BeginRequest(req provider.Request, id string, started time.Time, promptID string) {
+func (r *Record) BeginRequest(req adapter.Request, id string, started time.Time, promptID string) {
 	r.Begin(id, started, promptID)
 	r.PromptLayout = slices.Clone(req.Layout)
 	r.PromptImages = provider.DigestImages(req.Images)
@@ -44,7 +43,6 @@ func (r *Record) BeginRequest(req provider.Request, id string, started time.Time
 }
 
 func (r *Record) ClearPending() {
-	r.Compaction = nil
 	r.SteerLog = nil
 	r.Pending = false
 	r.Interrupted = nil
@@ -64,8 +62,10 @@ func (r *Record) Commit(result provider.Result) provider.Result {
 		revision, settings = r.Interrupted.ConfigRevision, r.Interrupted.Settings
 	}
 	result.ConfigRevision, result.Settings = revision, settings
+	if e := result.EffectiveSettings; e != nil && *e == (provider.EffectiveSettings{}) {
+		result.EffectiveSettings = nil // The native program reported nothing.
+	}
 	r.ClearPending()
-	r.LastCompaction = nil
 	r.LastCommitted = Copy(&provider.RunCheckpoint{
 		ConfigRevision: revision, Settings: settings, RunID: result.RunID, FinalSequence: result.FinalSequence, CompletedAt: time.Now().UTC(),
 		EffectiveSettings: result.EffectiveSettings, Usage: result.Usage, Context: result.Context, Steers: steers,
@@ -85,7 +85,7 @@ func (r Record) Valid() bool {
 	if r.Interrupted != nil && (!r.Pending || r.Interrupted.RunID == "" || r.Interrupted.StartedAt.IsZero()) {
 		return false
 	}
-	if !r.validCompact() || !r.validSteers() {
+	if !r.validSteers() {
 		return false
 	}
 	if !r.PromptImages.Valid() || r.PromptImages != "" && r.PromptID == "" || r.PromptID != "" && r.Interrupted == nil {
@@ -103,7 +103,7 @@ func (r Record) Valid() bool {
 		if c.Adopted || c.ConfigRevision == 0 || *e == (provider.EffectiveSettings{}) || e.Reasoning == provider.ReasoningDefault || e.Verbosity == provider.VerbosityDefault {
 			return false
 		}
-		evidence := provider.Settings{Reasoning: e.Reasoning, Speed: e.Speed, Verbosity: e.Verbosity, Persistent: e.Persistent != nil && *e.Persistent}
+		evidence := provider.Settings{Reasoning: e.Reasoning, Verbosity: e.Verbosity, Persistent: e.Persistent != nil && *e.Persistent}
 		if evidence.Validate() != nil {
 			return false
 		}
@@ -163,7 +163,7 @@ func Copy(c *provider.RunCheckpoint) *provider.RunCheckpoint {
 }
 
 func (r Record) Status(id, model string) provider.SessionStatus {
-	s := provider.SessionStatus{SessionID: id, Model: model, State: provider.SessionIdle, LastCommitted: Copy(r.LastCommitted), Interrupted: clone(r.Interrupted), Compaction: clone(r.Compaction), LastCompaction: CopyCompact(r.LastCompaction)}
+	s := provider.SessionStatus{SessionID: id, Model: model, State: provider.SessionIdle, LastCommitted: Copy(r.LastCommitted), Interrupted: clone(r.Interrupted)}
 	if r.Pending {
 		s.State = provider.SessionRecoveryRequired
 	}

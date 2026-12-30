@@ -1,4 +1,4 @@
-package testkit
+package adaptertest
 
 import (
 	"context"
@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 )
 
 // History has two overlapping calls that finish in reverse order. Repeating a
@@ -27,7 +28,7 @@ func History() provider.History {
 	return provider.History{Summary: "earlier summary", Turns: []provider.HistoryTurn{{Events: events, FinalSequence: 6}}}
 }
 
-func Prepare(t *testing.T, p provider.Provider, r provider.Request) *provider.Handoff {
+func Prepare(t *testing.T, p Provider, r adapter.Request) *provider.Handoff {
 	t.Helper()
 	history := History()
 	history.Turns = append(history.Turns, history.Turns[0])
@@ -35,8 +36,8 @@ func Prepare(t *testing.T, p provider.Provider, r provider.Request) *provider.Ha
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.SessionStatus(t.Context(), r.SessionID); !errors.Is(err, provider.ErrSessionNotFound) {
-		t.Fatal("preparation wrote a checkpoint", err)
+	if s, err := p.SessionStatus(t.Context(), r.SessionID); err != nil || s.State != provider.SessionIdle || s.LastCommitted != nil {
+		t.Fatal("preparation changed the session", s, err)
 	}
 	if plan.Report().IncludedTurns != 2 || strings.Contains(plan.Preview(), "sensitive-run-id") || strings.Contains(plan.Preview(), "private-") {
 		t.Fatal("bad plan")
@@ -46,7 +47,7 @@ func Prepare(t *testing.T, p provider.Provider, r provider.Request) *provider.Ha
 
 // HandoffRollback interrupts the first turn, reconciles it after a restart,
 // then explicitly starts over using the original plan and a new attempt ID.
-func HandoffRollback(t *testing.T, open func() provider.Provider, r provider.Request) {
+func HandoffRollback(t *testing.T, open func() Provider, r adapter.Request) {
 	t.Helper()
 	ctx := t.Context()
 	p := open()
@@ -76,11 +77,11 @@ func HandoffRollback(t *testing.T, open func() provider.Provider, r provider.Req
 	if _, err := p.Run(ctx, r, h); !errors.Is(err, provider.ErrSessionLost) {
 		t.Fatal("pending handoff reran", err)
 	}
-	if err := p.Rollback(ctx, r.AccountID, r.SessionID); err != nil {
+	if err := p.Rollback(ctx, r.SessionID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.SessionStatus(ctx, r.SessionID); !errors.Is(err, provider.ErrSessionNotFound) {
-		t.Fatal("stale target", err)
+	if s, err := p.SessionStatus(ctx, r.SessionID); err != nil || s.State != provider.SessionIdle || s.LastCommitted != nil {
+		t.Fatal("stale target", s, err)
 	}
 	r.RunID = "retry"
 	h.OnEvent = nil

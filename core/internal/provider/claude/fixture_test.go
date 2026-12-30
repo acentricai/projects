@@ -1,5 +1,3 @@
-//go:build e2e
-
 package claude
 
 import (
@@ -19,14 +17,15 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/session"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
 )
 
 const model = "claude-sonnet-5-6"
 
-func example(session, input string) provider.Request {
-	return provider.Request{
+func example(session, input string) adapter.Request {
+	return adapter.Request{
 		AccountID: "demo", SessionID: session, Input: input, Model: model,
 		Instructions: "Follow the application instructions.",
 		Tools: []provider.Tool{{
@@ -43,15 +42,15 @@ type wire struct {
 	Speed, Model     string
 }
 
-func fixture(t *testing.T, answer func(int, wire) string) (func() *Provider, *atomic.Int32) {
+func fixture(t *testing.T, answer func(int, wire) string) (func() *testProvider, *atomic.Int32) {
 	t.Helper()
 	return fixtureWithRuntime(t, provider.RuntimeOptions{}, answer)
 }
 
-func fixtureWithRuntime(t *testing.T, opts provider.RuntimeOptions, answer func(int, wire) string) (func() *Provider, *atomic.Int32) {
+func fixtureWithRuntime(t *testing.T, opts provider.RuntimeOptions, answer func(int, wire) string) (func() *testProvider, *atomic.Int32) {
 	home := t.TempDir()
 	url, n := fixtureEndpoint(t, answer)
-	return func() *Provider {
+	return func() *testProvider {
 		return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}, Runtime: opts}, url)
 	}, n
 }
@@ -69,6 +68,10 @@ func modelEndpoint(t *testing.T, answer func(int, wire) string, largeAt, largeIn
 }
 
 func streamEndpoint(t *testing.T, answer func(int, wire, http.ResponseWriter, *http.Request) string, largeAt, largeInput int, model string, responseSpeed func(int) string) (string, *atomic.Int32) {
+	t.Helper()
+	if os.Getenv("SYSTEM_TESTS") == "" {
+		t.Skip("needs the installed Agent SDK, run it with make system")
+	}
 	var n atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/messages" {
@@ -123,14 +126,36 @@ func streamEndpoint(t *testing.T, answer func(int, wire, http.ResponseWriter, *h
 	return srv.URL, &n
 }
 
-func openFixture(t *testing.T, opts Options, url string) *Provider {
+func openFixture(t *testing.T, opts Options, url string) *testProvider {
 	t.Helper()
 	p, err := open(t.Context(), opts, url)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { p.Close() })
-	return p
+	return managed(p)
+}
+
+// testProvider creates the session of a request when it first runs.
+type testProvider struct {
+	*Provider
+	managed adaptertest.Managed
+}
+
+func managed(p *Provider) *testProvider {
+	return &testProvider{p, adaptertest.Managed{Provider: p}}
+}
+
+func (p *testProvider) Run(ctx context.Context, r adapter.Request, h provider.Handlers) (provider.Result, error) {
+	return p.managed.Run(ctx, r, h)
+}
+
+func (p *testProvider) PrepareHandoff(r adapter.Request, h provider.History, o provider.HandoffOptions) (*provider.Handoff, error) {
+	return p.managed.PrepareHandoff(r, h, o)
+}
+
+func (p *testProvider) PrepareReturn(ctx context.Context, r adapter.Request, h provider.History, o provider.HandoffOptions) (*provider.Handoff, error) {
+	return p.managed.PrepareReturn(ctx, r, h, o)
 }
 
 const lookup = "tool:mcp__app__lookup"
@@ -192,7 +217,7 @@ func TestLoop(t *testing.T) {
 			t.Fatalf("missing context: %+v", c)
 		}
 		t.Logf("context %d/%d, threshold %d", c.UsedTokens, c.WindowTokens, *c.AutoCompactAt)
-		testkit.CheckContext(t, p, req.SessionID, res)
+		adaptertest.CheckContext(t, p, req.SessionID, res)
 		k := int64(1)
 		if calls == 3 {
 			first = res
@@ -214,7 +239,7 @@ func TestLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	p = start()
-	testkit.CheckContext(t, p, req.SessionID, first)
+	adaptertest.CheckContext(t, p, req.SessionID, first)
 	req.Input = "turn-two"
 	req.RunID = "second"
 	check(4)
@@ -258,7 +283,7 @@ func TestOptionalContext(t *testing.T) {
 			} else if res.Context != nil {
 				t.Fatalf("unexpected context %+v", res.Context)
 			}
-			testkit.CheckContext(t, p, r.SessionID, res)
+			adaptertest.CheckContext(t, p, r.SessionID, res)
 		})
 	}
 }
@@ -309,7 +334,7 @@ func TestInterruptedRollback(t *testing.T) {
 	if _, err := p.Run(ctx, req, h); !errors.Is(err, ErrSessionLost) {
 		t.Fatal(err)
 	}
-	if err := p.Rollback(ctx, req.AccountID, req.SessionID); err != nil {
+	if err := p.Rollback(ctx, req.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if n.Load() != 2 {
@@ -362,7 +387,7 @@ func TestCancelAndConcurrency(t *testing.T) {
 	if _, err := p.Run(t.Context(), req, h); !errors.Is(err, ErrSessionLost) {
 		t.Fatal(err)
 	}
-	if err := p.Rollback(t.Context(), "demo", "a"); err != nil {
+	if err := p.Rollback(t.Context(), "a"); err != nil {
 		t.Fatal(err)
 	}
 	if n.Load() != 2 {
@@ -449,8 +474,9 @@ func TestMissingTranscript(t *testing.T) {
 	if _, err := p.Run(t.Context(), req, provider.Handlers{}); !errors.Is(err, ErrSessionLost) || n.Load() != 1 {
 		t.Fatal(err)
 	}
+	// The session is lost, but the new run never reached the model.
 	report, err := p.InspectRecovery(t.Context(), req.SessionID)
-	if err != nil || report.NativeState != provider.NativeRunUnknown || report.CanRollback || report.CanAdopt || report.RunID != req.RunID || len(report.Items) != 0 {
+	if err != nil || report.NativeState != provider.NativeRunUnknown || report.CanRollback || report.CanAdopt || report.RunID != "" || len(report.Items) != 0 {
 		t.Fatal("missing native transcript", report, err)
 	}
 }
@@ -577,11 +603,11 @@ func TestLifecycle(t *testing.T) {
 		}
 		return lookup
 	})
-	testkit.Lifecycle(t, func() provider.Provider { return start() }, example("session", "wait"))
+	adaptertest.Lifecycle(t, func() adaptertest.Provider { return start() }, example("session", "wait"))
 }
 
 func TestCrashRecovery(t *testing.T) {
-	testkit.Crash(t, example("crash", "run"), func(t *testing.T, first bool) (string, func() int32) {
+	adaptertest.Crash(t, example("crash", "run"), func(t *testing.T, first bool) (string, func() int32) {
 		toolRequest := 2
 		if first {
 			toolRequest = 1
@@ -593,7 +619,7 @@ func TestCrashRecovery(t *testing.T) {
 			return "answer"
 		})
 		return url, n.Load
-	}, func(t *testing.T, home, url string) provider.Provider {
+	}, func(t *testing.T, home, url string) adaptertest.Provider {
 		return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}}, url)
 	}, "adopt")
 }
@@ -601,7 +627,7 @@ func TestCrashRecovery(t *testing.T) {
 func TestInspectCompleted(t *testing.T) {
 	for _, label := range []string{"saved", ""} {
 		t.Run("label="+label, func(t *testing.T) {
-			images := []provider.Image{testkit.Swatches(false), testkit.Swatches(true)}
+			images := []provider.Image{adaptertest.Swatches(false), adaptertest.Swatches(true)}
 			home := t.TempDir()
 			url, n := fixtureEndpoint(t, func(i int, r wire) string {
 				if i == 1 {
@@ -620,10 +646,10 @@ func TestInspectCompleted(t *testing.T) {
 				}
 				return "answer"
 			})
-			open := func() provider.Provider {
+			open := func() adaptertest.Provider {
 				return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}}, url)
 			}
-			testkit.InspectToolResult(t, open, example("inspect", "lookup"), filepath.Join(home, ".provider-sdk-claude", session.Digest("inspect")+".json"), n.Load, provider.ToolResult{Text: label, Images: images})
+			adaptertest.InspectToolResult(t, open, example("inspect", "lookup"), filepath.Join(session.Dir(home), session.Digest("inspect")+".json"), n.Load, provider.ToolResult{Text: label, Images: images})
 		})
 	}
 }
@@ -632,7 +658,7 @@ func TestCheckpointCorruption(t *testing.T) {
 	home := t.TempDir()
 	url, n := fixtureEndpoint(t, func(int, wire) string { return "answer" })
 	r := example("corrupt", "hello")
-	testkit.Corruption(t, r, filepath.Join(home, ".provider-sdk-claude", session.Digest(r.SessionID)+".json"), func() (provider.Provider, error) {
+	adaptertest.Corruption(t, r, filepath.Join(session.Dir(home), session.Digest(r.SessionID)+".json"), false, func() (adaptertest.Provider, error) {
 		return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}}, url), nil
 	})
 	if n.Load() != 1 {

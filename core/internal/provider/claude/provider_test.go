@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
+	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/session"
 )
 
@@ -26,7 +28,7 @@ func testProfile(t *testing.T) Options {
 		if err := os.MkdirAll(pkg, 0700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(pkg, "package.json"), []byte(`{"version":"`+sdkVersion+`"}`), 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(pkg, "package.json"), []byte(`{"version":"`+provider.ClaudeVersion+`"}`), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -53,11 +55,7 @@ func TestProfile(t *testing.T) {
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Run(ctx, provider.Request{AccountID: "a", SessionID: "one", Model: "test", Input: "test"}, provider.Handlers{}); !errors.Is(err, ErrClosed) {
-		t.Fatal(err)
-	}
-	opts.AccountID = "b"
-	if _, err := open(ctx, opts, "fixture"); !errors.Is(err, ErrLogin) {
+	if _, err := managed(p).Run(ctx, adapter.Request{AccountID: "a", SessionID: "one", Model: "test", Input: "test"}, provider.Handlers{}); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
 }
@@ -65,12 +63,13 @@ func TestProfile(t *testing.T) {
 func TestSessionValidation(t *testing.T) {
 	ctx := t.Context()
 	opts := testProfile(t)
-	p, err := open(ctx, opts, "fixture")
+	native, err := open(ctx, opts, "fixture")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer p.Close()
-	req := provider.Request{AccountID: "a", SessionID: "one", Model: "model", Input: "prompt"}
+	defer native.Close()
+	p := managed(native)
+	req := adapter.Request{AccountID: "a", SessionID: "one", Model: "model", Input: "prompt"}
 	path := filepath.Join(filepath.Dir(p.work()), session.Digest(req.SessionID)+".json")
 	bad := req
 	bad.Tools = []provider.Tool{{Name: "bad name", InputSchema: json.RawMessage(`{}`)}}
@@ -80,13 +79,16 @@ func TestSessionValidation(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("invalid input marked pending")
 	}
-	if err := os.WriteFile(path, []byte(`{"Config":"different","Session":"prior","Last":"message"}`), 0600); err != nil {
+	if _, err := native.CreateSession(ctx, provider.SessionConfig{ID: req.SessionID, Model: req.Model}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkpoint.Write(path, map[string]string{"Config": "different", "Session": "prior", "Last": "message"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.Run(ctx, req, provider.Handlers{}); !errors.Is(err, ErrConfigChanged) {
 		t.Fatal(err)
 	}
-	if err := p.Rollback(ctx, "a", "one"); err == nil {
+	if err := p.Rollback(ctx, "one"); err == nil {
 		t.Fatal("healthy session rolled back")
 	}
 	if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {

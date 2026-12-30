@@ -1,19 +1,25 @@
 package lifecycle
 
 import (
+	"context"
 	"errors"
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"os"
 	"sync"
 	"testing"
 )
+
+type anySettings struct{ adapter.Adapter }
+
+func (anySettings) ValidateSettings(context.Context, string, provider.Settings) error { return nil }
 
 func TestDurableConfiguration(t *testing.T) {
 	dir := t.TempDir()
 	open := func() *Sessions {
 		m := New(provider.RuntimeOptions{}, func() error { return nil })
 		t.Cleanup(func() { m.Close() })
-		return NewSessions(m, nil, dir, "a", func(r provider.Request) error { return nil }, func(id string) (provider.SessionStatus, error) {
+		return NewSessions(m, anySettings{}, dir, "a", func(r adapter.Request) error { return nil }, func(id string) (provider.SessionStatus, error) {
 			return provider.SessionStatus{}, provider.ErrSessionNotFound
 		})
 	}
@@ -35,7 +41,7 @@ func TestDurableConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
-	for _, patch := range []provider.SettingsPatch{{Speed: provider.SpeedFast}, {Reasoning: provider.ReasoningHigh}, {Verbosity: provider.VerbosityLow}} {
+	for _, patch := range []provider.SettingsPatch{{Persistent: new(false)}, {Reasoning: provider.ReasoningHigh}, {Verbosity: provider.VerbosityLow}} {
 		wg.Go(func() {
 			if err := a.UpdateSettings(ctx, patch); err != nil {
 				t.Error(err)
@@ -46,7 +52,7 @@ func TestDurableConfiguration(t *testing.T) {
 	if _, _, err := s.m.Begin(ctx, stale, nil); !errors.Is(err, provider.ErrConfigChanged) {
 		t.Fatal(err)
 	}
-	for _, bad := range []provider.SettingsPatch{{Speed: "bad"}, {Reasoning: "bad"}, {Verbosity: "bad"}, {Reasoning: "high", Persistent: new(true)}} {
+	for _, bad := range []provider.SettingsPatch{{Reasoning: "bad"}, {Verbosity: "bad"}, {Reasoning: "high", Persistent: new(true)}} {
 		if err := a.UpdateSettings(ctx, bad); !errors.Is(err, provider.ErrInvalidRequest) {
 			t.Fatal(err)
 		}
@@ -63,7 +69,7 @@ func TestDurableConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := h.Config(ctx)
-	if err != nil || cfg.Revision != 4 || cfg.Settings != (provider.Settings{Reasoning: "high", Speed: "fast", Verbosity: "low"}) {
+	if err != nil || cfg.Revision != 3 || cfg.Settings != (provider.Settings{Reasoning: "high", Verbosity: "low"}) {
 		t.Fatal(cfg, err)
 	}
 	cfg.Tools[0].Name = "bad"

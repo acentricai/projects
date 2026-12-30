@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
@@ -19,13 +20,13 @@ import (
 // writes never rewrite a live native checkpoint (which has its own writer).
 type Sessions struct {
 	m            *Manager
-	p            provider.Provider
+	p            adapter.Adapter
 	dir, account string
-	validate     func(provider.Request) error
+	validate     func(adapter.Request) error
 	native       func(string) (provider.SessionStatus, error)
 }
 
-func NewSessions(m *Manager, p provider.Provider, dir, account string, validate func(provider.Request) error, native func(string) (provider.SessionStatus, error)) *Sessions {
+func NewSessions(m *Manager, p adapter.Adapter, dir, account string, validate func(adapter.Request) error, native func(string) (provider.SessionStatus, error)) *Sessions {
 	s := &Sessions{m: m, p: p, dir: dir, account: account, validate: validate, native: native}
 	m.sessions = s
 	return s
@@ -40,8 +41,8 @@ func (s *Sessions) path(id string) string {
 	return filepath.Join(s.dir, fmt.Sprintf("config-%x.json", sha256.Sum256([]byte(id))))
 }
 
-func (s *Sessions) request(c provider.SessionConfig) provider.Request {
-	return provider.Request{SessionID: c.ID, AccountID: s.account, Model: c.Model, Instructions: c.Instructions, Tools: c.Tools, Settings: c.Settings, Compaction: c.Compaction, ConfigRevision: c.Revision}
+func (s *Sessions) request(c provider.SessionConfig) adapter.Request {
+	return adapter.Request{SessionID: c.ID, AccountID: s.account, Model: c.Model, Instructions: c.Instructions, Tools: c.Tools, Settings: c.Settings, Compaction: c.Compaction, ConfigRevision: c.Revision}
 }
 
 func (s *Sessions) check(c provider.SessionConfig) error {
@@ -70,7 +71,7 @@ func (s *Sessions) read(id string) (provider.SessionConfig, error) {
 	if err != nil {
 		return saved.Config, err
 	}
-	if checkpoint.DecodeStrict(path, data, &saved) != nil || saved.Account != s.account || saved.Config.ID != id || s.check(saved.Config) != nil {
+	if checkpoint.Decode(path, data, &saved) != nil || saved.Account != s.account || saved.Config.ID != id || s.check(saved.Config) != nil {
 		return provider.SessionConfig{}, provider.ErrSessionLost
 	}
 	return saved.Config, nil
@@ -78,17 +79,14 @@ func (s *Sessions) read(id string) (provider.SessionConfig, error) {
 
 // Check the selected revision again at admission. A concurrent edit between
 // planning and Begin invalidates the snapshot instead of dispatching stale work.
-func (s *Sessions) admit(r provider.Request) error {
-	// Native recovery operates on the saved position.
-	if r.Model == "" {
-		return nil
-	}
+func (s *Sessions) admit(r adapter.Request) error {
 	c, err := s.read(r.SessionID)
-	if errors.Is(err, provider.ErrSessionNotFound) && r.ConfigRevision == 0 && r.Settings == (provider.Settings{}) {
-		return nil
-	}
 	if err != nil {
 		return err
+	}
+	// Recovery works on the saved position and names no model.
+	if r.Model == "" {
+		return nil
 	}
 	r.Layout = nil
 	r.Input, r.RunID, r.Handoff, r.Images = "", "", nil, nil
@@ -115,13 +113,10 @@ func (s *Sessions) available(ctx context.Context, id string) error {
 // request. Dispatch still verifies the actual native selection.
 func (s *Sessions) checkOverrides(ctx context.Context, c provider.SessionConfig) error {
 	x := c.Settings
-	if x.Reasoning == "" && !x.Persistent && x.Speed != provider.SpeedFast && x.Verbosity == "" {
+	if x.Reasoning == "" && !x.Persistent && x.Verbosity == "" {
 		return nil
 	}
-	if sub, ok := s.p.(provider.Subscription); ok {
-		return sub.ValidateSettings(ctx, c.Model, x)
-	}
-	return nil
+	return s.p.ValidateSettings(ctx, c.Model, x)
 }
 
 func (s *Sessions) CreateSession(ctx context.Context, c provider.SessionConfig) (provider.Session, error) {
@@ -150,7 +145,7 @@ func (s *Sessions) CreateSession(ctx context.Context, c provider.SessionConfig) 
 	}
 	s.m.mu.Lock()
 	defer s.m.mu.Unlock()
-	// A concurrent creator or a direct run could have claimed this ID
+	// A concurrent creator could have claimed this ID
 	// while the account check was in flight.
 	if err := s.canCreate(ctx, c.ID); err != nil {
 		return nil, err
@@ -285,9 +280,6 @@ func (h *handle) UpdateSettings(ctx context.Context, p provider.SettingsPatch) e
 			if x.Persistent {
 				x.Reasoning = ""
 			}
-		}
-		if p.Speed != "" {
-			x.Speed = p.Speed
 		}
 		if p.Verbosity != "" {
 			x.Verbosity = p.Verbosity

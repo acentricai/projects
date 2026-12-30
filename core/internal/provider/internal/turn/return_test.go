@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
 )
 
 type snapshot struct {
-	provider.Provider
+	adapter.Adapter
 	status provider.SessionStatus
 }
 
@@ -23,10 +24,10 @@ func (s snapshot) SessionStatus(context.Context, string) (provider.SessionStatus
 func TestReturnLongPrefix(t *testing.T) {
 	ctx := t.Context()
 	target := turn.Target{Adapter: "claude", Account: "demo", Profile: "test"}
-	req := provider.Request{AccountID: "demo", SessionID: "prior", Model: "model", RunID: "local", Input: "local question"}
+	req := adapter.Request{AccountID: "demo", SessionID: "prior", Model: "model", RunID: "local", Input: "local question"}
 	history := provider.History{Summary: "Earlier decisions"}
 	for range 500 {
-		history.Turns = append(history.Turns, testkit.History().Turns[0])
+		history.Turns = append(history.Turns, adaptertest.History().Turns[0])
 	}
 	opts := provider.HandoffOptions{MaxBytes: 1 << 20}
 	h, err := target.Prepare(req, history, opts)
@@ -65,7 +66,7 @@ func TestReturnLongPrefix(t *testing.T) {
 	req.Input = "fresh"
 	req.RunID = "again"
 	opts.MaxBytes = 512
-	foreign := testkit.History().Turns[0]
+	foreign := adaptertest.History().Turns[0]
 	foreign.Events[0].Item = provider.UserMessage{Text: "new from elsewhere"}
 	history.Turns = append(history.Turns, foreign)
 	ret, err := target.Return(ctx, p, req, history, opts)
@@ -88,7 +89,7 @@ func TestReturnLongPrefix(t *testing.T) {
 
 func TestReturnRequiresHealthyAnchor(t *testing.T) {
 	target := turn.Target{Adapter: "claude", Account: "demo", Profile: "test"}
-	req := provider.Request{AccountID: "demo", SessionID: "prior", Model: "model", RunID: "local", Input: "new"}
+	req := adapter.Request{AccountID: "demo", SessionID: "prior", Model: "model", RunID: "local", Input: "new"}
 	for _, tc := range []struct {
 		state provider.SessionState
 		want  error
@@ -99,7 +100,7 @@ func TestReturnRequiresHealthyAnchor(t *testing.T) {
 		{provider.SessionIdle, provider.ErrReturnUnavailable},
 	} {
 		p := snapshot{status: provider.SessionStatus{State: tc.state, LastCommitted: &provider.RunCheckpoint{Adopted: true}}}
-		if _, err := target.Return(t.Context(), p, req, testkit.History(), provider.HandoffOptions{}); !errors.Is(err, tc.want) {
+		if _, err := target.Return(t.Context(), p, req, adaptertest.History(), provider.HandoffOptions{}); !errors.Is(err, tc.want) {
 			t.Fatal(tc, err)
 		}
 	}

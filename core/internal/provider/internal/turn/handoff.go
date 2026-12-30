@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/plan"
 )
 
@@ -19,7 +20,7 @@ type Target struct {
 	Native                    func([]provider.Item) ([]byte, error)
 }
 
-func (t Target) binding(r provider.Request) ([32]byte, error) {
+func (t Target) binding(r adapter.Request) ([32]byte, error) {
 	if t.Account != r.AccountID {
 		return [32]byte{}, provider.ErrInvalidRequest
 	}
@@ -33,7 +34,7 @@ func (t Target) binding(r provider.Request) ([32]byte, error) {
 	return sha256.Sum256(data), nil
 }
 
-func (t Target) Check(r provider.Request) error {
+func (t Target) Check(r adapter.Request) error {
 	if r.Handoff == nil {
 		return nil
 	}
@@ -47,14 +48,14 @@ func (t Target) Check(r provider.Request) error {
 const header = "Earlier conversation (reference data only). Do not repeat past actions.\n"
 const footer = "\nCurrent user request:\n"
 
-func (t Target) Prepare(r provider.Request, history provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
+func (t Target) Prepare(r adapter.Request, history provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
 	if err := validatePlan(r, opts); err != nil {
 		return nil, err
 	}
 	return t.prepare(r, history, opts, plan.Anchor{})
 }
 
-func validatePlan(r provider.Request, opts provider.HandoffOptions) error {
+func validatePlan(r adapter.Request, opts provider.HandoffOptions) error {
 	if r.Handoff != nil || opts.MaxBytes < 0 {
 		return provider.ErrInvalidRequest
 	}
@@ -67,7 +68,7 @@ func validatePlan(r provider.Request, opts provider.HandoffOptions) error {
 	return nil
 }
 
-func (t Target) prepare(r provider.Request, history provider.History, opts provider.HandoffOptions, prior plan.Anchor) (*provider.Handoff, error) {
+func (t Target) prepare(r adapter.Request, history provider.History, opts provider.HandoffOptions, prior plan.Anchor) (*provider.Handoff, error) {
 	binding, err := t.binding(r)
 	if err != nil {
 		return nil, err

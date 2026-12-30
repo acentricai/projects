@@ -1,5 +1,3 @@
-//go:build stress && e2e
-
 package claude
 
 import (
@@ -12,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 )
 
 func TestStressClaude(t *testing.T) {
@@ -29,7 +27,7 @@ func TestStressClaude(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.host = wrapper
-	testkit.Stress(t, p, example("stress", "wait"))
+	adaptertest.Stress(t, p, example("stress", "wait"))
 	if n.Load() != 21 {
 		t.Fatal("unexpected inference", n.Load())
 	}

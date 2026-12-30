@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/plan"
 )
 
@@ -24,22 +25,16 @@ func hashEvent(h hash.Hash, e provider.Event) error {
 	return nil
 }
 
-// Configuration is shared with the text session store. Preserve its existing
-// on-disk representation, including the equivalence of nil and empty tool lists.
-func Configuration(r provider.Request) (string, error) {
+// Configuration identifies what must never change in a session. It is stored, so
+// its form must stay the same. No and empty tool lists are equal.
+func Configuration(r adapter.Request) (string, error) {
 	tools := r.Tools
 	if tools == nil {
 		tools = []provider.Tool{}
 	}
-	parts := []any{r.Model, r.Instructions, tools}
-	if r.ConfigRevision != 0 {
-		// Mutable preferences must not break continuity with the portable log.
-		// Prepared plans still bind the entire request, including its revision.
-		parts = []any{"session-v1", r.AccountID, r.SessionID, r.Model, tools}
-	} else if r.Compaction != (provider.CompactionSettings{}) {
-		parts = append(parts, r.Compaction)
-	}
-	data, err := json.Marshal(parts)
+	// Mutable preferences must not break continuity with the portable log.
+	// Prepared plans still bind the entire request, including its revision.
+	data, err := json.Marshal([]any{"session-v1", r.AccountID, r.SessionID, r.Model, tools})
 	if err != nil {
 		return "", err
 	}
@@ -89,9 +84,8 @@ func historyAnchor(history provider.History, prior plan.Anchor, opts provider.Ha
 	return a, nil
 }
 
-// Anchor runs only after Finish. Standalone restores, legacy, adopted and
-// trimmed histories lack a full prefix. Never restart their count at zero.
-func (b *Bridge) Anchor(r provider.Request, fresh bool, last *provider.RunCheckpoint) plan.Anchor {
+// Anchor runs only after Finish. Adopted and trimmed histories lack a full prefix. Never restart their count at zero.
+func (b *Bridge) Anchor(r adapter.Request, fresh bool, last *provider.RunCheckpoint) plan.Anchor {
 	var a plan.Anchor
 	switch {
 	case r.Handoff != nil:
@@ -131,7 +125,7 @@ func CheckHead(h *provider.Handoff, exists bool, last *provider.RunCheckpoint) e
 	return nil
 }
 
-func (t Target) Return(ctx context.Context, p provider.Provider, r provider.Request, history provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
+func (t Target) Return(ctx context.Context, p adapter.Adapter, r adapter.Request, history provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
 	if err := validatePlan(r, opts); err != nil {
 		return nil, err
 	}

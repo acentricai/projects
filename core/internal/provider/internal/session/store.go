@@ -9,40 +9,75 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"syscall"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adapter"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
 	"github.com/acentricai/projects/core/internal/provider/internal/lifecycle"
 	"github.com/acentricai/projects/core/internal/provider/internal/recovery"
 	"github.com/acentricai/projects/core/internal/provider/internal/steering"
 	"github.com/acentricai/projects/core/internal/provider/internal/turn"
-	"github.com/gofrs/flock"
 )
 
 type Store struct {
 	dir, account, owner string
 	identity            func(context.Context) (string, error)
-	lock                *flock.Flock
 	*lifecycle.Manager
 }
 
-func Open(ctx context.Context, home, dir, account string, opts provider.RuntimeOptions, identity func(context.Context) (string, error)) (*Store, error) {
-	p := &Store{dir: dir, account: account, identity: identity}
-	p.lock = flock.New(filepath.Join(home, ".provider-sdk.lock"))
-	ok, err := p.lock.TryLock()
+func Open(ctx context.Context, home, account string, opts provider.RuntimeOptions, identity func(context.Context) (string, error)) (*Store, error) {
+	unlock, err := Lock(home)
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
-		p.lock.Close()
-		return nil, provider.ErrProfileBusy
+	p := &Store{dir: Dir(home), account: account, identity: identity}
+	if p.owner, err = identity(ctx); err == nil {
+		err = BindOwner(home, p.owner)
 	}
-	if err := p.prepare(ctx); err != nil {
-		p.lock.Close()
+	if err != nil {
+		return nil, errors.Join(err, unlock())
+	}
+	p.Manager = lifecycle.New(opts, unlock)
+	return p, nil
+}
+
+// Dir is where an adapter keeps its own files in a profile. The native program
+// runs in the empty directory Work.
+func Dir(home string) string  { return filepath.Join(home, ".core") }
+func Work(home string) string { return filepath.Join(Dir(home), "work") }
+
+// Lock makes sure that one runtime or sign-in uses the profile at a time.
+func Lock(home string) (unlock func() error, err error) {
+	if err := os.MkdirAll(Work(home), 0700); err != nil {
 		return nil, err
 	}
-	p.Manager = lifecycle.New(opts, p.lock.Close)
-	return p, nil
+	f, err := os.OpenFile(filepath.Join(Dir(home), "lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			err = provider.ErrProfileBusy
+		}
+		return nil, err
+	}
+	return f.Close, nil
+}
+
+// BindOwner remembers whose login the profile holds, and refuses another one: it
+// could not read the sessions.
+func BindOwner(home, owner string) error {
+	path := filepath.Join(Dir(home), "owner")
+	b, err := os.ReadFile(path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return checkpoint.WriteBytes(path, []byte(owner))
+	case err == nil && string(b) != owner:
+		return provider.ErrLogin
+	}
+	return err
 }
 
 func Digest(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
@@ -54,58 +89,8 @@ func (p *Store) CheckOwner(owner string) error {
 	return nil
 }
 
-func (p *Store) prepare(ctx context.Context) error {
-	dir := p.dir
-	if err := os.MkdirAll(filepath.Join(dir, "work"), 0700); err != nil {
-		return err
-	}
-	owner, err := p.identity(ctx)
-	if err != nil {
-		return err
-	}
-	p.owner = owner
-	return BindOwner(dir, p.account, owner)
-}
-
-// ReserveLabel also covers signed-out profiles. Older profiles have only
-// an owner digest, so wait for identity verification before adding a label.
-func ReserveLabel(dir, label string) error {
-	if _, err := os.Stat(filepath.Join(dir, "owner")); err == nil {
-		if _, err := os.Stat(filepath.Join(dir, "label")); errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return bind(filepath.Join(dir, "label"), Digest(label))
-}
-func BindOwner(dir, label, owner string) error {
-	if err := ReserveLabel(dir, label); err != nil {
-		return err
-	}
-	if err := bind(filepath.Join(dir, "owner"), owner); err != nil {
-		return err
-	}
-	return bind(filepath.Join(dir, "label"), Digest(label))
-}
-
-func bind(path, owner string) error {
-	b, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return checkpoint.WriteBytes(path, []byte(owner))
-	}
-	if err != nil {
-		return err
-	}
-	if string(b) != owner {
-		return provider.ErrLogin
-	}
-	return nil
-}
-
 type Checkpoint struct {
 	Session, Last string
-	Summary       bool            `json:",omitempty"`
 	Totals        *provider.Usage `json:",omitempty"` // cumulative native accounting at this position
 }
 
@@ -133,7 +118,7 @@ type Begin struct {
 
 // Run marks the session uncertain before inference. Only a fully acknowledged
 // turn followed by a successful atomic save clears that marker.
-func (p *Store) Run(ctx context.Context, r provider.Request, bridge *turn.Bridge, fn func(context.Context, Checkpoint, *Begin) (Checkpoint, provider.Result, error)) (provider.Result, error) {
+func (p *Store) Run(ctx context.Context, r adapter.Request, bridge *turn.Bridge, fn func(context.Context, Checkpoint, *Begin) (Checkpoint, provider.Result, error)) (provider.Result, error) {
 	var result provider.Result
 	err := p.withSession(ctx, r, bridge, func(ctx context.Context, path string, b binding) error {
 		if b.Pending {
@@ -227,61 +212,13 @@ func (p *Store) Run(ctx context.Context, r provider.Request, bridge *turn.Bridge
 	return result, err
 }
 
-// Compact stages maintenance on a native fork, leaving the committed
-// conversation available if the worker stops or the callback fails.
-func (p *Store) Compact(ctx context.Context, req provider.CompactRequest, stage func(context.Context, Checkpoint) (Checkpoint, provider.CompactResult, error)) (provider.CompactResult, error) {
-	var result provider.CompactResult
-	if err := checkpoint.ValidateCompact(req); err != nil {
-		return result, err
-	}
-	r := req.Config
-	if _, err := turn.ValidateTools(r.Tools); err != nil {
-		return result, err
-	}
-	err := p.withSession(ctx, r, nil, func(ctx context.Context, path string, b binding) error {
-		if b.Config == "" {
-			return provider.ErrSessionNotFound
-		}
-		if b.Pending {
-			return provider.ErrSessionLost
-		}
-		hash, err := turn.Configuration(r)
-		if err != nil {
-			return err
-		}
-		if hash != b.Config {
-			return provider.ErrConfigChanged
-		}
-		result, err = b.Record.Compact(ctx, req, p.Compacting, func() error { return checkpoint.Write(path, b) }, func() (provider.CompactResult, error) {
-			next, out, err := stage(ctx, b.Checkpoint)
-			if err != nil {
-				return out, err
-			}
-			if next.Session == "" || next.Session == b.Session || next.Last == "" || !next.Summary {
-				return out, provider.ErrIsolation
-			}
-			b.Checkpoint = next
-			return out, nil
-		})
-		return err
-	})
-	return result, err
-}
-
-func (p *Store) Rollback(ctx context.Context, account, session string, fork func(context.Context, Checkpoint) (Checkpoint, error)) error {
-	return p.withSession(ctx, provider.Request{AccountID: account, SessionID: session}, nil, func(ctx context.Context, path string, b binding) error {
-		if b.Config == "" {
-			return provider.ErrSessionNotFound
-		}
+func (p *Store) Rollback(ctx context.Context, session string, fork func(context.Context, Checkpoint) (Checkpoint, error)) error {
+	return p.withSession(ctx, adapter.Request{AccountID: p.account, SessionID: session}, nil, func(ctx context.Context, path string, b binding) error {
 		if !b.Pending {
 			return provider.ErrNoRecoveryRequired
 		}
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if b.Compaction != nil {
-			b.ClearPending()
-			return checkpoint.Write(path, b)
 		}
 		if b.Last == "" {
 			return checkpoint.Remove(path)
@@ -304,7 +241,7 @@ func (p *Store) Rollback(ctx context.Context, account, session string, fork func
 	})
 }
 
-func (p *Store) withSession(ctx context.Context, r provider.Request, bridge *turn.Bridge, fn func(context.Context, string, binding) error) error {
+func (p *Store) withSession(ctx context.Context, r adapter.Request, bridge *turn.Bridge, fn func(context.Context, string, binding) error) error {
 	if r.AccountID != p.account || r.SessionID == "" {
 		return fmt.Errorf("%w: wrong account or empty session", provider.ErrInvalidRequest)
 	}
@@ -325,7 +262,7 @@ func (p *Store) withSession(ctx context.Context, r provider.Request, bridge *tur
 	if err != nil {
 		return err
 	}
-	p.Previous(r.SessionID, b.LastCommitted, b.LastCompaction)
+	p.Previous(r.SessionID, b.LastCommitted)
 	return fn(ctx, path, b)
 }
 
@@ -343,16 +280,13 @@ func load(path string) (binding, error) {
 	if checkpoint.Decode(path, data, &b) != nil || b.Config == "" || !b.Valid() {
 		return binding{}, provider.ErrSessionLost
 	}
-	if b.Summary != (b.LastCompaction != nil) {
-		return binding{}, provider.ErrSessionLost
-	}
 	if h := b.Handoff; h != nil && (b.Interrupted == nil || h.Version != 1 || h.Offset <= 0 || len(h.PromptDigest) != 64) {
 		return binding{}, provider.ErrSessionLost
 	}
-	// Old first-turn markers have neither ID. New ones have a native
-	// session ID but no committed assistant message to fork from yet.
+	// The first turn has a native session ID but no committed assistant message
+	// to fork from yet.
 	if b.Last == "" {
-		if !b.Pending || b.LastCommitted != nil || (b.Session == "") != (b.Interrupted == nil) {
+		if !b.Pending || b.LastCommitted != nil || b.Session == "" || b.Interrupted == nil {
 			return binding{}, provider.ErrSessionLost
 		}
 	} else if b.Session == "" {
@@ -364,8 +298,8 @@ func load(path string) (binding, error) {
 func (p *Store) SessionStatus(ctx context.Context, id string) (provider.SessionStatus, error) {
 	return p.Status(ctx, id, p.nativeStatus)
 }
-func (p *Store) Sessions(pv provider.Provider, validate func(provider.Request) error) *lifecycle.Sessions {
-	return lifecycle.NewSessions(p.Manager, pv, p.dir, p.account, validate, p.nativeStatus)
+func (p *Store) Sessions(a adapter.Adapter, validate func(adapter.Request) error) *lifecycle.Sessions {
+	return lifecycle.NewSessions(p.Manager, a, p.dir, p.account, validate, p.nativeStatus)
 }
 func (p *Store) nativeStatus(id string) (provider.SessionStatus, error) {
 	b, err := load(p.path(id))
@@ -383,14 +317,8 @@ type ReadHistory func(context.Context, Checkpoint, checkpoint.Record, *provider.
 
 func (b binding) inspect(ctx context.Context, read ReadHistory) (provider.RecoveryReport, string, error) {
 	report := recovery.New(b.Record)
-	if b.Config == "" {
-		return report, "", provider.ErrSessionNotFound
-	}
 	if !b.Pending {
 		return report, "", provider.ErrNoRecoveryRequired
-	}
-	if b.Compaction != nil {
-		return report, "", nil
 	}
 	report.CanRollback = b.Last == ""
 	if b.Session == "" || read == nil {
@@ -420,7 +348,7 @@ func (b binding) inspect(ctx context.Context, read ReadHistory) (provider.Recove
 // Inspect holds the same session reservation as Rollback. It never publishes a binding.
 func (p *Store) Inspect(ctx context.Context, id string, read ReadHistory) (provider.RecoveryReport, error) {
 	var report provider.RecoveryReport
-	err := p.withSession(ctx, provider.Request{AccountID: p.account, SessionID: id}, nil, func(ctx context.Context, _ string, b binding) error {
+	err := p.withSession(ctx, adapter.Request{AccountID: p.account, SessionID: id}, nil, func(ctx context.Context, _ string, b binding) error {
 		var err error
 		report, _, err = b.inspect(ctx, read)
 		return err
@@ -431,9 +359,9 @@ func (p *Store) Inspect(ctx context.Context, id string, read ReadHistory) (provi
 	return report, nil
 }
 
-func (p *Store) Adopt(ctx context.Context, account, id string, ack provider.Adoption, read ReadHistory) (provider.Result, error) {
+func (p *Store) Adopt(ctx context.Context, id string, ack provider.Adoption, read ReadHistory) (provider.Result, error) {
 	var result provider.Result
-	err := p.withSession(ctx, provider.Request{AccountID: account, SessionID: id}, nil, func(ctx context.Context, path string, b binding) error {
+	err := p.withSession(ctx, adapter.Request{AccountID: p.account, SessionID: id}, nil, func(ctx context.Context, path string, b binding) error {
 		report, last, err := b.inspect(ctx, read)
 		if err != nil {
 			return err
@@ -443,7 +371,6 @@ func (p *Store) Adopt(ctx context.Context, account, id string, ack provider.Adop
 			return err
 		}
 		b.Last = last
-		b.Summary = false
 		b.Totals = nil
 		b.Handoff = nil
 		for i, receipt := range report.Steers {
@@ -462,7 +389,7 @@ func (p *Store) Adopt(ctx context.Context, account, id string, ack provider.Adop
 }
 
 // Prompt renders the single user message used by the text adapters.
-func PromptLayout(r provider.Request) provider.InputLayout {
+func PromptLayout(r adapter.Request) provider.InputLayout {
 	layout := append(provider.InputLayout(nil), r.Layout...)
 	if len(layout) > 0 && r.Handoff != nil {
 		layout[0].TextBytes += len(r.Handoff.Preview())
@@ -470,7 +397,7 @@ func PromptLayout(r provider.Request) provider.InputLayout {
 	return layout
 }
 
-func Prompt(r provider.Request) string {
+func Prompt(r adapter.Request) string {
 	if r.Handoff != nil {
 		return r.Handoff.Preview() + r.Input
 	}

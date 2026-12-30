@@ -1,5 +1,3 @@
-//go:build e2e
-
 package claude
 
 import (
@@ -8,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/session"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
 )
 
 func TestHandoffInspection(t *testing.T) {
@@ -23,24 +21,24 @@ func TestHandoffInspection(t *testing.T) {
 		}
 		return "answer"
 	})
-	open := func() provider.Provider {
+	open := func() adaptertest.Provider {
 		return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}}, url)
 	}
 	p := open()
 	req := example("inspect", "lookup")
-	req.Handoff = testkit.Prepare(t, p, req)
+	req.Handoff = adaptertest.Prepare(t, p, req)
 	if n.Load() != 0 || req.Handoff.Report().Format != provider.HandoffText {
 		t.Fatal("bad text plan")
 	}
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
 	}
-	testkit.CompletedInspection(t, open, req, filepath.Join(home, ".provider-sdk-claude", session.Digest(req.SessionID)+".json"), n.Load)
+	adaptertest.CompletedInspection(t, open, req, filepath.Join(session.Dir(home), session.Digest(req.SessionID)+".json"), n.Load)
 }
 
 func TestHandoffRollback(t *testing.T) {
 	open, _ := fixture(t, func(int, wire) string { return "answer" })
-	testkit.HandoffRollback(t, func() provider.Provider { return open() }, example("switch", "try"))
+	adaptertest.HandoffRollback(t, func() adaptertest.Provider { return open() }, example("switch", "try"))
 }
 
 func TestReturn(t *testing.T) {
@@ -51,5 +49,5 @@ func TestReturn(t *testing.T) {
 		}
 		return "answer"
 	})
-	testkit.Return(t, func() provider.Provider { return open() }, example("return", "first"))
+	adaptertest.Return(t, func() adaptertest.Provider { return open() }, example("return", "first"))
 }

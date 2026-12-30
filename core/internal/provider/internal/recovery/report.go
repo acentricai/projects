@@ -13,10 +13,6 @@ import (
 
 func New(r checkpoint.Record) provider.RecoveryReport {
 	report := provider.RecoveryReport{NativeState: provider.NativeRunUnknown, ItemsPartial: true}
-	if r.Compaction != nil {
-		report.Compaction = new(*r.Compaction)
-		report.CanRollback = true
-	}
 	if r.Interrupted != nil {
 		report.RunID = r.Interrupted.RunID
 	}

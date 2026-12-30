@@ -28,13 +28,13 @@ func (p *Provider) InspectRecovery(ctx context.Context, id string) (provider.Rec
 	return p.sessions.Inspect(ctx, id, p.readHistory)
 }
 
-func (p *Provider) Adopt(ctx context.Context, account, id string, ack provider.Adoption) (provider.Result, error) {
-	return p.sessions.Adopt(ctx, account, id, ack, p.readHistory)
+func (p *Provider) Adopt(ctx context.Context, id string, ack provider.Adoption) (provider.Result, error) {
+	return p.sessions.Adopt(ctx, id, ack, p.readHistory)
 }
 
 func (p *Provider) readHistory(ctx context.Context, b session.Checkpoint, record checkpoint.Record, report *provider.RecoveryReport) (string, error) {
 	prompt := record.PromptID
-	reply, err := p.run(ctx, request{Summary: b.Summary, Inspect: true, Resume: b.Session, Last: b.Last, PromptID: prompt}, nil)
+	reply, err := p.run(ctx, request{Inspect: true, Resume: b.Session, Last: b.Last, PromptID: prompt}, nil)
 	if err != nil {
 		return "", err
 	}

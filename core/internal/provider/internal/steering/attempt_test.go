@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/internal/adaptertest"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
-	"github.com/acentricai/projects/core/internal/provider/internal/testkit"
 )
 
 var req = provider.SteerRequest{Run: provider.RunRef{SessionID: "s", RunID: "r", AttemptID: "attempt"}, MessageID: "m", Text: "direction"}
@@ -145,7 +145,7 @@ func TestImageIdentity(t *testing.T) {
 	if receipt, err := a.Steer(t.Context(), r); !errors.Is(err, provider.ErrInvalidRequest) || receipt.State != provider.SteerUnsent {
 		t.Fatal(receipt, err)
 	}
-	r.Images = []provider.Image{testkit.Swatches(true)}
+	r.Images = []provider.Image{adaptertest.Swatches(true)}
 	original, err := a.Steer(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +153,7 @@ func TestImageIdentity(t *testing.T) {
 	if duplicate, err := a.Steer(t.Context(), r); err != nil || original != duplicate {
 		t.Fatal(duplicate, err)
 	}
-	r.Images[0] = testkit.Swatches(false)
+	r.Images[0] = adaptertest.Swatches(false)
 	if _, err := a.Steer(t.Context(), r); !errors.Is(err, provider.ErrSteerConflict) || calls != 1 {
 		t.Fatal(calls, err)
 	}
