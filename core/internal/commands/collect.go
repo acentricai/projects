@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"strings"
 
 	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/show"
 )
+
+type Image = show.Image
 
 // collect is the Core side of show. Read only published images in the
 // completed Host command's own listing, before calling ForgetCommand.
@@ -18,11 +20,11 @@ func collect(ctx context.Context, machine link.Files, cmd link.Command) ([]Image
 		return nil, errors.New("image collection requires a finished command")
 	}
 	var result []Image
-	var used budget
+	var used show.Budget
 	var lastBatch string
 	for _, file := range cmd.Result.Files {
 		dir := path.Dir(file.Path)
-		if !marked(file.Path) {
+		if !show.Marked(file.Path) {
 			continue
 		}
 		// The embedded Host keeps files/ alongside the command's log.
@@ -66,7 +68,7 @@ func checkDir(ctx context.Context, machine link.Files, dir string) error {
 	return nil
 }
 
-func readResult(ctx context.Context, machine link.Files, file link.CommandFile, used *budget) (Image, error) {
+func readResult(ctx context.Context, machine link.Files, file link.CommandFile, used *show.Budget) (Image, error) {
 	info, err := machine.Stat(ctx, file.Path)
 	if err != nil {
 		return Image{}, err
@@ -79,16 +81,12 @@ func readResult(ctx context.Context, machine link.Files, file link.CommandFile, 
 		return Image{}, err
 	}
 	defer f.Close()
-	im, err := readImage(f, file.Size, used)
+	im, err := used.Read(f, file.Size)
 	if err != nil {
 		return Image{}, err
 	}
-	if path.Ext(file.Path) != "."+strings.TrimPrefix(im.MIMEType, "image/") {
+	if path.Ext(file.Path) != "."+im.Extension() {
 		return Image{}, errors.New("image content does not match result type")
 	}
 	return im, nil
-}
-
-func marked(file string) bool {
-	return batchName.MatchString(path.Base(path.Dir(file))) && imageName.MatchString(path.Base(file))
 }

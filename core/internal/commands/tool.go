@@ -8,8 +8,6 @@ import (
 	"github.com/acentricai/projects/core/internal/store"
 )
 
-const invocationEnv = "TOOLS_CONTEXT"
-
 // Caller checks the unguessable pair allocated before dispatch. The caller
 // must also check the authenticated Host binding and the agent's rights.
 func (s *Service) Caller(tx *store.Tx, invocation string) (id.Machine, id.Agent, error) {

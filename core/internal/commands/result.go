@@ -12,6 +12,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/show"
 )
 
 // Result is ready for a provider tool result. Only these fields go to the
@@ -195,7 +196,7 @@ func (s *Service) Finished(ctx context.Context, st Status) Receipt {
 	out.Output = s.output(ctx, st)
 	// Inspect the saved listing first. A PID file alone is not a request
 	// to reconnect or wake compute.
-	if slices.ContainsFunc(r.Files, func(file link.CommandFile) bool { return marked(file.Path) }) {
+	if slices.ContainsFunc(r.Files, func(file link.CommandFile) bool { return show.Marked(file.Path) }) {
 		images, err := s.images(ctx, st)
 		if err != nil {
 			out.Output += "\n[Could not retrieve shown images.]"

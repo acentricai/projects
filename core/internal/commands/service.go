@@ -20,6 +20,7 @@ import (
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/protocol"
 )
 
 type Spec struct {
@@ -190,7 +191,7 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	opts.Env = make(map[string]string, len(q.Env)+len(injected)+1)
 	maps.Copy(opts.Env, q.Env)
 	maps.Copy(opts.Env, injected)
-	delete(opts.Env, invocationEnv)
+	delete(opts.Env, protocol.InvocationEnv)
 	if err := opts.Validate(); err != nil {
 		return Status{}, err
 	}
@@ -232,7 +233,7 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	lease.Release() // the durable hold took over
 	fault.Point("commands/start/after-claim")
 	if q.Agent != "" {
-		opts.Env[invocationEnv] = string(st.ID) + "." + string(native)
+		opts.Env[protocol.InvocationEnv] = string(st.ID) + "." + string(native)
 	}
 	opts.Stdin = bytes.Clone(q.Stdin)
 	if q.Kind == Setup {
