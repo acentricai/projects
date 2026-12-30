@@ -3,7 +3,8 @@
 import { createHash } from "node:crypto";
 import { PassThrough } from "node:stream";
 import { createInterface } from "node:readline";
-import { forkSession, getSessionMessages, query } from "@anthropic-ai/claude-agent-sdk";
+import { isDeepStrictEqual } from "node:util";
+import { forkSession, getSessionMessages, importSessionToStore, query } from "@anthropic-ai/claude-agent-sdk";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 
@@ -165,11 +166,16 @@ function inspectContent(parts, tool = false) {
 
 // Keep inspection separate from query, forkSession and MCP startup. Only
 // return the matched suffix. Never pass through raw SDK messages or thinking.
-function inspect(req, history) {
+async function inspect(req, history) {
   const evidence = { blocks: [] };
   const reply = { type: "inspection", session: req.Resume, inspection: evidence };
   const start = req.Last ? history.findIndex(m => m.type === "assistant" && m.uuid === req.Last) + 1 : 0;
-  if (req.Last && !start) return reply;
+  if (req.Last && !start) {
+    // A compacted-away checkpoint permits rollback only. It tells us
+    // nothing about completion or absence of the interrupted prompt.
+    evidence.anchor = history.length > 0 && (await compactedPrefix(req)).length > 0;
+    return reply;
+  }
   evidence.anchor = true;
   if (!req.PromptID) return reply;
   if (start === history.length) {
@@ -246,6 +252,73 @@ async function contextUsage(q) {
   }
 }
 
+// Use the SDK's own reader over a temporary view. Never rewrite a transcript.
+async function transcript(sessionId) {
+  const rows = [];
+  await importSessionToStore(sessionId, {
+    async append(_, batch) {
+      for (const row of batch) if (row.type !== "api-request-blob") rows.push(row);
+    },
+  }, { dir, includeSubagents: false });
+  return rows;
+}
+
+function projectHistory(id, rows) {
+  return getSessionMessages(id, { dir, sessionStore: { load: async () => rows } });
+}
+
+// Automatic compaction during the failed turn can hide the prior answer.
+// Only trust an ancestor of the compact boundary, and require the SDK to
+// resolve exactly that checkpoint as the tail of the original prefix.
+async function compactedPrefix(req) {
+  const rows = await transcript(req.Resume);
+  const index = rows.findIndex(m => m.uuid === req.Last && !m.isSidechain);
+  if (index < 0) return [];
+  const boundary = rows.findIndex((m, i) => i > index && !m.isSidechain &&
+    m.type === "system" && m.subtype === "compact_boundary");
+  if (boundary < 0) return [];
+  let parent = rows[boundary].logicalParentUuid;
+  for (let i = boundary - 1; parent && i > index; i--) {
+    if (rows[i].uuid === parent && !rows[i].isSidechain) parent = rows[i].parentUuid;
+  }
+  if (parent !== req.Last) return [];
+  const prefix = await projectHistory(req.Resume, rows.slice(0, index + 1));
+  const tail = prefix.at(-1);
+  return tail?.uuid === req.Last && tail.type === "assistant" ? prefix : [];
+}
+
+async function matchesFork(source, expected, id, fork) {
+  if (source === id || !fork.at(-1)?.uuid || fork.length > expected.length) return false;
+  const tail = fork.at(-1).uuid;
+  const queuedIDs = new Map();
+  if (fork.length < expected.length) {
+    // Claude can retain a queued steer as an attachment but omit its
+    // synthetic user row in the fork. Re-project only those exact entries
+    // from the fork itself, preserving their position in its parent chain.
+    const missing = new Set(expected.filter(m => m.type === "user" && m.isQueuedCommand).map(m => m.uuid));
+    for (const m of fork) if (m.isQueuedCommand) missing.delete(m.uuid);
+    if (missing.size !== expected.length - fork.length) return false;
+    const rows = await transcript(id);
+    for (const row of rows) {
+      const a = row.attachment;
+      if (row.type !== "attachment" || a?.type !== "queued_command" || !missing.has(a.source_uuid)) continue;
+      if (row.forkedFrom?.sessionId !== source || row.isSidechain || !row.uuid) return false;
+      queuedIDs.set(row.uuid, a.source_uuid);
+      row.type = "user";
+      row.isQueuedCommand = true;
+      row.message = { role: "user", content: a.prompt };
+    }
+    if (queuedIDs.size !== missing.size) return false;
+    fork = await projectHistory(id, rows);
+  }
+  return fork.length === expected.length && fork.at(-1).uuid === tail && expected.every((m, i) => {
+    const copy = fork[i];
+    return m.type === copy.type && !!m.isQueuedCommand === !!copy.isQueuedCommand &&
+      (!m.isQueuedCommand || m.uuid === (queuedIDs.get(copy.uuid) ?? copy.uuid)) &&
+      m.message?.content != null && isDeepStrictEqual(m.message.content, copy.message?.content);
+  });
+}
+
 async function run(req) {
   if (req.Inspect) return inspect(req, await getSessionMessages(req.Resume, { dir }));
   const session = req.NativeID;
@@ -253,11 +326,16 @@ async function run(req) {
     const history = await getSessionMessages(req.Resume, { dir });
     if (req.Rollback) {
       const index = history.findIndex(m => m.type === "assistant" && m.uuid === req.Last);
-      if (index < 0) return { type: "lost" };
+      if (!history.length) return { type: "lost" };
+      // After a compaction the last messages can stay visible behind the summary.
+      // The fork goes back to before it, so it must match the original prefix.
+      let prefix = [];
+      if (index < 0 || history.slice(0, index).some(m => m.isCompactSummary)) prefix = await compactedPrefix(req);
+      if (!prefix.length && index >= 0) prefix = history.slice(0, index + 1);
+      if (!prefix.length) return { type: "lost" };
       const { sessionId } = await forkSession(req.Resume, { dir, upToMessageId: req.Last });
       const fork = await getSessionMessages(sessionId, { dir });
-      if (sessionId === req.Resume || fork.length !== index + 1 || fork.at(-1)?.type !== "assistant" ||
-          JSON.stringify(fork.at(-1).message.content) !== JSON.stringify(history[index].message.content))
+      if (!await matchesFork(req.Resume, prefix, sessionId, fork))
         return { type: "lost" };
       return { type: "result", session: sessionId, last: fork.at(-1).uuid };
     }
