@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { button, heading, journeys, phone, shot } from "../../journeys/browser.ts";
-import type { Fake } from "../../journeys/fake.ts";
+import { fakeProject, type Fake } from "../../journeys/fake.ts";
 
 const { fake: start, paired } = journeys();
 
 async function two() {
   const fake = await start();
   fake.projects = [
-    { id: "pr-one", name: "Default" },
-    { id: "pr-two", name: "Second" },
+    fakeProject("pr-one", "Default"),
+    fakeProject("pr-two", "Second", 1),
   ];
   return fake;
 }
@@ -138,7 +138,7 @@ test("offers a new project when there is none", async () => {
   const p = await paired(fake);
   await button(p, "New project").waitFor();
   await shot(p, "no-projects");
-  fake.projects = [{ id: "pr-one", name: "Default" }];
+  fake.projects = [fakeProject("pr-one", "Default")];
   fake.changed("project", "pr-one");
   await button(p, "Project, Default").waitFor();
 });
