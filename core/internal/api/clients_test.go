@@ -60,19 +60,3 @@ func TestClientLabel(t *testing.T) {
 		}
 	}
 }
-
-// A planned route answers, and Core notices when its handler arrives.
-func TestPlannedRoutes(t *testing.T) {
-	routes := []api.Route{{Method: "GET", Path: "/v1/later", For: api.Browser}}
-	later := notYet([]string{"GET /v1/later"})
-	s, err := build(routes, later)
-	check(t, err)
-	client, _ := start(t, s)
-	if got, e := get(t, client, "GET", "/v1/later"); got != 503 || e.Code != api.CodeUnavailable {
-		t.Fatal(got, e)
-	}
-	real := Handlers{"GET /v1/later": func(http.ResponseWriter, *http.Request) {}}
-	if _, err := build(routes, real, later); err == nil || !strings.Contains(err.Error(), "two handlers") {
-		t.Fatal(err)
-	}
-}

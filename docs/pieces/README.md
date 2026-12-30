@@ -29,7 +29,6 @@ Every part of the work has a file here: what it does, which paths belong to it, 
 | You add | Put it in |
 |---|---|
 | A route | `core/api/<module>.go` for the types and the route, one line in `core/api/routes.go`, the handler in `core/internal/api/<module>.go`. Then run `make types`. If browsers may call it, add it to `core/api/testdata/browser-routes.txt`. |
-| Types for a route that others need before its handler | The same without the handler, and a line in `core/internal/api/planned.go`. The route answers `unavailable` until its handler exists. |
 | A table | The next number in `core/internal/<module>/schema/`, such as `002.sql`. Never edit an existing file. See "Schema files" in the architecture. |
 | An operation that changes several modules | `core/internal/workflows/<operation>.go` |
 | An error a caller can act on | `problem.NotFound.Errorf("there is no member %s", id)` |
