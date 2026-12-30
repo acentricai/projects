@@ -192,7 +192,7 @@ func (a Access) submit(d Definition, trigger, actor, key string, data []byte) (F
 		return Firing{}, ErrSuspended
 	}
 
-	f := newFiring(d, trigger, actor, data, now())
+	f := newFiring(d, trigger, actor, data, a.s.now())
 	err := a.s.admit(a.tx, d, &f, key)
 	return f, err
 }
