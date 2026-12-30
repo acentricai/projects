@@ -72,7 +72,7 @@ test("moves between the Manager, settings and Create project", async () => {
   await button(p, "Project, Default").click();
   await p.getByRole("menuitem", { name: "New project" }).click();
   await at(p, fake, "/new");
-  await heading(p, "Create project");
+  await heading(p, "Name your project");
   await button(p, "Cancel").click();
   await at(p, fake, "/settings/machines");
   await button(p, "Back to dashboard").click();

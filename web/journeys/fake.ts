@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join } from "node:path";
-import type { ObjectKind } from "../src/api/generated.ts";
+import type { ErrorCode, ObjectKind, Setup } from "../src/api/generated.ts";
 import type { Device } from "../src/api/session.ts";
 import type { Owner } from "../src/data/owner.ts";
 import type { Project } from "../src/data/projects.ts";
@@ -26,7 +26,18 @@ const policy =
   "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 type Answer = { status: number; body?: unknown; headers?: Record<string, string> };
-type Handler = (url: URL, body: unknown) => unknown;
+type Handler = (url: URL, body: unknown, headers: IncomingMessage["headers"]) => unknown;
+
+/** Thrown by a handler, it is what Core answers. */
+export class Refusal extends Error {
+  readonly code: ErrorCode;
+  constructor(code: ErrorCode, message: string = code) {
+    super(message);
+    this.code = code;
+  }
+}
+/** Thrown by a handler, it cuts the connection: the request had its effect, and the reply is lost. */
+export class LostReply extends Error {}
 
 const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const failed = (status: number, code: string, message?: string): Answer => ({ status, body: { code, message } });
@@ -54,6 +65,8 @@ export async function startFake(port = 0) {
     origin: "",
     projects: [] as Project[],
     owner: { name: "Test User", avatar: { gradient: 2 }, revision: 1 } as Owner,
+    /** A finished installation, whose first project may be gone by now. */
+    setup: { accounts: true, boat: true, github: true, owner: true, first_project: "pr-first" } as Setup,
     /** What later pieces need: "GET /v1/…" and what it answers. */
     routes: new Map<string, Handler>(),
     /** Nothing answers, as when Gateway is down. */
@@ -160,9 +173,19 @@ export async function startFake(port = 0) {
         return { status: 200, body: fake.projects };
       case "GET /v1/owner":
         return { status: 200, body: fake.owner };
+      case "GET /v1/setup":
+        return { status: 200, body: fake.setup };
     }
     const handler = fake.routes.get(route);
-    return handler ? { status: 200, body: await handler(url, body) } : failed(404, "not_found", "no such route");
+    if (!handler) return failed(404, "not_found", "no such route");
+    try {
+      const result = await handler(url, body, request.headers);
+      return result === undefined ? { status: 204 } : { status: 200, body: result };
+    } catch (error) {
+      if (error instanceof LostReply) return void request.socket.destroy();
+      if (error instanceof Refusal) return failed(409, error.code, error.message);
+      throw error;
+    }
   }
 
   async function file(path: string, response: ServerResponse): Promise<Answer | undefined> {
@@ -197,7 +220,8 @@ async function read(request: IncomingMessage): Promise<unknown> {
 export type Fake = Awaited<ReturnType<typeof startFake>>;
 
 if (import.meta.main) {
-  const fake = await startFake(8788);
+  const { withAccounts } = await import("./accounts.ts");
+  const fake = withAccounts(await startFake(8788)).fake;
   fake.projects = [
     fakeProject("pr-one", "Default"),
     fakeProject("pr-two", "Second", 1),
