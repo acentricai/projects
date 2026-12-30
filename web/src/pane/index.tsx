@@ -175,6 +175,8 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
         id="right"
         className="machine-pane"
         inert={!open}
+        // Without its real size it would slide shut each time the page loads.
+        hidden={!available}
         data-overlay={overlay || undefined}
         data-dragging={dragging || undefined}
         style={{ width: overlay ? undefined : open ? width : 0 }}

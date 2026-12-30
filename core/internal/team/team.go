@@ -27,6 +27,9 @@ type Service struct{ log *events.Log }
 func New(log *events.Log) *Service { return &Service{log} }
 
 type NewProject struct {
+	ID       id.Project // When a Machine was reserved for this project in the same transaction.
+	Size     string
+	Avatar   Avatar
 	Name     string
 	Timezone string // Empty is that of the owner.
 	Grants   accounts.Grants
@@ -50,22 +53,22 @@ type NewSubagent struct {
 
 // CreateProject creates a project with its Manager.
 func (s *Service) CreateProject(tx *store.Tx, n NewProject) (Subject, error) {
-	if n.Timezone == "" {
-		owner, err := GetOwner(tx)
-		if err != nil {
-			return Subject{}, err
-		}
-		n.Timezone = owner.Timezone
-	}
-	zone, err := timezone(n.Timezone)
+	zone, err := projectZone(tx, n.Timezone)
 	if err != nil {
 		return Subject{}, err
 	}
 	if !validName(n.Name) {
 		return Subject{}, errName
 	}
-	p := id.New[id.Project]()
-	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, created) VALUES(?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), zone, now()); err != nil {
+	p := n.ID
+	if p == "" {
+		p = id.New[id.Project]()
+	}
+	if n.Size == "" {
+		n.Size = "small"
+	}
+	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, size, gradient, avatar, picture, created)
+ VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), zone, n.Size, n.Avatar.Gradient, n.Avatar.Version, n.Avatar.PNG, now()); err != nil {
 		return Subject{}, err
 	}
 	if err := insertGrants(tx, p, n.Grants); err != nil {

@@ -1,7 +1,6 @@
 package workflows
 
 import (
-	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
@@ -10,57 +9,65 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 )
 
-// CreateProject records a project, its Manager and the Machine assignment
-// together. Recheck the key and all mutable facts after validating the model.
-func CreateProject(tx *store.Tx, ms *machines.Service, group *team.Service, req store.Request, n team.NewProject) (team.Project, error) {
+// CreateProject reserves or borrows one Machine and publishes the project,
+// Manager, network and receipt together. Only the committed reservation lets
+// machines allocate compute, even if Core dies before answering the owner.
+func CreateProject(tx *store.Tx, ms *machines.Service, group *team.Service, req store.Request, n team.NewProject) (id.Project, error) {
 	if prior, ok, err := store.Replay(tx, req); ok || err != nil {
+		return id.Project(prior), err
+	}
+	if (n.Size == "") == (n.Manager.Machine == "") {
+		return "", problem.Invalid.Errorf("choose a Machine or a sandbox size")
+	}
+	n.ID = id.New[id.Project]()
+	if n.Size == "" {
+		h, err := ms.Host(tx, n.Manager.Machine)
 		if err != nil {
-			return team.Project{}, err
+			return "", err
 		}
-		return Project(tx, id.Project(prior))
-	}
-	for a := range n.Grants {
-		if _, err := accounts.Get(tx, a); err != nil {
-			return team.Project{}, err
+		if ok, err := hosts.Registered(tx, h); err != nil {
+			return "", err
+		} else if !ok {
+			return "", problem.NotFound.Errorf("the Host is no longer enrolled")
+		}
+		if err := ms.Assign(tx, n.Manager.Machine, n.ID); err != nil {
+			return "", err
+		}
+	} else {
+		m, err := ms.Reserve(tx, machines.Spec{Size: n.Size, Project: n.ID})
+		if err != nil {
+			return "", err
+		}
+		n.Manager.Machine = m
+		if err := ms.Provision(tx, m); err != nil {
+			return "", err
 		}
 	}
-	m := n.Manager.Machine
-	h, err := ms.Host(tx, m)
-	if err != nil {
-		return team.Project{}, err
+	if _, err := group.CreateProject(tx, n); err != nil {
+		return "", err
 	}
-	if ok, err := hosts.Registered(tx, h); err != nil {
-		return team.Project{}, err
-	} else if !ok {
-		return team.Project{}, problem.NotFound.Errorf("the Host is no longer enrolled")
-	}
-	if busy, err := team.MachineAssigned(tx, m); err != nil {
-		return team.Project{}, err
-	} else if busy {
-		return team.Project{}, problem.Busy.Errorf("the Machine is already assigned")
-	}
-	who, err := group.CreateProject(tx, n)
-	if err != nil {
-		return team.Project{}, err
-	}
-	if err = ms.Assign(tx, m, who.Project); err != nil {
-		return team.Project{}, err
-	}
-	if err = store.Save(tx, req, string(who.Project)); err != nil {
-		return team.Project{}, err
-	}
-	return Project(tx, who.Project)
+	return n.ID, store.Save(tx, req, string(n.ID))
 }
 
-func Project(tx *store.Tx, p id.Project) (team.Project, error) {
-	rows, err := team.Projects(tx)
+// RetryProject rechecks the exact failed setup attempt in the operator's
+// project. Replaying a retry never acts on a later failure.
+func (s Provisioning) RetryProject(tx *store.Tx, p id.Project, req store.Request, attempt int, latest bool) error {
+	if _, ok, err := store.Replay(tx, req); ok || err != nil {
+		return err
+	}
+	manager, err := team.Primary(tx, p, "")
 	if err != nil {
-		return team.Project{}, err
+		return err
 	}
-	for _, r := range rows {
-		if r.ID == p {
-			return r, nil
-		}
+	st, err := machines.ProvisionStatus(tx, manager.Machine)
+	if err != nil {
+		return err
 	}
-	return team.Project{}, problem.NotFound.Errorf("the project no longer exists")
+	if st.Setup.Attempt != attempt {
+		return problem.Conflict.Errorf("the setup attempt has changed")
+	}
+	if err := s.RetrySetup(tx, manager, st, latest); err != nil {
+		return err
+	}
+	return store.Save(tx, req, string(p))
 }
