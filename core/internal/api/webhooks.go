@@ -47,5 +47,4 @@ func webhookRoute(mux *http.ServeMux, s *automations.Service) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}
 	})
-
 }
