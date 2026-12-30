@@ -77,7 +77,8 @@ var (
 	quotedSQL   = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'|"(?:""|[^"])*"|\[[^\]]*\]|` + "`[^`]*`")
 	destructive = regexp.MustCompile(`\b(DROP|RENAME)\b`)
 	required    = regexp.MustCompile(`\bNOT\s+NULL\b`)
-	noDefault   = regexp.MustCompile(`\bDEFAULT\s*\(*\s*NULL\b`)
+	hasDefault  = regexp.MustCompile(`\bDEFAULT\b`)
+	nullDefault = regexp.MustCompile(`\bDEFAULT\s*\(*\s*NULL\b`)
 )
 
 func additive(text string) error {
@@ -91,7 +92,8 @@ func additive(text string) error {
 		if op := destructive.FindString(stmt); op != "" {
 			return fmt.Errorf("%s breaks rollback; add a new table, index or column instead", op)
 		}
-		if strings.HasPrefix(strings.TrimSpace(stmt), "ALTER") && required.MatchString(stmt) && (!strings.Contains(stmt, "DEFAULT") || noDefault.MatchString(stmt)) {
+		if strings.HasPrefix(strings.TrimSpace(stmt), "ALTER") && required.MatchString(stmt) &&
+			(!hasDefault.MatchString(stmt) || nullDefault.MatchString(stmt)) {
 			return fmt.Errorf("give the new NOT NULL column a non-null default so the previous release can still insert rows")
 		}
 	}
@@ -106,28 +108,32 @@ func TestSchemaRules(t *testing.T) {
 		{next, "ALTER TABLE a ADD COLUMN b TEXT NOT NULL DEFAULT 'drop; rename';", ""},
 		{next, "-- DROP\nALTER TABLE a ADD COLUMN b TEXT;", ""},
 		{next, "alter table a add b text not /* default */ null;", "default"},
+		{next, "ALTER TABLE a ADD COLUMN is_default INTEGER NOT NULL;", "default"},
 		{next, "alter table a add b text not null default null;", "default"},
 		{next, "CREATE INDEX i ON a(name); drop table a;", "DROP"},
 		{next, "ALTER TABLE a ReName TO b;", "RENAME"},
 		{"gateway/internal/state/schema/003.sql", table, "expected"},
 		{core, table + "\n", "checksum"},
 		{gateway, "", "missing"},
-		{next, table, "sha256sum"},
+		{"core/internal/team/schema/002.sql", table, "sha256sum"},
 	} {
 		repo := fstest.MapFS{}
-		for _, name := range []string{core, gateway} {
-			repo[name] = &fstest.MapFile{Data: []byte(table)}
+		var sums strings.Builder
+		add := func(name, sql string) {
+			repo[name] = &fstest.MapFile{Data: []byte(sql)}
+			fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256([]byte(sql)), name)
 		}
-		sums := fmt.Sprintf("%x  %s\n%x  %s\n", sha256.Sum256([]byte(table)), core, sha256.Sum256([]byte(table)), gateway)
-		if c.sql == "" {
-			delete(repo, c.file)
-		} else {
-			if repo[c.file] == nil && c.want != "sha256sum" {
-				sums += fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(c.sql)), c.file)
-			}
+		add(core, table)
+		add(gateway, table)
+		switch c.file {
+		case next:
+			add(next, c.sql)
+		case gateway:
+			delete(repo, gateway)
+		default:
 			repo[c.file] = &fstest.MapFile{Data: []byte(c.sql)}
 		}
-		repo[manifest] = &fstest.MapFile{Data: []byte(sums)}
+		repo[manifest] = &fstest.MapFile{Data: []byte(sums.String())}
 		err := checkSchemas(repo)
 		if (err == nil) != (c.want == "") || err != nil && !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s %q: got %v, want %q", c.file, c.sql, err, c.want)
