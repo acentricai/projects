@@ -25,8 +25,13 @@ var (
 	ErrProfileBusy        = errors.New("profile already in use")
 	ErrLogin              = errors.New("expected the original subscription login")
 	ErrClosed             = errors.New("provider closed")
-	ErrWorkerLost         = errors.New("native worker stopped unexpectedly")
-	ErrIsolation          = errors.New("unexpected native tool or execution profile")
-	ErrProtocol           = errors.New("invalid native response")
-	ErrModel              = errors.New("model unavailable")
+	// ErrWorkerLost alone does not invalidate other sessions. Only return
+	// ErrRuntimeLost when the shared runtime can no longer serve any
+	// session. It also matches ErrWorkerLost. Either may accompany
+	// ErrSessionLost, which requires reconciliation before continuing.
+	ErrWorkerLost  = errors.New("native worker stopped unexpectedly")
+	ErrRuntimeLost = fmt.Errorf("shared runtime lost: %w", ErrWorkerLost)
+	ErrIsolation   = errors.New("unexpected native tool or execution profile")
+	ErrProtocol    = errors.New("invalid native response")
+	ErrModel       = errors.New("model unavailable")
 )
