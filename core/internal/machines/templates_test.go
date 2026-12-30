@@ -264,3 +264,71 @@ func TestTemplateRecovery(t *testing.T) {
 		})
 	}
 }
+
+// A fresh reservation captures its setup and size immediately, but the
+// snapshot is selected later, after any in-flight clear finishes.
+type watchAllocation struct {
+	*templateProvider
+	from chan string
+}
+
+func (b watchAllocation) Allocate(_ context.Context, _ string, o boat.Options, _ time.Time) (string, error) {
+	b.from <- o.From
+	return "", link.ErrUnavailable
+}
+
+func TestAllocationWaitsForClear(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	b := new(templateProvider)
+	s := templateService(storetest.Open(t, events.Schema, Schema), b)
+	v := editDraft(t, s, 1, "update", "echo draft", "edit", nil)
+	editDraft(t, s, v.Revision, "build", "", "build", nil)
+	check(t, s.runTemplate(ctx, sampleProject))
+	var r record
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		m, err := s.Reserve(tx, Spec{Project: sampleProject})
+		if err != nil {
+			return err
+		}
+		if err := s.Provision(tx, m); err != nil {
+			return err
+		}
+		r, err = load(tx, m)
+		return err
+	}))
+	editDraft(t, s, readDraft(t, s).Revision, "clear", "", "clear", nil)
+	waiting, from := make(chan struct{}, 1), make(chan string, 1)
+	s.boat = watchAllocation{b, from}
+	s.handlers.Installer = &sandbox{t: t}
+	s.handlers.Template = func(tx *store.Tx, m id.Machine, p id.Project) (string, error) {
+		name, err := activeTemplate(tx, m, p)
+		if errors.Is(err, errClearing) {
+			waiting <- struct{}{}
+		}
+		return name, err
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); s.prepare(ctx, &r) }()
+	select {
+	case <-waiting:
+	case <-done:
+		t.Fatal("did not wait")
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	check(t, s.runTemplate(ctx, sampleProject))
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case snapshot := <-from:
+		if snapshot != "" {
+			t.Fatal("used a cleared template")
+		}
+	default:
+		t.Fatal("allocation did not resume")
+	}
+}
