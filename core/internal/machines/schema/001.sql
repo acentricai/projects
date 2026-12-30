@@ -17,6 +17,12 @@ CREATE TABLE machines (
     token TEXT UNIQUE,
     size TEXT NOT NULL DEFAULT '',
     version TEXT NOT NULL DEFAULT '',
+    -- Upgrade intent, distinct from setup failures and the installed version.
+    updating INTEGER NOT NULL DEFAULT 0 CHECK(updating=0 OR token IS NOT NULL AND update_target!=''),
+    update_target TEXT NOT NULL DEFAULT '',
+    update_attempts INTEGER NOT NULL DEFAULT 0,
+    update_after INTEGER NOT NULL DEFAULT 0,
+    update_issue TEXT NOT NULL DEFAULT '',
     started INTEGER NOT NULL DEFAULT 0,
     snapshot TEXT NOT NULL DEFAULT '',
     environment TEXT UNIQUE,
