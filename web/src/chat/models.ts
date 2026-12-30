@@ -60,6 +60,13 @@ export function reasoningOf(model: Model, assigned?: Choice) {
   return { levels, effort };
 }
 
+/** Whether the project may use the settings of a choice. What is not known yet counts as allowed, because Core checks it. */
+export function allows(model: Model, choice: Choice) {
+  if (choice.persistent) return model.persistent !== false;
+  if (choice.reasoning) return model.reasoning === null || model.reasoning.includes(choice.reasoning);
+  return !model.requires_reasoning;
+}
+
 export const choiceOf = ({ account, model }: Entry, effort: string | undefined): Choice => ({
   account: account.id,
   model: model.id,

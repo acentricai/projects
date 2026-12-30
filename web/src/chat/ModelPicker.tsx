@@ -5,7 +5,7 @@ import type { Choice, Model } from "../api/generated.ts";
 import { Button, ProviderMark, ScrollFade } from "../ui/index.ts";
 import { effortNames, providers, type ProviderId } from "../ui/providers.ts";
 import "./model-picker.css";
-import { choiceOf, needsControls, readControls, reasoningOf, type Entry, type useModels } from "./models.ts";
+import { allows, choiceOf, needsControls, readControls, reasoningOf, type Entry, type useModels } from "./models.ts";
 
 type Edit = { key: string; effort?: string };
 
@@ -150,8 +150,10 @@ function ModelMenu({
   controls: Record<string, Model | null>;
   loadControls: (entry: Entry) => void;
 }) {
+  // A setting that is not allowed any more has to be picked again, also on the same model.
+  const current = selected && choice && allows(controls[selected.key] ?? selected.model, choice) ? selected : undefined;
   function choose(entry: Entry) {
-    if (entry.key !== selected?.key) onChange({ key: entry.key });
+    if (entry !== current) onChange({ key: entry.key });
     show(false);
   }
   const [query, search] = useState("");
@@ -285,7 +287,7 @@ function ModelMenu({
                         id={optionId(m)}
                         role="option"
                         tabIndex={-1}
-                        aria-selected={m === selected}
+                        aria-selected={m === current}
                         aria-label={m.name}
                         data-highlighted={m === active || undefined}
                         className="composer-model-option"
@@ -306,7 +308,7 @@ function ModelMenu({
                         <Mark provider={m.account.provider} />
                         <span className="model-label">{m.name}</span>
                         <span className="model-trailing flex">
-                          {selected === m && <Check />}
+                          {m === current && <Check />}
                         </span>
                       </button>
                     ))}
@@ -434,11 +436,9 @@ export function ModelPicker(props: Props) {
     const { effort } = reasoningOf(controls[entry.key] ?? entry.model, entry.key === selected?.key ? choice : undefined);
     props.onChange(choiceOf(entry, edit.effort ?? effort));
   }
-  const config =
-    selected && reasoningOf(controls[selected.key] ?? selected.model, choice);
-  const effort = config?.effort
-    ? (effortNames[config.effort] ?? config.effort)
-    : undefined;
+  const model = selected && (controls[selected.key] ?? selected.model);
+  const level = model && choice && allows(model, choice) ? reasoningOf(model, choice).effort : undefined;
+  const effort = level && (effortNames[level] ?? level);
   const name = selected?.name ?? (loading ? "Loading models…" : "Choose model");
   return (
     <Popover.Root

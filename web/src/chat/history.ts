@@ -3,7 +3,16 @@ import type { Conversation, Member, Message } from "../api/generated.ts";
 import type { Query } from "../api/live.ts";
 
 /** What is on screen: every message read so far, and the member at the same moment. */
-export type Thread = { member: Member; messages: Message[]; older: boolean };
+export type Thread = {
+  member: Member;
+  messages: Message[];
+  older: boolean;
+  /**
+   * The newest unread message that is among these, to report once the person sees
+   * it. 0 if there is none. member.unread can already be about a later message.
+   */
+  unread: number;
+};
 
 export type Read = (cursor: { before?: number; after?: number }, signal?: AbortSignal) => Promise<Conversation>;
 
@@ -15,6 +24,9 @@ export class History {
   // Everything up to here was read. Our own message can be ahead of it, with a
   // reply in between that this tab has not seen yet.
   #end = 0;
+  #unread = 0;
+  // Up to here, messages were reported as read, or a report is on its way.
+  #reported = 0;
 
   constructor(read: Read) {
     this.#read = read;
@@ -22,13 +34,17 @@ export class History {
 
   /** Reads what is new, or the latest messages the first time. */
   async load(signal?: AbortSignal): Promise<Thread> {
+    const reported = this.#reported;
     for (;;) {
       const after = this.#end || undefined;
       const page = await this.#read({ after }, signal);
       if (!after) this.#older = page.more;
       this.#end = page.messages.at(-1)?.number ?? this.#end;
       this.#add(page.messages);
-      if (!after || !page.more) return this.#thread(page.member);
+      if (after && page.more) continue;
+      // What was on its way when this began may have arrived since.
+      this.#unread = page.member.unread > reported ? page.member.unread : 0;
+      return this.#thread(page.member);
     }
   }
 
@@ -44,8 +60,22 @@ export class History {
     return this.#thread(member);
   }
 
+  /** Says whether to report this message as read. Each one is reported once. */
+  report(number: number) {
+    if (number <= this.#reported) return false;
+    this.#reported = number;
+    return true;
+  }
+
+  /** The report failed, but may have arrived. Only what Core still calls unread in a later load is reported again. */
+  reportFailed(number: number) {
+    if (this.#reported === number) this.#reported = 0;
+    this.#unread = 0;
+  }
+
   #thread(member: Member): Thread {
-    return { member, messages: this.#messages, older: this.#older };
+    const unread = this.#unread > this.#reported ? this.#unread : 0;
+    return { member, messages: this.#messages, older: this.#older, unread };
   }
 
   #add(messages: Message[]) {

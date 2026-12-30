@@ -263,6 +263,66 @@ test("marks a message as read only when the person can see it", async () => {
   assert.equal(await dots(other).count(), 0);
 });
 
+test("does not report a message that is not on screen yet", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const member = chat.add("pr-one", "Night shift");
+  chat.write(member, "Hello");
+  chat.set(member, { stop: { reason: "paused", resume: true } });
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  await said(p, "You").waitFor();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await p.route("**/messages?after=*", async (route) => (await held, route.continue()));
+  const reply = chat.reply(member, "Not shown yet");
+  await button(p, "Resume").click(); // The answer already counts the reply as unread.
+  await p.getByText("Member paused.").waitFor({ state: "detached" });
+  await dots(p).waitFor();
+  await p.waitForTimeout(500);
+  assert.deepEqual(chat.reads, []);
+  release();
+  await p.getByText("Not shown yet").waitFor();
+  await dots(p).waitFor({ state: "detached" });
+  assert.deepEqual(chat.reads, [{ member: member.id, number: reply.number }]);
+});
+
+test("does not repeat a read mark whose answer was lost", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const manager = chat.manager();
+  const p = await paired(fake);
+  await p.getByText("Start your work in Default").waitFor();
+  await p.route("**/read", async (route) => (await route.fetch(), route.abort()), { times: 1 });
+  chat.reply(manager, "Done");
+  await said(p, "Manager").waitFor();
+  fake.silent = true; // Nothing says that the mark arrived.
+  const again = await p.waitForRequest((request) => /messages\?after=/.test(request.url()), { timeout: 8000 });
+  await again.response();
+  await p.waitForTimeout(500);
+  assert.equal(chat.reads.length, 1);
+});
+
+test("offers the level that is still allowed, on the same model", async () => {
+  const { fake, chat } = await two();
+  chat.accounts.length = 1;
+  chat.models.set("a-codex", [fakeModel("gpt-6.3-astra", "GPT-6.3-Astra", { reasoning: ["low"] })]);
+  const p = await paired(fake);
+  await p.getByRole("button", { name: "Model, GPT-6.3 Astra", exact: true }).waitFor(); // Without a level.
+  await field(p).fill("Go on");
+  await field(p).press("Enter");
+  await p.getByText("Choose an available model to send a message.").first().waitFor();
+  assert.equal(chat.sent.length, 0);
+  await option(p, "GPT-6.3 Astra").click();
+  await model(p, "GPT-6.3 Astra, Low").waitFor();
+  await field(p).press("Enter");
+  await said(p, "Manager").waitFor();
+  const choice = { account: "a-codex", model: "gpt-6.3-astra" };
+  assert.deepEqual((chat.sent[0]!.body as { change: unknown }).change, {
+    before: { ...choice, reasoning: "high" },
+    next: { ...choice, reasoning: "low" },
+  });
+});
+
 test("loads earlier messages without moving, and catches up over several pages", async () => {
   const { fake, chat } = await two();
   chat.auto = false;

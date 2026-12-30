@@ -13,7 +13,7 @@ import { Conversation } from "./Conversation.tsx";
 import type { Mailbox, Thread } from "./history.ts";
 import { memberList } from "./members.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { sameChoice, useModels } from "./models.ts";
+import { allows, sameChoice, useModels } from "./models.ts";
 import type { ChatRoute } from "./Sidebar.tsx";
 import { useDraft, useMailbox } from "./state.tsx";
 
@@ -125,7 +125,7 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
 
   async function send(content: string) {
     if (disabled) return;
-    if (!selected || !choice) {
+    if (!selected || !choice || !allows(selected.model, choice)) {
       showPicker(true);
       notify("Choose an available model to send a message.", true);
       return;
@@ -211,11 +211,19 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
     }
   }
 
+  /** Reports a message as read. Core hears it again only if it still calls the message unread. */
   async function read(number: number) {
-    await call("PUT /v1/projects/{project}/members/{member}/read", { params, body: { number } });
-    const seen = (member: Member) => (member.unread <= number ? { ...member, unread: 0 } : member);
-    if (mailbox) live.edit(mailbox.query, (last) => last && { ...last, member: seen(last.member) });
-    live.edit(memberList(project.id), (all) => all?.map((member) => (member.id === params.member ? seen(member) : member)));
+    if (!mailbox?.history.report(number)) return;
+    try {
+      await call("PUT /v1/projects/{project}/members/{member}/read", { params, body: { number } });
+      const seen = (member: Member) => (member.unread <= number ? { ...member, unread: 0 } : member);
+      live.edit(memberList(project.id), (all) => all?.map((member) => (member.id === params.member ? seen(member) : member)));
+    } catch {
+      setTimeout(() => {
+        mailbox.history.reportFailed(number);
+        live.edit(mailbox.query, (last) => last && { ...last, unread: 0 }); // This also reads again.
+      }, 5000);
+    }
   }
 
   return (
@@ -225,7 +233,7 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
           project={project.id}
           thread={thread}
           lastSent={lastSent}
-          read={read}
+          read={(number) => void read(number)}
           waiting={thread.member.busy && !status && !offline}
           earlier={thread.older ? earlier : undefined}
           loadingOlder={loadingOlder}

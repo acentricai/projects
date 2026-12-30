@@ -102,7 +102,7 @@ const Message = memo(function Message({
 
 export function Conversation({
   project,
-  thread: { member, messages },
+  thread: { member, messages, unread },
   lastSent,
   read,
   waiting,
@@ -113,7 +113,7 @@ export function Conversation({
   thread: Thread;
   /** The number of the last message sent from this screen. */
   lastSent: number;
-  read: (number: number) => Promise<void>;
+  read: (number: number) => void;
   waiting: boolean;
   earlier?: () => void;
   loadingOlder: boolean;
@@ -121,7 +121,7 @@ export function Conversation({
   const column = useRef<HTMLDivElement>(null);
   const last = messages.at(-1)!;
   const { handlers, follow } = useFollow(column, last.number);
-  useRead(column, member.unread, read);
+  useRead(column, unread, read);
   const anchor = useRef<{ first: number; height: number; top: number } | null>(
     null,
   );
