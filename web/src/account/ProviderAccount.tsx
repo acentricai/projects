@@ -23,6 +23,7 @@ const refusals = {
   busy: "An agent is using this account. Try again later.",
   conflict: "Couldn’t sign out of this account. Try again.",
 };
+const removal = { ...refusals, conflict: "Sign out of this account before you remove it." };
 
 /** One account. Open, it has a name, compaction, and the ways to sign out, connect again or remove it. */
 export function ProviderAccount({ account: a, round, canConnect, connect }: Props) {
@@ -81,7 +82,7 @@ export function ProviderAccount({ account: a, round, canConnect, connect }: Prop
     const done = await run(async () => {
       await call("DELETE /v1/accounts/{account}", { params });
       show();
-    }, refusals);
+    }, removal);
     if (done) notify("Account removed");
   }
 
