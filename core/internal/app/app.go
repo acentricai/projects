@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
 	handlers "github.com/acentricai/projects/core/internal/api"
+	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/commands"
 	"github.com/acentricai/projects/core/internal/commands/bash"
 	"github.com/acentricai/projects/core/internal/events"
@@ -50,7 +51,7 @@ type Config struct {
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
 	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
-		team.Schema, loop.Schema, messages.Schema)
+		team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	if err != nil {
 		return err
 	}
@@ -100,8 +101,13 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
-	mail := messages.New(log, engine)
-	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
+	mail, err := messages.Open(ctx, db, log, engine, c.State)
+	if err != nil {
+		return err
+	}
+	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Messages: mail,
+		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
+	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post}
 	callbacks := commands.Handlers{
 		// Setup already belongs to a project, even before a member can use it.
 		Environment: git.CommandEnvironment(func(tx *store.Tx, m id.Machine) (bool, error) {
@@ -123,7 +129,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := tools.RegisterEvents(registry, callers, log); err != nil {
 		return err
 	}
-	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
+	if err := tools.RegisterMessages(registry, callers, post); err != nil {
 		return err
 	}
 	if err := tools.RegisterTemplates(registry, callers); err != nil {
@@ -147,8 +153,10 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
 		handlers.ProjectGrants(db, ac, group, engine),
+		handlers.Owner(db, group),
 		handlers.Setup(db, ac, ms),
-		handlers.Messages(db, log, engine, mail),
+		handlers.Messages(db, log, engine, post),
+		handlers.Attachments(mail),
 		handlers.Transcript(db, engine),
 	)
 	if err != nil {
@@ -218,6 +226,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
 		func() error { return jobs.Run(ctx, callbacks) },
 		func() error { return engine.Run(ctx, native) },
+		func() error { return mail.Run(ctx) },
 		func() error { return server.Serve(ctx, client, operator) },
 	}
 	if inbound != nil {
