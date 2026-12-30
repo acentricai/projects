@@ -93,6 +93,14 @@ func TestMachineLifecycleOperator(t *testing.T) {
 	if got := request("GET", a+"/network", "", "", 200); got != n || !strings.Contains(got, ".project.internal") {
 		t.Fatal(got)
 	}
+	host.SetOnline(true)
+	lease, err := ms.Acquire(t.Context(), attached)
+	check(t, err)
+	if got := request("PUT", a+"/network", "", `{"network_id":"manual"}`, 200); got != n {
+		t.Fatal("membership changed on replay")
+	}
+	request("PUT", a+"/network", "", `{"network_id":"other"}`, 409)
+	lease.Release()
 	request("DELETE", c, "", "", 409)
 	request("DELETE", a, "", "", 204)
 	request("DELETE", a, "", "", 204)
