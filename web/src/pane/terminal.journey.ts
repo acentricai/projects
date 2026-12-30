@@ -186,7 +186,8 @@ test("a sleeping Machine can take longer than 30s to open; a gone shell closes i
   await p.clock.fastForward(31_000);
   await p.getByText("Connecting…").waitFor();
   await shot(p, "terminal-sleeping");
-  await waiting.disconnect("unavailable");
+  await waiting.disconnect("busy");
+  await p.getByText("The machine is starting. Try again shortly.").waitFor();
   await button(p, "Reconnect").click();
   const timedOut = await opened(1);
   await p.clock.fastForward(91_000);

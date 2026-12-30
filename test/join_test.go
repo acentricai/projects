@@ -21,6 +21,7 @@ import (
 type lab struct {
 	dir, address string
 	core, host   *exec.Cmd
+	shell        string // Of the Host. It sets HOME for a test that writes there.
 	operator     *http.Client
 }
 
@@ -91,6 +92,9 @@ func (l *lab) install(t *testing.T) api.HostRegistered {
 	check(t, l.request(t, "POST", "/hosts", "registration", json.RawMessage(data), &host))
 	daemon := exec.Command(binary, "run", "-state", state)
 	daemon.Env = []string{"SHELL=/bin/false"} // do not source the developer's startup files
+	if l.shell != "" {
+		daemon.Env = []string{"SHELL=" + l.shell}
+	}
 	check(t, daemon.Start())
 	l.host = daemon
 	t.Cleanup(func() {

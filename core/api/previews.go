@@ -10,8 +10,8 @@ import "github.com/acentricai/projects/core/internal/id"
 // After the answer 101, the connection carries the bytes of one new connection to
 // that port. It ends when the Manager gets another Machine.
 //
-// Both answer "busy" while the project is being set up, "offline" if the Machine
-// cannot be reached, "unavailable" if nothing listens on the port, and the second
+// Both answer "busy" while the project is being set up or the Machine restarts,
+// "offline" if the Machine cannot be used, also because its setup failed, "unavailable" if nothing listens on the port, and the second
 // "conflict" if the Manager has another Machine by now.
 var previewRoutes = []Route{
 	{Method: "POST", Path: "/v1/projects/{project}/manager/previews", For: Front, Request: CheckPreview{}, Response: Preview{}},

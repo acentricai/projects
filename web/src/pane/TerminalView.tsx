@@ -37,6 +37,7 @@ const hints = {
   connecting: "Connecting…",
   detached: "Terminal attached elsewhere.",
   disconnected: "Terminal disconnected.",
+  busy: "The machine is starting. Try again shortly.",
 };
 
 function Session({
@@ -113,7 +114,7 @@ function Session({
       ready = false;
       clearTimeout(timer);
       if (reason === "exited" || reason === "gone") exited();
-      else setStatus(reason === "detached" ? "detached" : "disconnected");
+      else setStatus(reason === "detached" || reason === "busy" ? reason : "disconnected");
     }
     // Wait for layout before opening the PTY. React may immediately dispose a mount.
     const observer = new ResizeObserver(() => {

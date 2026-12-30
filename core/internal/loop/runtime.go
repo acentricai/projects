@@ -23,6 +23,7 @@ func (s *Service) Run(ctx context.Context, t Tools) error {
 	s.tools = t
 	var work sync.WaitGroup
 	defer work.Wait()
+	work.Go(func() { s.writeArchives(ctx) })
 	done := make(chan id.Agent)
 	timer := time.NewTimer(time.Hour)
 	defer timer.Stop()

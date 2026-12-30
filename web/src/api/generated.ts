@@ -358,6 +358,8 @@ export interface Entry {
   event: unknown;
   /** The inputs that a user or steer message was made of. */
   origins?: unknown;
+  /** After this event the provider summarized what came before. */
+  compaction?: boolean;
 }
 
 /** Error is the body of every response that is not a success. */
@@ -977,7 +979,7 @@ export interface Terminal {
 }
 
 /** TerminalEnd says why the connection to a terminal was closed. */
-export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "unavailable" | "invalid";
+export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "busy" | "unavailable" | "invalid";
 
 export interface TerminalMessage {
   type: TerminalMessageType;
