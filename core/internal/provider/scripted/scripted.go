@@ -417,6 +417,10 @@ func (t *Turn) Finish(text string) {
 func (t *Turn) Lose(state provider.NativeRunState, text string) {
 	t.step(func(p *play) error {
 		p.report.NativeState = state
+		if state == provider.NativeRunUnknown {
+			// A missing native transcript cannot identify a run or prove rollback safe.
+			p.report = provider.RecoveryReport{NativeState: state, ItemsPartial: true}
+		}
 		if state == provider.NativeRunCompleted {
 			p.report.Items = append(p.report.Items, provider.AssistantMessage{Text: text})
 			p.report.CanAdopt, p.report.EvidenceID = true, "evidence-"+p.run
