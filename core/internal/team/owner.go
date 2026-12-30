@@ -18,6 +18,8 @@ var ErrStale = problem.Conflict.Errorf("this was changed meanwhile")
 type Profile struct {
 	Name     string // Empty until setup is finished.
 	Timezone string // Never empty.
+	Gradient int
+	Avatar   string // Picture version, or empty for a gradient.
 	Revision int64
 }
 
@@ -25,10 +27,11 @@ type Profile struct {
 type EditProfile struct {
 	Revision       int64 // The one that the owner saw.
 	Name, Timezone *string
+	Avatar         *Avatar
 }
 
 func GetOwner(tx *store.Tx) (p Profile, err error) {
-	err = tx.QueryRow(`SELECT name, timezone, revision FROM owner`).Scan(&p.Name, &p.Timezone, &p.Revision)
+	err = tx.QueryRow(`SELECT name, timezone, gradient, avatar, revision FROM owner`).Scan(&p.Name, &p.Timezone, &p.Gradient, &p.Avatar, &p.Revision)
 	return p, err
 }
 
@@ -53,11 +56,19 @@ func (s *Service) EditOwner(tx *store.Tx, e EditProfile) (Profile, error) {
 			return Profile{}, err
 		}
 	}
+	if e.Avatar != nil {
+		p.Gradient, p.Avatar = e.Avatar.Gradient, e.Avatar.Version
+	}
 	if p == old {
 		return old, nil
 	}
 	p.Revision++
-	if _, err := tx.Exec(`UPDATE owner SET name=?, timezone=?, revision=?`, p.Name, p.Timezone, p.Revision); err != nil {
+	var picture []byte
+	if e.Avatar != nil {
+		picture = e.Avatar.PNG
+	}
+	if _, err := tx.Exec(`UPDATE owner SET name=?, timezone=?, revision=?, gradient=?, avatar=?, picture=iif(?,?,picture)`,
+		p.Name, p.Timezone, p.Revision, p.Gradient, p.Avatar, e.Avatar != nil, picture); err != nil {
 		return Profile{}, err
 	}
 	return p, s.log.Touch(tx, events.Owner, "owner")
