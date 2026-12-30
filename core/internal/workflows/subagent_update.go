@@ -6,6 +6,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
@@ -55,6 +56,11 @@ func (d Delegation) UpdateChild(ctx context.Context, ref string, o ChildOptions)
 		if plan.next != nil {
 			if current != child {
 				return team.ErrChanged
+			}
+			if open, err := loop.Unsettled(tx, plan.changed()); err != nil {
+				return err
+			} else if open {
+				return problem.Busy.Errorf("it is not known yet how the last turn ended, try again when that is settled")
 			}
 			if err := d.Mail.move(tx, parent.Member, plan); err != nil {
 				return err

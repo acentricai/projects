@@ -198,3 +198,37 @@ func TestSubagentNameRace(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestUpdateSubagentUncertain(t *testing.T) {
+	d := newDesk(t)
+	del := d.delegate()
+	check(t, d.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state)
+ VALUES(?,?,'s','scripted',?,'both','',0,'uncertain')`, "r-"+d.a.Agent, d.a.Agent, d.one)
+		return err
+	}))
+	for _, opts := range []ChildOptions{
+		{Name: new("renamed"), Model: "old"},
+		{Name: new("renamed"), Reasoning: func(c accounts.Choice) accounts.Choice { c.Persistent = true; return c }},
+	} {
+		_, err := del.UpdateChild(t.Context(), string(d.a.Agent), opts)
+		want(t, err, problem.Busy)
+	}
+	check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
+		a, err := team.Find(tx, d.a.Agent)
+		if err != nil {
+			return err
+		}
+		choice, _, _, err := team.Assignment(tx, a.Agent)
+		if err != nil {
+			return err
+		}
+		if a.Name != d.a.Name || choice != (accounts.Choice{Account: d.one, Model: "both"}) {
+			t.Fatal("partial update", a.Name, choice)
+		}
+		return nil
+	}))
+	// The uncertainty belongs only to a, not the whole family.
+	_, err := del.UpdateChild(t.Context(), string(d.b.Agent), ChildOptions{Model: "both"})
+	check(t, err)
+}
