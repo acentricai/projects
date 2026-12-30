@@ -85,7 +85,8 @@ func TestEarlyClientDoesNotWait(t *testing.T) {
 					_, err = conn.Write([]byte{HostProtocol})
 				}
 				if err == nil {
-					_, err = io.ReadFull(conn, make([]byte, 32+12)) // The selector and a Yamux header.
+					// Wait for the request, not just SYN: otherwise refusal can race Write.
+					_, err = io.ReadFull(conn, make([]byte, 32+12+12+len("request")))
 				}
 				if err == nil {
 					_, err = conn.Write(test.decision)
