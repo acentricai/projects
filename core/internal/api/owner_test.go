@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
@@ -24,7 +25,7 @@ func TestOwner(t *testing.T) {
 	db := storetest.Open(t, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, team.Schema)
 	log := events.New()
 	group := team.New(log)
-	ac := accounts.New(db, log, nil)
+	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
 	mux := http.NewServeMux()
 	for _, group := range []Handlers{Owner(db, group), Setup(db, ac, machines.New(db, log, commandRegistry{&linktest.Machine{}}))} {
@@ -91,15 +92,18 @@ func TestOwner(t *testing.T) {
 	expect(name, "Europe/Berlin", 2)
 
 	// A new project starts with the owner's timezone and keeps it.
+	account, err := ac.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
+	check(t, err)
 	var project id.Project
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
-		m := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: "a", Model: "m"}}
+		m := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: account.ID, Model: "m"}}
 		who, err := group.CreateProject(tx, team.NewProject{Name: "One", Manager: m})
 		project = who.Project
 		return err
 	}))
 
-	for _, bad := range []string{`"name":""`, `"name":"  "`, `"name":"a\nb"`, `"name":"` + strings.Repeat("ä", 101) + `"`, `"timezone":"Mars/Base"`,
+	for _, bad := range []string{`"name":""`, `"name":"  "`, `"name":"a\nb"`, `"name":"` + strings.Repeat("ä", 101) + `"`, `"name":"\u200b"`, `"name":"A\u202eB"`, `"timezone":"Europe` + strings.Repeat("/", 100) + `Berlin"`,
+		`"timezone":"Mars/Base"`,
 		`"timezone":"Local"`, `"timezone":"../UTC"`, `"avatar":{"gradient":1}`, `"name":"Changed","timezone":"Mars/Base"`} {
 		var e api.Error
 		if s := call("PATCH", "/v1/owner", `{"revision":2,`+bad+`}`, &e); s != 400 || e.Code != api.CodeInvalid {

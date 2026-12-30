@@ -44,8 +44,8 @@ func (s *Service) EditOwner(tx *store.Tx, e EditProfile) (Profile, error) {
 	p := old
 	if e.Name != nil {
 		p.Name = strings.TrimSpace(*e.Name)
-		if p.Name == "" || !utf8.ValidString(p.Name) || utf8.RuneCountInString(p.Name) > 100 || strings.ContainsFunc(p.Name, unicode.IsControl) {
-			return Profile{}, problem.Invalid.Errorf("the owner needs a name of 1 to 100 characters")
+		if p.Name == "" || !utf8.ValidString(p.Name) || utf8.RuneCountInString(p.Name) > 100 || strings.ContainsFunc(p.Name, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return Profile{}, problem.Invalid.Errorf("the owner needs a name of 1 to 100 printable characters")
 		}
 	}
 	if e.Timezone != nil {
@@ -67,6 +67,9 @@ func (s *Service) EditOwner(tx *store.Tx, e EditProfile) (Profile, error) {
 func timezone(name string) (string, error) {
 	if name == "" {
 		return "UTC", nil
+	}
+	if len(name) > 100 {
+		return "", problem.Invalid.Errorf("the name of a timezone has up to 100 bytes")
 	}
 	if zone, err := time.LoadLocation(name); err != nil || zone == time.Local {
 		return "", problem.Invalid.Errorf("unknown timezone %q", name)
