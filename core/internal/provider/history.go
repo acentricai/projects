@@ -47,7 +47,6 @@ type Handoff = plan.Handoff
 // HistoryAnchor identifies a verified prefix of the application event log.
 // A zero anchor means the adapter cannot safely infer the missing suffix.
 type HistoryAnchor = plan.Anchor
-type HandoffReport = plan.Report
 type HandoffFormat = plan.Format
 
 const (

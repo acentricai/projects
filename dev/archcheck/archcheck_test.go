@@ -15,6 +15,13 @@ func TestRepository(t *testing.T) {
 	for _, p := range problems {
 		t.Error(p)
 	}
+	unused, err := Unused("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range unused {
+		t.Errorf("remove it from the table in modules.go: %s", p)
+	}
 	for name := range modules {
 		if _, err := os.Stat(filepath.Join("../../core/internal", name)); err != nil {
 			t.Error("a module of the table does not exist:", err)

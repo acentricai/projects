@@ -4,34 +4,18 @@ package daemon
 
 import (
 	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-
-	machines "github.com/acentricai/projects/internal/link"
 )
 
 // DefaultCommandRetention is how long a new daemon keeps a finished command.
 const DefaultCommandRetention = 7 * 24 * time.Hour
 
-// The first sweep waits so the application can set its own retention and a
+// The first sweep waits so that a
 // short-lived daemon removes nothing. Tests shorten both.
 var sweepDelay, sweepInterval = time.Minute, time.Hour
-
-// SetCommandRetention sets how long the daemon keeps a finished command's
-// record, output and files, counted from when it finished. Zero keeps them
-// until ForgetCommand. Running commands are never removed. The daemon removes
-// expired commands a minute after it opens and then hourly, so set this
-// right after opening.
-func (d *Daemon) SetCommandRetention(keep time.Duration) error {
-	if keep < 0 {
-		return fmt.Errorf("%w: negative command retention", machines.ErrInvalid)
-	}
-	d.keep.Store(int64(keep))
-	return nil
-}
 
 func (d *Daemon) sweep(delay, interval time.Duration) {
 	defer close(d.swept)

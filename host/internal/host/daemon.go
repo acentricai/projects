@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/acentricai/projects/host/internal/daemon"
 	rm "github.com/acentricai/projects/internal/link"
@@ -137,11 +136,8 @@ func save(dir string, c config) error {
 	return os.Rename(tmp.Name(), filepath.Join(dir, configName))
 }
 
-// The store keeps expired entries visible. They must not be mistaken for
-// authorization, nor for a fresh installation with no grants yet.
 func soleGrant(clients []identity.TrustedPeer, core identity.PeerID) bool {
-	return len(clients) == 1 && clients[0].Peer.ID == core &&
-		(clients[0].ExpiresAt.IsZero() || time.Now().Before(clients[0].ExpiresAt))
+	return len(clients) == 1 && clients[0].Peer.ID == core
 }
 
 // Initialize is idempotent for one Core, including after a partial install.

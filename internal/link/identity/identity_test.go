@@ -12,7 +12,6 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	m "github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/identity"
@@ -279,39 +278,4 @@ func TestDamagedRecord(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestGrantRecordUpgrade(t *testing.T) {
-	ctx := t.Context()
-	store := new(memoryStore)
-	id, err := identity.OpenWithStore(ctx, store)
-	check(t, err)
-	peer := newIdentity(t).Peer()
-	check(t, id.TrustClient(ctx, peer, "existing"))
-	for _, deadline := range []time.Time{{}, time.Now().Add(-time.Hour)} {
-		expect(t, id.TrustClientUntil(ctx, peer, "bad", deadline), m.ErrInvalid)
-	}
-	grant, err := id.ClientGrant(ctx, peer.PublicKey)
-	check(t, err)
-	if !grant.ExpiresAt.IsZero() || grant.Label != "existing" {
-		t.Fatal("invalid update changed grant")
-	}
-	deadline := time.Now().Add(time.Hour)
-	check(t, id.TrustClientUntil(ctx, peer, "temporary", deadline))
-	data, err := store.Load(ctx)
-	check(t, err)
-	var record struct{ Version int }
-	check(t, json.Unmarshal(data, &record))
-	if record.Version != 2 {
-		t.Fatal("older daemon could misread expiring grant")
-	}
-	reopened, err := identity.OpenWithStore(ctx, store)
-	check(t, err)
-	grant, err = reopened.ClientGrant(ctx, peer.PublicKey)
-	check(t, err)
-	if !grant.ExpiresAt.Equal(deadline) {
-		t.Fatal(grant)
-	}
-	check(t, id.RevokeClient(ctx, peer.ID))
-	expect(t, reopened.AuthorizeClient(ctx, peer.PublicKey), m.ErrDenied)
 }

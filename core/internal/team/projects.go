@@ -68,13 +68,6 @@ func Projects(tx *store.Tx) ([]Project, error) {
 	return all, rows.Err()
 }
 
-// MachineAssigned says whether a member works on this Machine. An archived member
-// keeps its Machine.
-func MachineAssigned(tx *store.Tx, m id.Machine) (assigned bool, err error) {
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM members WHERE machine=?)`, m).Scan(&assigned)
-	return assigned, err
-}
-
 // A blank timezone takes the owner's current setting. Once stored the
 // project does not follow later changes to the owner's profile.
 func projectZone(tx *store.Tx, name string) (string, error) {

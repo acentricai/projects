@@ -167,17 +167,17 @@ A module gets what it **calls** when it is constructed, and the functions that c
 | `events` | Project journal and the change numbers for screens | `journal`, `work`, `outages`, `changes` | store |
 | `provider` + `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in | Native checkpoint and profile files | – |
 | `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. | `accounts`, `sessions`, `usage` | store, events, provider |
-| `hosts` | Enrolled Hosts, their keys, live sessions, packages, install links | `hosts`, `install_links` | store, events, link |
+| `hosts` | Enrolled Hosts, their keys, live sessions, packages, install links | `hosts`, `install_links` | store, link |
 | `machines` + `boat` | Reserving, setting up, waking and removing Machines; reservations, Boat credentials, templates | `machines`, `machine_defaults`, `templates` | store, events, link, hosts |
-| `commands` + `bash` | Running a command at most once and delivering its result | `commands` | store, events, link, hosts, machines |
+| `commands` + `bash` | Running a command at most once and delivering its result | `commands` | store, link, machines |
 | `team` | Who exists and what they may do: owner, projects (including future sandbox size and setup), members, subagents, assignments, grants, archive | `owner`, `projects`, `members`, `agents`, `grants` | store, events, accounts |
 | `loop` | An agent's inputs, turns, waits and transcript | `loops`, `inputs`, `turns`, `transcript`, `waits`, `repairs`, `boundaries` | store, events, team, accounts, provider |
 | `messages` | Conversations, attachments, read marks | `messages`, `attachments`, `deliveries`, `reads` | store, events, link, team, loop, machines |
 | `resources` | External tools and who may use them | `resources`, `resource_grants`, `revocations` | store, events, team |
-| `network` | Private networking between Machines | `exposures` | store, events, link, team, machines, commands |
+| `network` | Private networking between Machines | `exposures` | store, link, machines, commands |
 | `automations` | Timers, schedules, event triggers, webhooks | `automations`, `triggers`, `firings` | store, events, team, messages, commands |
 | `github` | GitHub connections and tokens for commands | `github` | store, events |
-| `workflows` | Operations that change several modules together | nothing | all of the above except `provider` |
+| `workflows` | Operations that change several modules together | nothing | all of the above except `provider` and `github` |
 | `tools`, `api` | What an agent can do, and what the owner can do. They translate and call. | nothing | modules, `workflows` |
 | `app` | Builds and starts everything | nothing | all |
 

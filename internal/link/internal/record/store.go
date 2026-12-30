@@ -32,11 +32,6 @@ func Open(stateDir, name string) (Store, error) {
 	return Store{dir: dir}, nil
 }
 
-// Read loads a record without creating its directory.
-func Read(ctx context.Context, stateDir, name string) ([]byte, error) {
-	return Store{dir: filepath.Join(stateDir, name)}.Load(ctx)
-}
-
 func (s Store) checkDir() error {
 	fi, err := os.Lstat(s.dir)
 	if err != nil {
