@@ -1,0 +1,36 @@
+.project-chat {
+  display: flex;
+  flex-direction: column;
+  height: calc(100% - var(--toolbar));
+  overflow: hidden;
+}
+.project-chat-welcome {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: safe center;
+  gap: 32px;
+  /* Balance the toolbar above and the bottom composer below. */
+  padding: clamp(0px, 30dvh - 110px, 104px) 20px 0;
+  text-align: center;
+  overflow: auto;
+}
+.project-chat-welcome h1 {
+  font:
+    400 30px/1.2 "Hedvig Letters Serif Variable",
+    Georgia,
+    serif;
+  margin: 0;
+  max-width: min(100%, 680px);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+@media (width < 768px), (height < 500px) {
+  .project-chat-welcome {
+    gap: 24px;
+  }
+  .project-chat-welcome h1 {
+    font-size: 26px;
+  }
+}

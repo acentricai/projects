@@ -97,17 +97,9 @@ func (g Grants) check(c Choice) (Choice, *ModelGrant, error) {
 
 // resolve compares a choice with what the provider offers now.
 func (g *ModelGrant) resolve(ctx context.Context, p provider.Provider, c Choice) (Choice, error) {
-	rows, err := p.Models(ctx)
+	m, err := g.model(ctx, p, c.Model, false)
 	if err != nil {
 		return c, err
-	}
-	i := slices.IndexFunc(rows, func(m provider.Model) bool { return modelID(m) == c.Model })
-	if i < 0 {
-		return c, provider.ErrModel
-	}
-	m := g.filter(rows[i], c.Model)
-	if !m.usable() {
-		return c, provider.ErrUnsupported
 	}
 	if !c.Persistent && c.Reasoning == "" && len(g.DisabledReasoning) > 0 {
 		if m.RequiresReasoning {

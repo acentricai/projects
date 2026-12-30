@@ -67,6 +67,9 @@ func (s *Service) publish(tx *store.Tx, k id.Account, v Observation) error {
 	}
 	s.mu.Lock()
 	s.observed[k] = v
+	if v.State == "signed_out" || v.State == "identity_mismatch" {
+		delete(s.catalogs, k)
+	}
 	s.mu.Unlock()
 	return s.log.Touch(tx, events.Account, string(k))
 }
@@ -113,6 +116,7 @@ func (s *Service) reserve(k id.Account) error {
 		return ErrBusy
 	}
 	s.exclusive[k] = true
+	delete(s.catalogs, k)
 	s.ops.Add(1)
 	delete(s.live, k)
 	s.mu.Unlock()

@@ -16,6 +16,7 @@ import (
 // Handlers run in the transaction changing the Machine, except Commands
 // and Installer which perform the external work between checkpoints.
 type Handlers struct {
+	Templates       TemplateHandlers
 	Prepare         func(*store.Tx, id.Machine) error
 	Finished        func(*store.Tx, id.Machine) error
 	Failed          func(*store.Tx, id.Machine, string) error
@@ -29,6 +30,9 @@ type Handlers struct {
 // Start restores durable leases before command reconciliation can release
 // any of them. Neither recovery nor starting Core requires a working provider.
 func (s *Service) Start(ctx context.Context, h Handlers) error {
+	if h.Template == nil {
+		h.Template = activeTemplate
+	}
 	s.handlers = h
 	s.life, s.cancel = context.WithCancel(ctx)
 	err := s.db.Read(ctx, func(tx *store.Tx) error {
@@ -56,6 +60,9 @@ func (s *Service) Start(ctx context.Context, h Handlers) error {
 		return err
 	}
 	s.workers.Go(s.run)
+	if h.Templates.Project != nil {
+		s.workers.Go(s.serveTemplates)
+	}
 	return nil
 }
 
