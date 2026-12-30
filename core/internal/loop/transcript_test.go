@@ -126,6 +126,8 @@ func TestTranscript(t *testing.T) {
 	recorded.State = provider.SteerRecorded
 	c := provider.RunCheckpoint{FinalSequence: 2, Steers: []provider.SteerReceipt{recorded}}
 	want(t, w.commit(turn, c), ErrConflict) // It ends with a tool.
+	c.FinalSequence = 4
+	want(t, w.commit(turn, c), ErrUnsettled) // An interim answer is not the final one.
 	c.FinalSequence = 5
 	wrong := turn
 	wrong.session = "wrong"

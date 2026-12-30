@@ -93,3 +93,36 @@ func TestMismatchedCompletionRollsBack(t *testing.T) {
 		t.Fatal(b.text)
 	}
 }
+
+// A safe rollback point is not permission to change a different run, or to
+// discard a recoverable answer because local storage failed.
+func TestRollbackBoundary(t *testing.T) {
+	for _, reason := range []string{"another run", "storage failure", "steer mismatch"} {
+		t.Run(reason, func(t *testing.T) {
+			w, x, s := cut(t)
+			switch reason {
+			case "another run":
+				s.report.RunID = "other"
+			case "storage failure":
+				w.write(func(tx *store.Tx) error {
+					_, err := tx.Exec(`CREATE TRIGGER stop BEFORE INSERT ON transcript BEGIN SELECT RAISE(ABORT,'write failed'); END`)
+					return err
+				})
+			case "steer mismatch":
+				s.report.Steers = []provider.SteerReceipt{{MessageID: "late", AttemptID: "attempt", State: provider.SteerRecorded}}
+			}
+			err := w.loop.reconcile(t.Context(), x, s)
+			if reason == "steer mismatch" {
+				check(t, err)
+				if s.back != 1 || w.outcome(x) != "rolled_back" {
+					t.Fatal("did not use the safe rollback point")
+				}
+			} else if err == nil || s.back != 0 || w.outcome(x) != "uncertain" {
+				t.Fatal("an unsafe rollback", err)
+			}
+			if s.adopted != 0 || len(w.transcript(x.Subject)) != 1 {
+				t.Fatal("stored an unverified answer")
+			}
+		})
+	}
+}

@@ -226,7 +226,7 @@ func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, ac
 	if err != nil {
 		return err
 	}
-	if l := st.LastCommitted; st.SessionID != t.session || st.State != provider.SessionIdle || l == nil || !l.Adopted || l.RunID != ack.RunID || l.FinalSequence != ack.FinalSequence {
+	if l := st.LastCommitted; st.SessionID != t.session || st.State != provider.SessionIdle || st.Interrupted != nil || l == nil || !l.Adopted || l.RunID != ack.RunID || l.FinalSequence != ack.FinalSequence {
 		return ErrConflict
 	}
 	return s.db.Write(ctx, func(tx *store.Tx) error { return s.commit(tx, t, *st.LastCommitted) })
