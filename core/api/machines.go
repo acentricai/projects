@@ -3,6 +3,8 @@ package api
 import "github.com/acentricai/projects/core/internal/id"
 
 var machineRoutes = []Route{
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/machine/restart", For: Browser, Key: true, Request: RestartMachine{}, Response: MemberMachine{}},
+	{Method: "POST", Path: "/v1/machines/{machine}/restart", For: Operator, Key: true, Request: RestartMachine{}, Response: MemberMachine{}},
 	{Method: "POST", Path: "/v1/machines", For: Operator, Key: true, Request: AttachMachine{}, Response: AttachedMachine{}},
 }
 
@@ -13,4 +15,28 @@ type AttachMachine struct {
 
 type AttachedMachine struct {
 	ID id.Machine `json:"id"`
+}
+
+// MemberMachine describes availability, not project setup or agent activity.
+// A sleeping sandbox can be offline without a fault.
+type MemberMachine struct {
+	State       MachineState `json:"state"`
+	Reason      string       `json:"reason,omitempty"` // Safe for display, including the last failed restart.
+	Restartable bool         `json:"restartable"`      // Only for managed Boat sandboxes.
+}
+
+type MachineState string
+
+const (
+	MachineStarting     MachineState = "starting"
+	MachineReady        MachineState = "ready"
+	MachineOffline      MachineState = "offline"
+	MachineNotAnswering MachineState = "not_answering"
+	MachineRestarting   MachineState = "restarting"
+)
+
+// RestartMachine must explicitly confirm that running work will be lost.
+// The owner requests a normal disk save and a fresh resume, never a forced stop.
+type RestartMachine struct {
+	Confirm bool `json:"confirm"`
 }
