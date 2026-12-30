@@ -15,7 +15,7 @@ import (
 )
 
 func (d *desk) delegate() Delegation {
-	return Delegation{d.Mail, d.loop, func(tx *store.Tx) (team.Subject, error) { return team.Find(tx, d.member.Agent) }}
+	return Delegation{Members{Mail: d.Mail, Loop: d.loop}, func(tx *store.Tx) (team.Subject, error) { return team.Find(tx, d.member.Agent) }}
 }
 
 func TestDelegationBriefAtomic(t *testing.T) {
