@@ -1,0 +1,209 @@
+package loop
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"reflect"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/fault"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+const probeTime = 90 * time.Second
+
+func readTurn(tx *store.Tx, run id.Run) (turn, error) {
+	t := turn{run: run}
+	var agent id.Agent
+	c := &t.choice
+	err := tx.QueryRow(`SELECT agent, session, account, model, reasoning, persistent FROM turns WHERE run=?`, run).
+		Scan(&agent, &t.session, &c.Account, &c.Model, &c.Reasoning, &c.Persistent)
+	if err != nil {
+		return t, err
+	}
+	t.Subject, err = team.Find(tx, agent)
+	return t, err
+}
+
+// recover looks at the session of an uncertain turn. This also works if the agent
+// is paused or may no longer use the model, because nothing here can run a model
+// or a tool.
+func (s *Service) recover(ctx context.Context, run id.Run) error {
+	var t turn
+	if err := s.db.Read(ctx, func(tx *store.Tx) (err error) { t, err = readTurn(tx, run); return err }); err != nil {
+		return err
+	}
+	probe, cancel := context.WithTimeout(ctx, probeTime)
+	defer cancel()
+	failure := s.accounts.WithRecovery(probe, t.choice.Account, t.session, func(ctx context.Context, session accounts.Repair) error {
+		return s.reconcile(ctx, t, session)
+	})
+	if failure == nil || ctx.Err() != nil {
+		return nil
+	}
+	return s.save(ctx, func(tx *store.Tx) error {
+		// The answer may be lost although the turn is settled.
+		if open, err := unsettled(tx, t.Agent); err != nil || !open {
+			return err
+		}
+		if !transient(failure) && !errors.Is(failure, provider.ErrRecoveryChanged) && !errors.Is(failure, provider.ErrNoRecoveryRequired) {
+			reason := ReconciliationRequired
+			if permanent(failure) {
+				reason = problemOf(failure)
+			}
+			return s.halt(tx, t.Subject, reason)
+		}
+		var attempts int
+		if err := tx.QueryRow(`SELECT coalesce(max(attempts), 0) FROM repairs WHERE run=?`, run).Scan(&attempts); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO repairs(run, due, attempts) VALUES(?, ?, ?) ON CONFLICT(run) DO UPDATE SET due=excluded.due, attempts=excluded.attempts`,
+			run, time.Now().Add(backoff(attempts)).UnixNano(), attempts+1)
+		return errors.Join(err, s.touch(tx, t.Member))
+	})
+}
+
+func unsettled(tx *store.Tx, a id.Agent) (open bool, err error) {
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM turns WHERE agent=? AND state='uncertain')`, a).Scan(&open)
+	return open, err
+}
+
+// reconcile settles an uncertain turn from the evidence of the provider. It
+// commits what was committed, completes what verifiably finished, and rolls back
+// what the provider allows. Anything unexplained stays uncertain.
+func (s *Service) reconcile(ctx context.Context, t turn, session accounts.Repair) error {
+	var last string
+	var rolling bool
+	var events []provider.Event
+	err := s.db.Read(ctx, func(tx *store.Tx) error {
+		var state string
+		if err := tx.QueryRow(`SELECT state, EXISTS(SELECT 1 FROM repairs WHERE run=turns.run AND rollback=1) FROM turns WHERE run=?`, t.run).Scan(&state, &rolling); err != nil {
+			return err
+		}
+		if state != "uncertain" {
+			return ErrConflict
+		}
+		err := tx.QueryRow(`SELECT run FROM turns WHERE agent=? AND account=? AND session=? AND state IN ('committed', 'adopted') ORDER BY number DESC LIMIT 1`,
+			t.Agent, t.choice.Account, t.session).Scan(&last)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		events, err = readEvents(tx, t.run)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	if len(events) == 0 {
+		return ErrUnsettled
+	}
+	config, err := session.Config(ctx)
+	if err != nil {
+		return err
+	}
+	if config.ID != t.session || config.Model != t.choice.Model {
+		return ErrConflict
+	}
+	st, err := session.Status(ctx)
+	if errors.Is(err, provider.ErrSessionNotFound) && last == "" {
+		// After the rollback of its first turn a session has nothing to report.
+		st, err = provider.SessionStatus{SessionID: t.session, State: provider.SessionIdle}, nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.SessionID != t.session {
+		return ErrConflict
+	}
+	committed := ""
+	if st.LastCommitted != nil {
+		committed = st.LastCommitted.RunID
+	}
+	if committed == string(t.run) {
+		if st.Interrupted != nil || st.State != provider.SessionIdle {
+			return ErrConflict
+		}
+		return s.db.Write(ctx, func(tx *store.Tx) error { return s.commit(tx, t, *st.LastCommitted) })
+	}
+	if committed != last {
+		return ErrConflict
+	}
+	switch st.State {
+	case provider.SessionIdle:
+		// The provider is where it was before the turn. That explains a turn which
+		// was stored but not sent, and one that was being rolled back. It does not
+		// explain a turn with events.
+		if st.Interrupted != nil || !rolling && len(events) != 1 {
+			return ErrConflict
+		}
+		return s.undo(ctx, t, session, false, nil)
+	case provider.SessionRecoveryRequired:
+		if st.Interrupted == nil || st.Interrupted.RunID != string(t.run) {
+			return ErrConflict
+		}
+		if !rolling {
+			report, err := session.InspectRecovery(ctx)
+			switch {
+			case err != nil:
+				return err
+			case report.RunID != string(t.run):
+				return ErrConflict
+			case report.CanAdopt:
+				return s.adopt(ctx, t, session, events, report)
+			case !report.CanRollback:
+				return ErrUnsettled
+			}
+		}
+		return s.undo(ctx, t, session, true, nil)
+	}
+	return provider.ErrSessionBusy
+}
+
+// adopt completes a turn that the model finished, but that nobody committed. Only
+// the last message may be missing here. A missing tool result or steer is never
+// made up from what the provider shows.
+func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, events []provider.Event, report provider.RecoveryReport) error {
+	n := len(report.Items)
+	if report.NativeState != provider.NativeRunCompleted || report.ItemsPartial || report.EvidenceID == "" || n < 2 || len(events) > n || len(events) < n-1 {
+		return ErrConflict
+	}
+	for i, e := range events {
+		if !reflect.DeepEqual(e.Item, report.Items[i]) {
+			return ErrConflict
+		}
+	}
+	answer, ok := report.Items[n-1].(provider.AssistantMessage)
+	if !ok || answer.Text == "" {
+		return ErrConflict
+	}
+	c := provider.RunCheckpoint{RunID: string(t.run), FinalSequence: uint64(n - 1), Steers: report.Steers}
+	err := s.db.Write(ctx, func(tx *store.Tx) error {
+		if len(events) == n-1 {
+			if err := insertEvent(tx, t.Agent, provider.Event{RunID: c.RunID, Sequence: c.FinalSequence, Item: answer}, batch{}); err != nil {
+				return err
+			}
+		}
+		return validate(tx, t.run, c)
+	})
+	if err != nil {
+		return err
+	}
+	fault.Point("loop/adopt/after-save")
+	if _, err := session.Adopt(ctx, provider.Adoption{RunID: c.RunID, FinalSequence: c.FinalSequence, EvidenceID: report.EvidenceID, Reconciled: true}); err != nil {
+		return err
+	}
+	fault.Point("loop/adopt/after-provider")
+	st, err := session.Status(ctx)
+	if err != nil {
+		return err
+	}
+	if l := st.LastCommitted; st.SessionID != t.session || st.State != provider.SessionIdle || l == nil || !l.Adopted || l.RunID != c.RunID || l.FinalSequence != c.FinalSequence {
+		return ErrConflict
+	}
+	return s.db.Write(ctx, func(tx *store.Tx) error { return s.commit(tx, t, *st.LastCommitted) })
+}
