@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -75,7 +76,7 @@ func Crash(t *testing.T, req adapter.Request, endpoint func(*testing.T, bool) (s
 			})
 		}
 	}
-	publicationCrashes(t, req, endpoint, open, kill)
+	publicationCrashes(t, req, endpoint, open, kill, slices.Contains(extra, "adopt"))
 	for _, stage := range []string{"first", "handoff", "return", "requested", "effect", "saved", "final", "committed"} {
 		t.Run(stage, func(t *testing.T) {
 			home := t.TempDir()
