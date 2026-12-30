@@ -160,6 +160,7 @@ func TestMemberCreateCLI(t *testing.T) {
 	for _, args := range [][]string{
 		nil, base[:2], base[:4], base[2:], append(base, "--machine-size", ""), append(base, "--machine-size", "bogus"), append(base, "--speed", "fast"),
 		append(base, "--persistent"), append(base, "--message", ""), append(base, "extra"), append(base, "--idempotency-key", ""), append(base, "--reasoning", "bogus"),
+		append(base, "--resource", ""),
 	} {
 		o.call(o.create, problem.Invalid, args...)
 	}
@@ -183,8 +184,8 @@ func TestMemberCreateCLI(t *testing.T) {
 		t.Fatal(d)
 	}
 
-	n, _, err := parseNewMember(Call{Args: base, Stdin: []byte("a brief")})
-	if err != nil || n.Message != "a brief" {
+	n, _, err := parseNewMember(Call{Args: append(base, "--resource", "b", "--attach", "~/x", "--resource", "a", "--attach", "/y z"), Stdin: []byte("a brief")})
+	if err != nil || n.Message != "a brief" || !slices.Equal(n.Resources, []string{"b", "a"}) || !slices.Equal(n.Attach, []string{"~/x", "/y z"}) {
 		t.Fatal(n, err)
 	}
 	if n, _, err = parseNewMember(Call{Args: base, Stdin: []byte{}}); err != nil || n.Message != "" {

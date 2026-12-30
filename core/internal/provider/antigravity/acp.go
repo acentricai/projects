@@ -123,7 +123,7 @@ func (p *Provider) withClient(parent context.Context, declarations []provider.To
 		}
 	}()
 	if len(declarations) > 0 {
-		c.tools, err = startTools(c, bridge, declarations, done)
+		c.tools, err = p.startTools(c, bridge, declarations, done)
 		if err != nil {
 			return err
 		}
