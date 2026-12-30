@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -12,12 +13,14 @@ import (
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/commands"
+	"github.com/acentricai/projects/core/internal/commands/bash"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -177,7 +180,7 @@ func TestMemberCreateCLI(t *testing.T) {
 		t.Fatal("created it twice")
 	}
 	o.call(o.create, store.ErrConflict, append(base, "--machine-size", "large", "--idempotency-key", "once")...)
-	if d := o.details(first.ID); d.Machine.Size != "xlarge" || d.Machine.State != "provisioning" || d.Reasoning != "high" || d.CreatedBy != team.Manager {
+	if d := o.details(first.ID); d.Machine.Size != "xlarge" || d.Machine.State != "provisioning" || d.Machine.Host == "" || d.Reasoning != "high" || d.CreatedBy != team.Manager {
 		t.Fatal(d)
 	}
 	if d := o.details(o.add("Low", "--reasoning", "low")); d.Machine.Size != "small" || d.Reasoning != "low" {
@@ -318,14 +321,27 @@ func TestMemberFacts(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no turn")
 	}
-	job := func(n int, delivery string) {
-		o.write(`INSERT INTO commands(id,key,kind,machine,agent,number,submitted,snapshot,delivery) VALUES(?,?,'bash','m',?,?,?,'{}',?)`, id.New[id.Command](), n, sub.Agent, n, n, delivery)
+	var run id.Run
+	o.check(o.DB.Read(t.Context(), func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT run FROM turns WHERE agent=?`, sub.Agent).Scan(&run)
+	}))
+	job := func(n int, kind, delivery, text string) {
+		t.Helper()
+		call, err := json.Marshal(provider.Event{RunID: string(run), Sequence: uint64(100 + n), Item: provider.ToolCall{ID: strconv.Itoa(n), Name: "bash", Arguments: []byte(`{"command":"` + text + `"}`)}})
+		o.check(err)
+		o.write(`INSERT INTO transcript(agent,run,sequence,at,event) VALUES(?,?,?,1,?)`, sub.Agent, run, 100+n, string(call))
+		key := bash.CommandKey(bash.Scope{Run: run, Machine: sub.Machine, Agent: sub.Agent}, strconv.Itoa(n))
+		o.write(`INSERT INTO commands(id,key,kind,machine,agent,number,submitted,snapshot,delivery) VALUES(?,?,?,'m',?,?,?,'{}',?)`, id.New[id.Command](), key, kind, sub.Agent, n, n, delivery)
 	}
-	job(1, "") // The agent waits for this one.
+	job(1, "bash", "", strings.Repeat("ä", 300)) // The agent waits for this one.
+	job(3, "automation", "", "private script")
 	if d := o.details(m); !slices.Equal(d.Active, []string{"subagents"}) || !d.Subagents[0].Active || d.Subagents[0].Name != "audit" || d.Current != nil {
 		t.Fatal(d)
 	}
-	job(2, "elapsed")
+	job(2, "bash", "elapsed", "npm run dev")
+	if c := o.details(m).Commands; len(c) != 2 || c[0].Command != strings.Repeat("ä", 240) || c[0].Background || c[1].Command != "npm run dev" || !c[1].Background || c[1].Agent != sub.Agent || !c[1].StartedAt.Equal(time.Unix(0, 2)) {
+		t.Fatal(c)
+	}
 	o.call(o.control("paused", true, o.Work.Pause), nil, m)
 	is("a", "--active", "--paused", "--error=false")
 	if d := o.details(m); !slices.Equal(d.Active, []string{"subagents", "background_commands"}) || !d.Paused {
@@ -442,7 +458,7 @@ func TestMemberWaits(t *testing.T) {
 	wait := func(kind loop.Reason, due int64) {
 		o.write(`INSERT OR REPLACE INTO waits(agent,reason,due,attempts,account,model,kind,window,reset) VALUES(?,?,?,1,'a','m','usage','',?)`, o.agent(m), kind, due, max(due, 0))
 	}
-	expect := func(why loop.Reason, until time.Time) {
+	expect := func(why string, until time.Time) {
 		t.Helper()
 		d := o.details(m)
 		if d.WaitingFor != why || !d.ResumeAt.Equal(until) || d.Error != nil || len(d.Active) != 0 {
@@ -453,11 +469,11 @@ func TestMemberWaits(t *testing.T) {
 		}
 	}
 	wait(loop.Failure, due.UnixNano())
-	expect(loop.Failure, due)
+	expect("temporary_failure", due)
 	wait(loop.Limit, -1)
-	expect(loop.Ready, time.Time{})
+	expect("manual_resume", time.Time{})
 	wait(loop.Limit, due.UnixNano())
-	expect(loop.Limit, due)
+	expect("provider_limit", due)
 	o.call(o.control("paused", true, o.Work.Pause), nil, m)
 	expect("", time.Time{})
 }

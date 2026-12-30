@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
@@ -115,9 +116,11 @@ func TestTranscriptTarget(t *testing.T) {
 // disk is a Machine that only has files.
 type disk struct {
 	link.Files
-	files   map[string]int64
-	written func() // After a file has arrived.
-	err     error  // Of the next write, which leaves a part.
+	files    map[string]int64
+	links    map[string]bool
+	written  func() // After a file has arrived.
+	err      error  // Of the next write, which leaves a part.
+	unlisted error  // Of reading a directory.
 }
 
 func (d *disk) Stat(_ context.Context, path string) (link.FileInfo, error) {
@@ -151,6 +154,19 @@ func (d *disk) Rename(_ context.Context, from, to string) error {
 }
 
 func (d *disk) Remove(_ context.Context, path string) error { delete(d.files, path); return nil }
+
+func (d *disk) ReadDir(_ context.Context, dir string) (all []link.FileInfo, err error) {
+	for file := range d.files {
+		if name, ok := strings.CutPrefix(file, dir); ok && !strings.Contains(name, "/") {
+			mode := fs.FileMode(0600)
+			if d.links[file] {
+				mode |= fs.ModeSymlink
+			}
+			all = append(all, link.FileInfo{Name: name, Mode: mode})
+		}
+	}
+	return all, d.unlisted
+}
 
 func (d *disk) names() []string { return slices.Sorted(maps.Keys(d.files)) }
 
@@ -193,5 +209,40 @@ func TestSaveNew(t *testing.T) {
 	}
 	if got := d.names(); !slices.Equal(got, []string{"/new", "~/large.md"}) {
 		t.Fatal("left behind", got)
+	}
+}
+
+// The next export into a directory removes what a stopped Core has left there. It
+// touches no other file, and none that another export is writing.
+func TestRemoveStages(t *testing.T) {
+	left, link := ".export-"+rand.Text(), ".export-"+rand.Text()
+	kept := []string{"/a/" + link, "/a/.export-notes", "/a/export-" + rand.Text(), "/a/" + left + ".md", "/b/" + left}
+	d := &disk{files: map[string]int64{"/a/" + left: 1}, links: map[string]bool{"/a/" + link: true}, unlisted: problem.Offline}
+	for _, name := range kept {
+		d.files[name] = 1
+	}
+	small := func(dst io.Writer) error { _, err := dst.Write([]byte("text")); return err }
+	if _, err := saveNew(t.Context(), d, "/a/one", small); err != nil || d.files["/a/"+left] != 1 {
+		t.Fatal("a directory that cannot be listed", err, d.names())
+	}
+	d.unlisted = nil
+	started := false
+	d.written = func() {
+		if started {
+			return
+		}
+		started = true
+		during := len(d.files)
+		if _, err := saveNew(t.Context(), d, "/a/three", small); err != nil || len(d.files) != during+1 {
+			t.Error("an export during another one", err, d.names())
+		}
+	}
+	if _, err := saveNew(t.Context(), d, "/a/two", small); err != nil {
+		t.Fatal(err)
+	}
+	want := append(kept, "/a/one", "/a/two", "/a/three")
+	slices.Sort(want)
+	if got := d.names(); !slices.Equal(got, want) {
+		t.Fatal(got)
 	}
 }

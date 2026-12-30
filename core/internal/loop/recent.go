@@ -2,11 +2,66 @@ package loop
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 )
+
+// Glance is an entry in short, for a view that is read often. It never has a whole
+// message, tool call or result.
+type Glance struct {
+	Position int64
+	At       time.Time
+	Agent    id.Agent
+	Kind     provider.EventKind
+	Outcome  string // Of the turn, see Entry.
+	Text     string // Up to 240 characters of a message, a command or a result.
+	Tool     string
+	Failed   bool // The tool call ended with an error.
+}
+
+// Recent returns up to limit entries of some agents, oldest first. Without a start
+// these are the latest ones, otherwise those that follow the start.
+func Recent(tx *store.Tx, agents []id.Agent, start *int64, kind provider.EventKind, limit int) ([]Glance, error) {
+	list, err := json.Marshal(agents)
+	if err != nil {
+		return nil, err
+	}
+	query := `SELECT e.position, e.at, e.agent, t.state, json_extract(e.event, '$.kind'),
+ substr(coalesce(json_extract(e.event, '$.item.text'), json_extract(e.event, '$.item.arguments.command'),
+ json_extract(e.event, '$.item.arguments.content'), json_extract(e.event, '$.item.result.text'), ''), 1, 240),
+ coalesce(json_extract(e.event, '$.item.name'), ''), coalesce(json_extract(e.event, '$.item.result.isError'), 0)
+ FROM transcript e JOIN turns t ON t.run=e.run
+ WHERE e.agent IN (SELECT value FROM json_each(?1)) AND e.position>?2 AND (?3='' OR json_extract(e.event, '$.kind')=?3) ORDER BY e.position `
+	after := int64(0)
+	if start == nil {
+		query += `DESC `
+	} else {
+		after = *start
+	}
+	rows, err := tx.Query(query+`LIMIT ?4`, string(list), after, kind, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Glance
+	for rows.Next() {
+		var g Glance
+		var at int64
+		if err := rows.Scan(&g.Position, &at, &g.Agent, &g.Outcome, &g.Kind, &g.Text, &g.Tool, &g.Failed); err != nil {
+			return nil, err
+		}
+		g.At = time.Unix(0, at).UTC()
+		out = append(out, g)
+	}
+	if start == nil {
+		slices.Reverse(out)
+	}
+	return out, rows.Err()
+}
 
 // LastActive says when each agent last received something or did something in a
 // turn. An agent without either is left out.

@@ -14,6 +14,7 @@ import (
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
@@ -41,7 +42,7 @@ type projectTest struct {
 
 func projectFixture(t *testing.T) *projectTest {
 	t.Helper()
-	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, network.Schema, team.Schema, loop.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, network.Schema, team.Schema, loop.Schema, automations.Schema)
 	log := events.New()
 	s := &projectTest{db: db, log: log, mux: http.NewServeMux(), ms: machines.New(db, log, commandRegistry{&linktest.Machine{}}), group: team.New(log)}
 	model := scripted.New(nil)
