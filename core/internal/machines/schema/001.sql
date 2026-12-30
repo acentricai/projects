@@ -1,9 +1,35 @@
 CREATE TABLE machines (
     id TEXT PRIMARY KEY,
-    host TEXT NOT NULL UNIQUE,
+    host TEXT UNIQUE,
     generation INTEGER NOT NULL DEFAULT 1,
-    command_holds INTEGER NOT NULL DEFAULT 0 CHECK(command_holds >= 0)
+    command_holds INTEGER NOT NULL DEFAULT 0 CHECK(command_holds >= 0),
+    created INTEGER NOT NULL DEFAULT (unixepoch()),
+    state TEXT NOT NULL DEFAULT 'attached' CHECK(state IN ('reserved','provisioning','setting_up','attached','removing')),
+    problem TEXT NOT NULL DEFAULT '',
+    project TEXT NOT NULL DEFAULT '',
+    network TEXT NOT NULL DEFAULT '',
+    hostname TEXT UNIQUE,
+    -- Only Boat reservations have a token. It is also the create key.
+    token TEXT UNIQUE,
+    size TEXT NOT NULL DEFAULT '',
+    version TEXT NOT NULL DEFAULT '',
+    started INTEGER NOT NULL DEFAULT 0,
+    snapshot TEXT NOT NULL DEFAULT '',
+    environment TEXT UNIQUE,
+    preexisting INTEGER NOT NULL DEFAULT 0,
+    script TEXT NOT NULL DEFAULT '',
+    timeout_ms INTEGER NOT NULL DEFAULT 0,
+    attempt INTEGER NOT NULL DEFAULT 0,
+    setup_key TEXT UNIQUE,
+    setup_command TEXT UNIQUE,
+    setup_state TEXT NOT NULL DEFAULT '',
+    reason TEXT NOT NULL DEFAULT '',
+    exit_code INTEGER,
+    CHECK (token IS NOT NULL OR host IS NOT NULL),
+    CHECK (state!='attached' OR host IS NOT NULL),
+    CHECK ((network='') = (hostname IS NULL))
 ) STRICT;
+CREATE INDEX machines_work ON machines(state,problem);
 
 -- Authenticated server-side requests need the original credential, never a
 -- digest. No API projection of a Machine or account includes this column.

@@ -84,7 +84,7 @@ type SetCompaction struct {
 	Tokens   int64 `json:"tokens"` // Codex threshold or Claude window (at least 100000). Zero restores default.
 }
 
-// AccountSignIn starts an attempt. Poll GET /v1/accounts for progress.
+// AccountSignIn starts an attempt. Read GET /v1/accounts on account changes for progress.
 type AccountSignIn struct {
 	Provider AccountProvider `json:"provider"`
 	Account  id.Account      `json:"account,omitempty"` // Reconnect a signed-out account instead of creating one.
@@ -113,7 +113,7 @@ type AccountLogin struct {
 	URL       string             `json:"url,omitempty"`
 	UserCode  string             `json:"user_code,omitempty"`
 	ExpiresAt time.Time          `json:"expires_at,omitzero"`
-	Problem   string             `json:"problem,omitempty"` // invalid_code (try again), expired or sign_in_failed.
+	Problem   string             `json:"problem,omitempty"` // invalid_code (try again), expired, runtime_unavailable or sign_in_failed.
 }
 
 type AccountLoginStatus string
