@@ -14,7 +14,8 @@ WorkingDirectory=%S/projects-core
 UMask=0077
 EnvironmentFile=/opt/projects/current/site.env
 ExecStart=/opt/projects/current/core -state %S/projects-core -client %t/projects-core/client.sock \
-    -inbound 127.0.0.1:8787 -machine-origin=${PROJECTS_MACHINE_ORIGIN} -host-releases /opt/projects/current/hosts
+    -inbound 127.0.0.1:8787 -machine-origin=${PROJECTS_MACHINE_ORIGIN} -host-releases /opt/projects/current/hosts \
+    -providers /opt/projects/current/providers
 Restart=on-failure
 RestartSec=4
 TimeoutStopSec=90
