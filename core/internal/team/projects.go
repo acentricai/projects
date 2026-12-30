@@ -11,23 +11,25 @@ import (
 
 // Project is a project with its Manager.
 type Project struct {
-	ID       id.Project
-	Name     string
-	Timezone string
-	Manager  id.Member
-	Agent    id.Agent // Of the Manager.
-	Machine  id.Machine
-	Gradient int
-	Avatar   string // Picture version, or empty for a gradient.
-	Revision int64
+	ID          id.Project
+	Name        string
+	Timezone    string
+	Manager     id.Member
+	MemberCount int
+	Agent       id.Agent // Of the Manager.
+	Machine     id.Machine
+	Gradient    int
+	Avatar      string // Picture version, or empty for a gradient.
+	Revision    int64
 }
 
-const projectQuery = `SELECT p.id, p.name, p.timezone, m.id, a.id, m.machine, p.gradient, p.avatar, p.settings_revision
+const projectQuery = `SELECT p.id, p.name, p.timezone, m.id, a.id, m.machine, p.gradient, p.avatar, p.settings_revision,
+ (SELECT count(*) FROM members WHERE project=p.id AND role='member')
  FROM projects p JOIN members m ON m.project = p.id AND m.role = 'manager'
  JOIN agents a ON a.member = m.id AND a.parent IS NULL `
 
 func (p *Project) scan(row interface{ Scan(...any) error }) error {
-	err := row.Scan(&p.ID, &p.Name, &p.Timezone, &p.Manager, &p.Agent, &p.Machine, &p.Gradient, &p.Avatar, &p.Revision)
+	err := row.Scan(&p.ID, &p.Name, &p.Timezone, &p.Manager, &p.Agent, &p.Machine, &p.Gradient, &p.Avatar, &p.Revision, &p.MemberCount)
 	if errors.Is(err, sql.ErrNoRows) {
 		return problem.NotFound.Errorf("the project no longer exists")
 	}

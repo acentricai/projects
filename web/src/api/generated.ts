@@ -744,6 +744,8 @@ export interface Project {
   timezone: string;
   avatar: Avatar;
   manager: string;
+  /** Includes archived members. Excludes the Manager and subagents. */
+  member_count: number;
   /** Goes up with every edit. */
   revision: number;
   /** Left out once the Manager's Machine is ready. */
