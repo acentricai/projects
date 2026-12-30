@@ -17,6 +17,7 @@ CREATE TABLE messages (
  UNIQUE (project, sender, key)
 ) STRICT;
 CREATE INDEX messages_member ON messages (member, number);
+CREATE INDEX messages_recipient ON messages (project, recipient, number);
 CREATE INDEX messages_to_human ON messages (member, number) WHERE recipient = 'human';
 
 -- The latest message to the owner that was seen, on any device.
@@ -25,9 +26,18 @@ CREATE TABLE reads (
  number INTEGER NOT NULL
 ) STRICT;
 
+-- Attachments that still have to be copied to the Machine of their recipient.
+-- The message may be gone by then, but not the recipient.
+CREATE TABLE deliveries (
+ message TEXT PRIMARY KEY, -- An ID. It also names the directory on the Machine.
+ number INTEGER NOT NULL,
+ agent TEXT NOT NULL REFERENCES agents (id) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX deliveries_agent ON deliveries (agent);
+
 -- Files and directories. The content is in the directory attachments, in a file
--- named after the ID. A row whose project or message is gone, or that no message
--- has used in time, is removed together with its file.
+-- named after the ID. A row that neither a message nor a delivery needs, or that no
+-- message has used in time, is removed together with its file.
 CREATE TABLE attachments (
  id TEXT PRIMARY KEY,
  project TEXT REFERENCES projects (id) ON DELETE SET NULL,
@@ -36,8 +46,10 @@ CREATE TABLE attachments (
  size INTEGER NOT NULL,
  message INTEGER REFERENCES messages (number) ON DELETE SET NULL,
  position INTEGER NOT NULL DEFAULT 0, -- In the message.
+ delivery TEXT REFERENCES deliveries (message) ON DELETE SET NULL,
  expires INTEGER NOT NULL -- 0 once a message has used it.
 ) STRICT;
 CREATE INDEX attachments_project ON attachments (project);
 CREATE INDEX attachments_message ON attachments (message, position);
+CREATE INDEX attachments_delivery ON attachments (delivery) WHERE delivery IS NOT NULL;
 CREATE INDEX attachments_unused ON attachments (expires) WHERE message IS NULL;

@@ -103,7 +103,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	engine.IsBoat = ms.IsBoat
-	mail, err := messages.Open(ctx, db, log, engine, c.State)
+	mail, err := messages.Open(ctx, db, log, engine, ms, c.State)
 	if err != nil {
 		return err
 	}
@@ -166,6 +166,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.MachineLifecycle(db, ms),
+		handlers.MachineRestart(db, ms),
 		handlers.Boat(ms),
 		handlers.Templates(db, log, ms),
 		handlers.MachineTerminals(ms),
@@ -229,7 +230,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
 	if err := ms.Start(ctx, machines.Handlers{
-		Commands: jobs, Installer: machines.Deployment{Deployer: deploy},
+		Commands: jobs, Interrupt: jobs.InterruptMachine, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,
 		Setup: provision.Setup, Prepare: provision.Prepare,
 		Templates: templateHandlers(git, engine),

@@ -1,0 +1,73 @@
+/* A provider account: its name, identity and state. Open or closed as a card in settings. */
+.account-card {
+  overflow: clip;
+}
+.account-header {
+  width: 100%;
+  text-align: left;
+  gap: 12px;
+  padding: 14px 20px;
+  transition: background-color var(--ui);
+}
+.account-header:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
+.account-header:focus-visible {
+  outline-offset: -2px;
+}
+.account-header > svg:first-child,
+.account-header > img {
+  flex: none;
+}
+.account-header .account-chevron {
+  color: var(--muted);
+  transition: transform var(--ui);
+}
+.account-header[aria-expanded="true"] .account-chevron {
+  transform: rotate(180deg);
+}
+.account-label {
+  display: grid;
+  gap: 2px;
+  line-height: 20px;
+  font-weight: 440;
+}
+.account-label span,
+.account-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account-identity,
+.account-count {
+  font: 400 13px/20px var(--sans);
+  color: var(--muted);
+}
+.account-count {
+  max-width: 45%;
+}
+@container (width < 620px) {
+  .account-header {
+    padding-inline: 16px;
+  }
+}
+@container (width < 470px) {
+  .account-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px 10px;
+  }
+  .account-header > :first-child {
+    grid-row: 1/3;
+  }
+  .account-header .account-count {
+    grid-column: 2;
+    grid-row: 2;
+    max-width: none;
+  }
+  .account-header .account-chevron {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+}

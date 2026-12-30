@@ -1,0 +1,135 @@
+.machine-detail {
+  color: var(--muted);
+  font-size: 13px;
+  gap: 6px;
+}
+.machine-detail .boat-mark {
+  color: var(--secondary);
+}
+.script-editor {
+  display: flex;
+  overflow: hidden;
+  height: clamp(220px, 32dvh, 420px);
+  padding: 12px 0;
+  transition: border-color var(--ui);
+}
+.script-editor:focus-within {
+  border-color: var(--ring);
+}
+.script-editor pre,
+.script-editor textarea {
+  margin: 0;
+  padding: 0;
+  white-space: pre;
+  font: 13px/22px var(--mono);
+  font-variant-ligatures: none;
+  tab-size: 4;
+}
+.script-editor pre {
+  pointer-events: none;
+  user-select: none;
+}
+.script-gutter {
+  overflow: hidden;
+  text-align: right;
+  padding: 0 14px 0 16px;
+  min-width: 46px;
+  color: var(--muted);
+}
+.script-body {
+  position: relative;
+  overflow: hidden;
+  margin-right: 14px;
+}
+.script-body:first-child {
+  margin-left: 16px;
+}
+.script-body textarea {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  resize: none;
+  outline: none;
+  color: transparent;
+  caret-color: var(--ink);
+  scrollbar-width: thin;
+}
+.script-body textarea::selection {
+  background-color: rgb(91 151 248 / 0.33);
+  color: transparent;
+}
+.script-body textarea::placeholder,
+.script-body .sh-comment {
+  color: var(--muted);
+}
+.sh-function,
+.sh-builtin,
+.sh-function-name {
+  color: #8ec5ff;
+}
+.sh-keyword,
+.sh-operator,
+.sh-shebang {
+  color: #d2afff;
+}
+.sh-string,
+.sh-heredoc-string {
+  color: #a4d6aa;
+}
+.sh-variable,
+.sh-number,
+.sh-boolean {
+  color: #efc590;
+}
+@media (forced-colors: active) {
+  .script-body pre {
+    display: none;
+  }
+  .script-body textarea {
+    color: CanvasText;
+  }
+}
+:root[data-theme="light"] :is(.sh-function, .sh-builtin, .sh-function-name) {
+  color: #155ca8;
+}
+:root[data-theme="light"] :is(.sh-keyword, .sh-operator, .sh-shebang) {
+  color: #7334a2;
+}
+:root[data-theme="light"] :is(.sh-string, .sh-heredoc-string) {
+  color: #266935;
+}
+:root[data-theme="light"] :is(.sh-variable, .sh-number, .sh-boolean) {
+  color: #934809;
+}
+
+.template-panel {
+  overflow: hidden;
+}
+.template-panel .script-editor {
+  border: none;
+  border-radius: 0;
+  height: clamp(154px, 23dvh, 290px);
+}
+.template-panel:has(textarea:focus) {
+  border-color: var(--ring);
+}
+.template-panel .settings-row {
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.template-actions {
+  margin-left: auto;
+  gap: 8px;
+}
+.template-log {
+  background: var(--app);
+  border-top: 1px solid var(--line);
+  margin: 0;
+  padding: 14px 20px;
+  max-height: 260px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/19px var(--mono);
+}

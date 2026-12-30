@@ -97,7 +97,7 @@ func TestPersonalDisconnectAndAssignment(t *testing.T) {
 		}
 		return nil
 	}))
-	for m, want := range map[id.Machine]error{personal: problem.Conflict, managed: problem.NotFound} {
+	for m, want := range map[id.Machine]error{personal: problem.Conflict, managed: problem.Conflict, id.New[id.Machine](): problem.NotFound} {
 		if err := db.Write(ctx, func(tx *store.Tx) error { _, err := s.RemovePersonal(tx, m); return err }); !errors.Is(err, want) {
 			t.Fatal(err)
 		}

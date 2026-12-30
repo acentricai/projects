@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { Input } from "./input.tsx";
 import { useToast } from "./toast.tsx";
 
-/** Saves on Enter and when it is left. */
+export const changedElsewhere = "This was changed elsewhere. Check it and try again.";
+
+/**
+ * Saves on Enter and when it is left. If the name was changed elsewhere since the
+ * typing began, it shows that name instead of replacing it.
+ */
 export function NameField({
   id,
   name,
@@ -22,9 +27,13 @@ export function NameField({
   const [draft, setDraft] = useState(name);
   const reverting = useRef(false);
   const editing = useRef(false);
+  /** The name when the typing began. */
+  const base = useRef(name);
+  const sent = useRef<string>(undefined);
   // Don't replace a newer draft when an earlier save finishes.
   useEffect(() => {
     if (!editing.current) setDraft(name);
+    if (name === sent.current) base.current = name;
   }, [name]);
 
   function finish() {
@@ -32,6 +41,10 @@ export function NameField({
     const next = draft.trim();
     if (reverting.current) {
       reverting.current = false;
+      return setDraft(name);
+    }
+    if (next !== name && base.current !== name) {
+      if (next !== base.current) notify(changedElsewhere, true);
       return setDraft(name);
     }
     if (!next) {
@@ -43,7 +56,9 @@ export function NameField({
       return;
     }
     setDraft(next);
-    if (next !== name) onSave(next);
+    if (next === name) return;
+    sent.current = next;
+    onSave(next);
   }
 
   return (
@@ -56,6 +71,7 @@ export function NameField({
       spellCheck={false}
       data-dirty={draft !== name || undefined}
       onChange={(e) => {
+        if (!editing.current) base.current = name;
         editing.current = true;
         setDraft(e.target.value);
       }}

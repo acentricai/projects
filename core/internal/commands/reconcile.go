@@ -82,6 +82,13 @@ func (s *Service) Run(ctx context.Context, h Handlers) error {
 // Offline or ambiguous replies fall through to lookup by the saved Host ID.
 func (s *Service) dispatch(job launch) {
 	c, native := job.status.ID, job.opts.ID
+	// Register before the read so a restart can never miss an in-flight
+	// launch, even when the dispatcher is stalled before the first byte.
+	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
+	s.mu.Lock()
+	s.sending[c] = cancel
+	s.mu.Unlock()
+	defer func() { cancel(); s.mu.Lock(); delete(s.sending, c); s.mu.Unlock() }()
 	st, err := s.read(s.ctx, c)
 	if err != nil {
 		return
@@ -93,8 +100,6 @@ func (s *Service) dispatch(job launch) {
 		s.publish(c, link.Command{ID: native, State: link.Stopped, Result: &link.CommandResult{StoppedBy: link.StopRequested}}, "")
 		return
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
-	defer cancel()
 	var cmd link.Command
 	fault.Point("commands/dispatch/before-send")
 	if ctx.Err() != nil {
@@ -136,10 +141,6 @@ func (s *Service) dispatch(job launch) {
 // One observer per command. Merge any concurrent stop or delivery decision
 // under the writer and only wake waiters after the result is durable.
 func (s *Service) publish(c id.Command, cmd link.Command, problem string) {
-	data, err := json.Marshal(cmd)
-	if err != nil {
-		return
-	}
 	for s.ctx.Err() == nil {
 		err := s.db.Write(s.ctx, func(tx *store.Tx) error {
 			st, err := get(tx, c)
@@ -147,23 +148,7 @@ func (s *Service) publish(c id.Command, cmd link.Command, problem string) {
 				return err
 			}
 			st.Command, st.Problem = cmd, problem
-			var finished int64
-			if st.Done() {
-				st.FinishedAt = time.Now().UTC()
-				finished = st.FinishedAt.UnixNano()
-				if err := s.machines.ReleaseCommand(tx, st.Machine); err != nil {
-					return err
-				}
-				if err := s.activity(tx, st); err != nil {
-					return err
-				}
-				tx.AfterCommit(func() { s.finished(c) })
-				if st.pending() {
-					tx.AfterCommit(s.signal)
-				}
-			}
-			_, err = tx.Exec(`UPDATE commands SET snapshot=?,problem=?,finished=? WHERE id=?`, string(data), problem, finished, c)
-			return err
+			return s.saveObservation(tx, st)
 		})
 		if err == nil {
 			return
@@ -251,4 +236,63 @@ func (s *Service) monitor(c id.Command) {
 		s.pause(delay)
 		delay = min(2*delay, 2*time.Second)
 	}
+}
+
+func (s *Service) saveObservation(tx *store.Tx, st Status) error {
+	c := st.ID
+	data, err := json.Marshal(st.Command)
+	if err != nil {
+		return err
+	}
+	var finished int64
+	if st.Done() {
+		st.FinishedAt = time.Now().UTC()
+		finished = st.FinishedAt.UnixNano()
+		if err := s.machines.ReleaseCommand(tx, st.Machine); err != nil {
+			return err
+		}
+		if err := s.activity(tx, st); err != nil {
+			return err
+		}
+		tx.AfterCommit(func() { s.finished(c) })
+		if st.pending() {
+			tx.AfterCommit(s.signal)
+		}
+	}
+	_, err = tx.Exec(`UPDATE commands SET snapshot=?,problem=?,finished=? WHERE id=?`, string(data), st.Problem, finished, c)
+	return err
+}
+
+// InterruptMachine retires all unfinished claims in the transaction that
+// requests a restart. No script is available here and a late reply cannot
+// replace a terminal snapshot.
+func (s *Service) InterruptMachine(tx *store.Tx, m id.Machine) error {
+	select {
+	case <-s.ready:
+	default:
+		return problem.Unavailable
+	}
+	rows, err := tx.Query(columns+`WHERE machine=? AND finished=0`, m)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var jobs []Status
+	for rows.Next() {
+		st, err := scan(rows)
+		if err != nil {
+			return err
+		}
+		jobs = append(jobs, st)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, st := range jobs {
+		st.Command.State, st.Command.Result, st.Problem = link.Lost, &link.CommandResult{}, OutcomeUnknown
+		if err := s.saveObservation(tx, st); err != nil {
+			return err
+		}
+	}
+	return nil
 }

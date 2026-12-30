@@ -162,6 +162,22 @@ func TestRollbackGap(t *testing.T) {
 	}
 }
 
+// After a compaction inside the turn a provider may know where to go back to, but
+// not how the turn ended. That is enough to roll back and to send the input again.
+func TestRollbackWithoutOutcome(t *testing.T) {
+	w, x, s := cut(t)
+	s.report = provider.RecoveryReport{RunID: "cut", NativeState: provider.NativeRunUnknown, ItemsPartial: true, CanRollback: true}
+	check(t, w.loop.reconcile(t.Context(), x, s))
+	if got := w.outcome(x); got != "rolled_back" || s.back != 1 || s.adopted != 0 {
+		t.Fatal(got, s)
+	}
+	_, b, err := w.begin(x.Subject, "second")
+	check(t, err)
+	if !strings.Contains(b.text, "original") {
+		t.Fatal("the input was lost", b.text)
+	}
+}
+
 type witness struct{ gates }
 
 func (witness) Evidence(context.Context, Attempt, provider.ToolCall) (Evidence, error) {

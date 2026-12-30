@@ -57,6 +57,7 @@ type Service struct {
 	wake     chan struct{}
 	mu       sync.Mutex
 	waiters  map[id.Command]chan struct{}
+	sending  map[id.Command]context.CancelFunc
 }
 
 func New(db *store.DB, ms *machines.Service) *Service {
@@ -64,7 +65,7 @@ func New(db *store.DB, ms *machines.Service) *Service {
 		db: db, machines: ms,
 		ready: make(chan struct{}), stopped: make(chan struct{}),
 		launches: make(chan launch), wake: make(chan struct{}, 1),
-		waiters: make(map[id.Command]chan struct{}),
+		waiters: make(map[id.Command]chan struct{}), sending: make(map[id.Command]context.CancelFunc),
 	}
 }
 
@@ -263,7 +264,11 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	}
 	select {
 	case <-job.ack:
-		return s.read(s.ctx, st.ID)
+		latest, err := s.read(s.ctx, st.ID)
+		if err != nil {
+			return st, err
+		}
+		return latest, nil
 	case <-ctx.Done():
 		return st, ctx.Err()
 	case <-s.ctx.Done():
@@ -314,6 +319,9 @@ func (s *Service) Wait(ctx context.Context, c id.Command, d time.Duration) (Stat
 func (s *Service) finished(c id.Command) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if cancel := s.sending[c]; cancel != nil {
+		cancel()
+	}
 	if done := s.waiters[c]; done != nil {
 		delete(s.waiters, c)
 		close(done)
