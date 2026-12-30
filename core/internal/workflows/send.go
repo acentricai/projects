@@ -45,7 +45,8 @@ type Change struct{ Before, Next accounts.Choice }
 
 // SendOwner stores a message of the owner, after it has changed the choice of the
 // member and reopened it. All of that happens, or nothing. It returns
-// team.ErrChanged if the choice is not Change.Before any more.
+// team.ErrChanged if the choice is not Change.Before any more, and problem.Busy if it
+// has to stay for now, see move.
 //
 // A retry returns the first message, whatever has happened to the member, the
 // choice or the uploads since.
@@ -142,8 +143,14 @@ func (m Mail) plan(ctx context.Context, msg OwnerMessage, key string) (p move, e
 type move struct{ before, next []team.Selection }
 
 // move saves a checked change. What stopped an agent because of its old choice does
-// not stop it any more.
+// not stop it any more. It refuses while an agent has a turn that is not settled: only
+// the old account can tell how that ended.
 func (m Mail) move(tx *store.Tx, member id.Member, p move) error {
+	if open, err := loop.Unsettled(tx, p.changed()); err != nil {
+		return err
+	} else if open {
+		return problem.Busy.Errorf("it is not known yet how the last turn ended, try again when that is settled")
+	}
 	if err := m.Team.SetSelections(tx, member, p.before, p.next); err != nil {
 		return err
 	}
