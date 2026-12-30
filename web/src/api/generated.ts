@@ -48,6 +48,10 @@ export interface CommandResult {
   files: CommandFile[];
 }
 
+export interface CoreKey {
+  public_key: string;
+}
+
 /** Error is the body of every response that is not a success. */
 export interface Error {
   code: ErrorCode;
@@ -56,6 +60,31 @@ export interface Error {
 }
 
 export type ErrorCode = "invalid" | "denied" | "not_found" | "conflict" | "too_large" | "busy" | "offline" | "unavailable" | "timeout" | "internal";
+
+export interface HostRegistered {
+  id: string;
+}
+
+/**
+ * HostRegistration accepts the record printed by host init. The bind address
+ * is not a trusted dial target; only the operator supplies the Boat endpoint.
+ */
+export interface HostRegistration {
+  id: string;
+  public_key: string;
+  mode: string;
+  address?: string;
+  endpoint?: string;
+}
+
+export interface HostStatus {
+  id: string;
+  online: boolean;
+  ready: boolean;
+  generation: number;
+  version?: string;
+  problem?: string;
+}
 
 /** ObjectKind is the kind of an object that screens show. */
 export type ObjectKind = "account" | "machine" | "member" | "project";
