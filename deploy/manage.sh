@@ -92,11 +92,10 @@ select_release() {
         ln -sfn "$root/current/$unit" "$unitdir/$unit"
     done
     "${ctl[@]}" daemon-reload
-    for unit in "${units[@]}"; do
-        if "${ctl[@]}" is-failed --quiet "$unit"; then
-            "${ctl[@]}" reset-failed "$unit"
-        fi
-    done
+    # A sequence of deliberate restarts (install, rollback, restore) can hit
+    # systemd's start limit even for a healthy service. Fresh units may not be
+    # loaded yet, so only the restart below is required to succeed.
+    "${ctl[@]}" reset-failed "${units[@]}" 2>/dev/null || :
     "${ctl[@]}" restart "${units[@]}"
     bash "$root/current/manage.sh" healthy
     "${ctl[@]}" enable "${units[@]}"
@@ -139,6 +138,28 @@ rev=$(cat "$stage/commit")
 [[ $rev =~ ^[a-f0-9]{40}$ ]]
 site "$@" > "$stage/site.env"
 release=$root/releases/$rev
+# Publish only complete, verified runtimes under the deployment lock. No copy
+# into later releases (or their backups), and no download on the server.
+mkdir -p "$root/runtimes"
+while read -r digest file; do
+    runtime=$root/runtimes/$digest
+    if [[ ! -d $runtime ]]; then
+        [[ -f providers/$file ]] || fail "Copy providers/$file next to projects.run"
+        cp "providers/$file" "$stage/archive"
+        echo "$digest  $stage/archive" | sha256sum --check --quiet
+        mkdir "$stage/runtime"
+        tar --no-same-owner -C "$stage/runtime" -xzf "$stage/archive"
+        rm "$stage/archive"
+        mv "$stage/runtime" "$runtime"
+    fi
+    target=${file%.tar.gz}
+    if [[ $target == claude ]]; then
+        # Node resolves transitive imports from the physical node_modules.
+        target=claude/node_modules
+        runtime+=/node_modules
+    fi
+    ln -sfn "$runtime" "$stage/providers/$target"
+done < "$stage/providers.sha256"
 if grep -q '^PROJECTS_ORIGIN=https:' "$stage/site.env"; then
     release+=.$(sha256sum "$stage/site.env" | cut -c1-12)
 fi
