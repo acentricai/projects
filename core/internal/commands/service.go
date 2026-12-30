@@ -167,8 +167,15 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	if q.Kind == AgentBash && s.handlers.Deliver == nil {
 		return Status{}, problem.Unavailable.Errorf("Bash delivery unavailable")
 	}
+	if q.Kind == AgentBash {
+		if err := s.machines.WaitReady(ctx, q.Machine); err != nil {
+			return Status{}, err
+		}
+	}
 	var lease machines.Lease
-	if q.Kind == Automation {
+	if q.Kind == Setup {
+		lease, err = s.machines.AcquireSetup(ctx, q.Machine, q.Key)
+	} else if q.Kind == Automation {
 		ready, cancel := context.WithTimeout(ctx, 35*time.Second)
 		lease, err = s.machines.AcquireReady(ready, q.Machine)
 		cancel()
@@ -221,6 +228,11 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 		st = Status{
 			ID: id.New[id.Command](), Machine: q.Machine, Kind: q.Kind, Agent: q.Agent,
 			SubmittedAt: time.Now().UTC(), Command: link.Command{ID: native, State: Dispatching},
+		}
+		if q.Kind == Setup {
+			if err := s.machines.BindSetup(tx, q.Machine, q.Key, st.ID); err != nil {
+				return err
+			}
 		}
 		return s.insert(tx, req, &st)
 	})
@@ -353,11 +365,18 @@ func (s *Service) OpenRuntimeOutput(ctx context.Context, st Status, opts link.Ou
 	return s.openSnapshot(ctx, st, opts)
 }
 
+func (s *Service) outputLease(ctx context.Context, st Status) (machines.Lease, error) {
+	if st.Kind == Setup {
+		return s.machines.AcquireSetupOutput(ctx, st.Machine)
+	}
+	return s.machines.Acquire(ctx, st.Machine)
+}
+
 func (s *Service) openSnapshot(ctx context.Context, st Status, opts link.OutputOptions) (io.ReadCloser, error) {
 	if st.Command.State == Failed {
 		return nil, link.ErrNotFound
 	}
-	lease, err := s.machines.Acquire(ctx, st.Machine)
+	lease, err := s.outputLease(ctx, st)
 	if err != nil {
 		return nil, err
 	}
@@ -389,11 +408,26 @@ func (s *Service) Forget(ctx context.Context, c id.Command) error {
 	if err != nil {
 		return err
 	}
+	if st.Kind == Setup {
+		err := s.db.Read(ctx, func(tx *store.Tx) error {
+			pending, err := s.machines.PendingSetup(tx, c)
+			if err != nil {
+				return err
+			}
+			if pending {
+				return problem.Conflict.Errorf("setup not settled")
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
 	if !st.removable() {
 		return problem.Conflict.Errorf("command still in use")
 	}
 	if st.Command.State != Failed {
-		lease, err := s.machines.Acquire(ctx, st.Machine)
+		lease, err := s.outputLease(ctx, st)
 		if err == nil {
 			defer lease.Release()
 			err = lease.Machine.ForgetCommand(ctx, st.Command.ID)
