@@ -167,7 +167,19 @@ func (s *Service) reconcile(ctx context.Context, t turn, session accounts.Repair
 			case report.RunID != string(t.run):
 				return ErrConflict
 			case report.CanAdopt:
-				return s.adopt(ctx, t, session, events, report)
+				if report.NativeState != provider.NativeRunCompleted || report.ItemsPartial || report.EvidenceID == "" {
+					return ErrConflict // Internally inconsistent provider evidence.
+				}
+				ack, err := s.review(ctx, t, events, report)
+				if err == nil {
+					// Never roll back on a lost reply. The provider may have committed.
+					return s.adopt(ctx, t, session, ack)
+				}
+				// A disagreement before adoption does not invalidate a verified
+				// rollback point. Do not mask a database or cancellation error.
+				if !report.CanRollback || (err != ErrConflict && err != ErrUnsettled) {
+					return err
+				}
 			case !report.CanRollback:
 				return ErrUnsettled
 			}
@@ -177,22 +189,17 @@ func (s *Service) reconcile(ctx context.Context, t turn, session accounts.Repair
 	return provider.ErrSessionBusy
 }
 
-// adopt completes a turn that the model finished, but that nobody committed. Only
-// the last message may be missing here. A missing tool result or steer is never
-// made up from what the provider shows.
-func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, events []provider.Event, report provider.RecoveryReport) error {
+// review checks the evidence before asking the provider to commit. Only the
+// last message may be missing here. Never invent a tool result or a steer.
+func (s *Service) review(ctx context.Context, t turn, events []provider.Event, report provider.RecoveryReport) (provider.Adoption, error) {
+	var ack provider.Adoption
 	n := len(report.Items)
-	if report.NativeState != provider.NativeRunCompleted || report.ItemsPartial || report.EvidenceID == "" || n < 2 || len(events) > n || len(events) < n-1 {
-		return ErrConflict
-	}
-	for i, e := range events {
-		if !sameItem(e.Item, report.Items[i]) {
-			return ErrConflict
-		}
+	if n < 2 {
+		return ack, ErrConflict
 	}
 	answer, ok := report.Items[n-1].(provider.AssistantMessage)
-	if !ok || answer.Text == "" {
-		return ErrConflict
+	if !ok || answer.Text == "" || !matches(events, report.Items) {
+		return ack, ErrConflict
 	}
 	c := provider.RunCheckpoint{RunID: string(t.run), FinalSequence: uint64(n - 1), Steers: report.Steers}
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
@@ -204,10 +211,14 @@ func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, ev
 		return validate(tx, t.run, c)
 	})
 	if err != nil {
-		return err
+		return ack, err
 	}
+	return provider.Adoption{RunID: c.RunID, FinalSequence: c.FinalSequence, EvidenceID: report.EvidenceID, Reconciled: true}, nil
+}
+
+func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, ack provider.Adoption) error {
 	fault.Point("loop/adopt/after-save")
-	if _, err := session.Adopt(ctx, provider.Adoption{RunID: c.RunID, FinalSequence: c.FinalSequence, EvidenceID: report.EvidenceID, Reconciled: true}); err != nil {
+	if _, err := session.Adopt(ctx, ack); err != nil {
 		return err
 	}
 	fault.Point("loop/adopt/after-provider")
@@ -215,7 +226,7 @@ func (s *Service) adopt(ctx context.Context, t turn, session accounts.Repair, ev
 	if err != nil {
 		return err
 	}
-	if l := st.LastCommitted; st.SessionID != t.session || st.State != provider.SessionIdle || l == nil || !l.Adopted || l.RunID != c.RunID || l.FinalSequence != c.FinalSequence {
+	if l := st.LastCommitted; st.SessionID != t.session || st.State != provider.SessionIdle || l == nil || !l.Adopted || l.RunID != ack.RunID || l.FinalSequence != ack.FinalSequence {
 		return ErrConflict
 	}
 	return s.db.Write(ctx, func(tx *store.Tx) error { return s.commit(tx, t, *st.LastCommitted) })

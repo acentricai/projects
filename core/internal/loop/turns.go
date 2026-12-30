@@ -347,7 +347,7 @@ func validate(tx *store.Tx, run id.Run, c provider.RunCheckpoint) error {
 			return ErrUnsettled
 		}
 	}
-	if !final {
+	if !final || c.FinalSequence != uint64(len(events)-1) {
 		return ErrUnsettled
 	}
 	return nil
