@@ -184,3 +184,39 @@ func (s *Service) persist(r registration) func(context.Context, remote.State) er
 		})
 	}
 }
+
+// Enroll is the keyed operator operation. An installation retry may refresh
+// an existing Host, but a second independent enrollment must not reuse a key.
+func (s *Service) Enroll(ctx context.Context, request store.Request, host id.Host, key link.PublicKey, endpoint string) error {
+	err := s.db.Write(ctx, func(tx *store.Tx) error {
+		_, replay, err := store.Replay(tx, request)
+		if err != nil {
+			return err
+		}
+		var enrolled bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM hosts WHERE public_key=?)`, key).Scan(&enrolled); err != nil {
+			return err
+		}
+		if replay {
+			if !enrolled {
+				return problem.NotFound.Errorf("Host has been revoked")
+			}
+			return nil
+		}
+		if enrolled {
+			return problem.Conflict.Errorf("Host key is already in use")
+		}
+		registered, err := s.RegisterAt(tx, key, endpoint)
+		if err != nil {
+			return err
+		}
+		if registered != host {
+			return problem.Conflict.Errorf("Host ID does not match the key")
+		}
+		return store.Save(tx, request, string(host))
+	})
+	if err != nil {
+		return err
+	}
+	return s.sync()
+}

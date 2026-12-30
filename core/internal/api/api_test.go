@@ -265,7 +265,7 @@ func (s *stream) next(t *testing.T, into any) (name string) {
 func TestChanges(t *testing.T) {
 	db := storetest.Open(t, events.Schema)
 	log := events.New()
-	s, err := New(Status(api.Status{}), Changes(db, log))
+	s, err := build([]api.Route{{Method: "GET", Path: "/v1/changes", For: api.Browser}}, Changes(db, log))
 	check(t, err)
 	client, _ := start(t, s)
 	touch := func(ids ...string) {
