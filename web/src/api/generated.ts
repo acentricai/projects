@@ -262,6 +262,8 @@ export interface EditOwner {
   /** Up to 100 characters. */
   name?: string;
   avatar?: NewAvatar;
+  /** Empty means UTC. An unknown one is "invalid". */
+  timezone?: string;
 }
 
 /**
@@ -288,6 +290,46 @@ export interface Error {
 }
 
 export type ErrorCode = "invalid" | "denied" | "not_found" | "conflict" | "too_large" | "busy" | "offline" | "unavailable" | "timeout" | "internal";
+
+export interface GitHubAccount {
+  id: string;
+  name: string;
+  /** If false, ask the owner to reconnect. */
+  connected: boolean;
+  /** API path to the saved avatar. */
+  picture?: string;
+}
+
+export interface GitHubLogin {
+  id: string;
+  account?: string;
+  status: GitHubLoginStatus;
+  url?: string;
+  user_code?: string;
+  expires_at?: string;
+  /** declined, expired, wrong_github or sign_in_failed. */
+  problem?: string;
+}
+
+/** GitHubLoginStatus disappears with the login after success or cancellation. */
+export type GitHubLoginStatus = "starting" | "waiting" | "failed";
+
+/**
+ * GitHubSettings lists accounts in connection order. Commands use the first
+ * connected one. To disconnect an account, pass ?next= with the ID of the
+ * first connected account that would remain.
+ */
+export interface GitHubSettings {
+  accounts: GitHubAccount[];
+  access_url: string;
+  /** Only for the client that started it. */
+  login?: GitHubLogin;
+}
+
+export interface GitHubSignIn {
+  /** For reconnect only. */
+  account?: string;
+}
 
 /**
  * Grants are the models that a project may use, by account and model ID. What is
@@ -365,6 +407,16 @@ export interface Limits {
   zero_spend_cap?: boolean;
   pools?: LimitPool[];
   windows: LimitWindow[];
+}
+
+/**
+ * MachineLink reserves the ID of a personal Machine. Treat the command
+ * as a secret. Issuing another link replaces this client's previous one.
+ */
+export interface MachineLink {
+  id: string;
+  command: string;
+  expires_at: string;
 }
 
 export interface MachineNetwork {
@@ -500,8 +552,25 @@ export interface Owner {
   /** Empty until setup is finished. */
   name: string;
   avatar: Avatar;
+  /** Such as "Europe/Berlin", or "UTC" until it is set. New projects start with it. */
+  timezone: string;
   /** Goes up with every edit. */
   revision: number;
+}
+
+/**
+ * PersonalMachine includes offline Machines. Only an available one may
+ * be chosen for a new Manager. Removing it never deletes the computer.
+ */
+export interface PersonalMachine {
+  id: string;
+  name: string;
+  os: string;
+  arch: string;
+  online: boolean;
+  available: boolean;
+  /** The project using it, if any. */
+  project?: string;
 }
 
 /** Port is a TCP port on which a program on the Manager's Machine listens. */
@@ -581,6 +650,26 @@ export interface SetCompaction {
   revision: number;
   /** Codex threshold or Claude window (at least 100000). Zero restores default. */
   tokens: number;
+}
+
+/**
+ * Setup says what a new installation has so far. It reports what Core knows and
+ * contacts nobody. The order of the steps is the client's business.
+ */
+export interface Setup {
+  /** A provider account is connected. */
+  accounts: boolean;
+  /** Boat has a key. */
+  boat: boolean;
+  /** A GitHub account is connected. */
+  github: boolean;
+  /** The owner has a name. */
+  owner: boolean;
+  /**
+   * The project that was created with the key "first-project". It stays here
+   * after that project is deleted. Then new projects need a fresh key.
+   */
+  first_project?: string;
 }
 
 export interface SpendLimit {
@@ -704,9 +793,20 @@ export interface Routes {
   "GET /v1/boat": { key: false; response: BoatAccount };
   "PUT /v1/boat": { key: false; request: EditBoat; response: BoatAccount };
   "GET /v1/changes": { key: false; events: Change };
+  "POST /v1/github/check": { key: false; response: GitHubSettings };
+  "GET /v1/github/picture/{version}": { key: false };
+  "DELETE /v1/github/sign-in/{login}": { key: false };
+  "POST /v1/github/sign-in": { key: false; request: GitHubSignIn };
+  "DELETE /v1/github/{account}": { key: false };
+  "GET /v1/github": { key: false; response: GitHubSettings };
+  "DELETE /v1/machine-links/{link}": { key: false };
+  "GET /v1/machine-links": { key: false; response: MachineLink[] };
+  "POST /v1/machine-links": { key: true; response: MachineLink };
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
+  "DELETE /v1/personal-machines/{machine}": { key: false };
+  "GET /v1/personal-machines": { key: false; response: PersonalMachine[] };
   "GET /v1/projects/{project}/accounts/{account}/models/{model}": { key: false; response: Model };
   "GET /v1/projects/{project}/accounts/{account}/models": { key: false; response: Model[] };
   "GET /v1/projects/{project}/accounts": { key: false; response: Account[] };
@@ -727,5 +827,6 @@ export interface Routes {
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };
   "POST /v1/projects": { key: true; request: CreateProject; response: Project };
+  "GET /v1/setup": { key: false; response: Setup };
   "GET /v1/status": { key: false; response: Status };
 }

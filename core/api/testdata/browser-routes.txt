@@ -1,5 +1,9 @@
 DELETE /v1/account-logins/{login}
 DELETE /v1/accounts/{account}
+DELETE /v1/github/sign-in/{login}
+DELETE /v1/github/{account}
+DELETE /v1/machine-links/{link}
+DELETE /v1/personal-machines/{machine}
 DELETE /v1/projects/{project}
 DELETE /v1/projects/{project}/manager/terminals/{terminal}
 GET /v1/accounts
@@ -9,8 +13,12 @@ GET /v1/accounts/{account}/models
 GET /v1/accounts/{account}/models/{model}
 GET /v1/boat
 GET /v1/changes
+GET /v1/github
+GET /v1/github/picture/{version}
+GET /v1/machine-links
 GET /v1/owner
 GET /v1/owner/avatar/{version}
+GET /v1/personal-machines
 GET /v1/projects
 GET /v1/projects/{project}/accounts
 GET /v1/projects/{project}/accounts/{account}/models
@@ -22,6 +30,7 @@ GET /v1/projects/{project}/manager/terminal
 GET /v1/projects/{project}/manager/terminals
 GET /v1/projects/{project}/members
 GET /v1/projects/{project}/members/{member}/messages
+GET /v1/setup
 GET /v1/status
 PATCH /v1/accounts/{account}
 PATCH /v1/owner
@@ -29,6 +38,9 @@ PATCH /v1/projects/{project}
 POST /v1/account-logins
 POST /v1/account-logins/{login}
 POST /v1/accounts/{account}/sign-out
+POST /v1/github/check
+POST /v1/github/sign-in
+POST /v1/machine-links
 POST /v1/projects
 POST /v1/projects/{project}/attachments
 POST /v1/projects/{project}/members

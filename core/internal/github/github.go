@@ -88,7 +88,7 @@ func (g *Service) Close() {
 	g.tasks.Wait()
 }
 
-func (g *Service) touch(tx *store.Tx) error { return g.log.Touch(tx, "github", "settings") }
+func (g *Service) touch(tx *store.Tx) error { return g.log.Touch(tx, events.GitHub, "settings") }
 
 func (g *Service) changed(tx *store.Tx, r sql.Result) error {
 	n, err := r.RowsAffected()
@@ -102,6 +102,14 @@ func (g *Service) changed(tx *store.Tx, r sql.Result) error {
 // organization to approve it.
 func (g *Service) AccessURL() string {
 	return g.at.Site + "/settings/connections/applications/" + g.at.ClientID
+}
+
+// Connected is the installation-wide setup check. It reads the same local
+// authorization state as List and does not contact GitHub or refresh tokens.
+func Connected(tx *store.Tx) (bool, error) {
+	var connected bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM github WHERE repo_access=1 AND access_token!='')`).Scan(&connected)
+	return connected, err
 }
 
 // List returns all accounts in command preference order.

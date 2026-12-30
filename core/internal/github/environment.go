@@ -29,15 +29,24 @@ func validGrantScopes(granted string) bool {
 func (g *Service) CommandEnvironment(assigned func(*store.Tx, id.Machine) (bool, error)) func(context.Context, id.Machine) (map[string]string, error) {
 	return func(ctx context.Context, m id.Machine) (map[string]string, error) {
 		var ok bool
-		err := g.db.Read(ctx, func(tx *store.Tx) error {
+		check := func(tx *store.Tx) error {
 			var err error
 			ok, err = assigned(tx, m)
 			return err
-		})
-		if err != nil || !ok {
+		}
+		if err := g.db.Read(ctx, check); err != nil || !ok {
 			return nil, err
 		}
-		return g.Environment(ctx)
+		env, err := g.Environment(ctx)
+		if err != nil || env == nil {
+			return nil, err
+		}
+		// A refresh may have taken seconds. The Machine can have lost its
+		// assignment in the meantime, even if it is still online.
+		if err := g.db.Read(ctx, check); err != nil || !ok {
+			return nil, err
+		}
+		return env, nil
 	}
 }
 

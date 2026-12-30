@@ -9,6 +9,7 @@ var Routes = slices.Concat(
 	changesRoutes,
 	attachmentRoutes,
 	clientRoutes,
+	githubRoutes,
 	hostRoutes,
 	machineRoutes,
 	CommandRoutes,
@@ -20,4 +21,5 @@ var Routes = slices.Concat(
 	projectRoutes,
 	terminalRoutes,
 	workspaceRoutes,
+	setupRoutes,
 )
