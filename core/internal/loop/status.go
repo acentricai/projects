@@ -121,7 +121,7 @@ func release(tx *store.Tx, a id.Agent, force bool) error {
 	if _, err := tx.Exec(`DELETE FROM waits WHERE agent=? AND (due<0 OR ?)`, a, force); err != nil || !force {
 		return err
 	}
-	_, err := tx.Exec(`UPDATE repairs SET due=0 WHERE run IN (SELECT run FROM turns WHERE agent=? AND state='uncertain')`, a)
+	_, err := tx.Exec(`UPDATE repairs SET due=0 WHERE run IN (SELECT run FROM turns WHERE agent=? AND state IN ('active', 'uncertain') AND state='uncertain')`, a)
 	return err
 }
 
@@ -130,7 +130,7 @@ func running(tx *store.Tx, agents []id.Agent) (runs []id.Run, err error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT run FROM turns WHERE state='active' AND agent IN (SELECT value FROM json_each(?))`, string(list))
+	rows, err := tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='active' AND agent IN (SELECT value FROM json_each(?))`, string(list))
 	if err != nil {
 		return nil, err
 	}

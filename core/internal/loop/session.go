@@ -65,7 +65,8 @@ func (s *Service) prepare(ctx context.Context, a admission, p accounts.Sessions)
 		// The newest turn that the conversation remembers. If there is none, its
 		// session may still be empty and usable.
 		err = tx.QueryRow(`SELECT session, iif(state='rolled_back', '', run), account, model FROM turns
- WHERE agent=? ORDER BY state='rolled_back', number DESC LIMIT 1`, a.Agent).Scan(&out.turn.session, &last, &account, &model)
+ WHERE number=coalesce((SELECT max(number) FROM turns WHERE agent=?1 AND state<>'rolled_back'), (SELECT max(number) FROM turns WHERE agent=?1))`,
+			a.Agent).Scan(&out.turn.session, &last, &account, &model)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

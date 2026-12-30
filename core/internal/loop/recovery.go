@@ -69,7 +69,7 @@ func (s *Service) recover(ctx context.Context, run id.Run) error {
 }
 
 func unsettled(tx *store.Tx, a id.Agent) (open bool, err error) {
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM turns WHERE agent=? AND state='uncertain')`, a).Scan(&open)
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM turns WHERE agent=? AND state IN ('active', 'uncertain') AND state='uncertain')`, a).Scan(&open)
 	return open, err
 }
 

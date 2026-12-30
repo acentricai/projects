@@ -120,7 +120,7 @@ func (s *Service) scan(ctx context.Context) (f found, err error) {
 		rows, err := tx.Query(`SELECT i.agent, coalesce(w.due, 0) FROM (SELECT DISTINCT agent FROM inputs WHERE run IS NULL) i
  LEFT JOIN loops l ON l.agent=i.agent LEFT JOIN waits w ON w.agent=i.agent
  WHERE coalesce(l.paused, 0)=0 AND coalesce(l.problem, '')='' AND coalesce(w.due, 0)>=0
- AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.agent=i.agent AND t.state='uncertain')`)
+ AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.agent=i.agent AND t.state IN ('active', 'uncertain') AND t.state='uncertain')`)
 		if err != nil {
 			return err
 		}
@@ -145,7 +145,7 @@ func (s *Service) scan(ctx context.Context) (f found, err error) {
 		}
 		// Also of paused and archived agents. A problem needs somebody to act first.
 		rows, err = tx.Query(`SELECT t.agent, t.run, coalesce(r.due, 0) FROM turns t LEFT JOIN repairs r ON r.run=t.run
- LEFT JOIN loops l ON l.agent=t.agent WHERE t.state='uncertain' AND coalesce(l.problem, '')=''`)
+ LEFT JOIN loops l ON l.agent=t.agent WHERE t.state IN ('active', 'uncertain') AND t.state='uncertain' AND coalesce(l.problem, '')=''`)
 		if err != nil {
 			return err
 		}

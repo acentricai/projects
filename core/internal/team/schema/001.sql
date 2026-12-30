@@ -1,7 +1,8 @@
 -- Revisions go up when something changes that decides how an agent may run: the
 -- grants of its project, its model, its account.
 CREATE TABLE projects (
- id TEXT PRIMARY KEY,
+ number INTEGER PRIMARY KEY AUTOINCREMENT, -- The order of creation.
+ id TEXT NOT NULL UNIQUE,
  name TEXT NOT NULL,
  timezone TEXT NOT NULL,
  revision INTEGER NOT NULL DEFAULT 1,

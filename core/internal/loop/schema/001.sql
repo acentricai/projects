@@ -21,6 +21,7 @@ CREATE TABLE turns (
  state TEXT NOT NULL CHECK (state IN ('active', 'uncertain', 'committed', 'adopted', 'rolled_back')),
  final INTEGER -- The sequence of the last message of a finished turn.
 ) STRICT;
+-- A query uses this index only if it has the same words: state IN (…).
 CREATE UNIQUE INDEX turns_unfinished ON turns (agent) WHERE state IN ('active', 'uncertain');
 CREATE INDEX turns_agent ON turns (agent, number);
 

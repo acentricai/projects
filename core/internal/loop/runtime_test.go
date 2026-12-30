@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -410,4 +411,44 @@ func TestSteerUncertain(t *testing.T) {
 	if log := w.transcript(a); slices.ContainsFunc(log, func(e Entry) bool { return e.Outcome == "uncertain" }) {
 		t.Fatal(log)
 	}
+}
+
+// The cancel comes when the provider has already committed. The commit counts.
+func TestCommitBeatsCancel(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.send(a, "one", team.Direct)
+	x := receive(t, w.turns)
+	reached, release := faulttest.Block(t, "loop/run/returned")
+	x.Finish("done")
+	receive(t, reached)
+	w.pause(a)
+	release()
+	w.wait(a, "stopped", func(st Status) bool { return st.Phase == "" })
+	if log := w.transcript(a); len(log) != 2 || log[1].Outcome != "committed" {
+		t.Fatal(log)
+	}
+	equal(t, "states", states(w.inputs(a)), Delivered)
+}
+
+// A provider that asks for a tool without a stored call, or twice, is broken.
+func TestToolNeedsStoredCall(t *testing.T) {
+	w := newWorld(t, nil)
+	w.loop.tools = w.tools
+	a := w.member()
+	w.send(a, "one", team.Direct)
+	x, _, err := w.begin(a, "run")
+	check(t, err)
+	d := driver{s: w.loop, slot: &slot{wake: make(chan struct{}, 1)}, turn: x, calls: map[string]*call{}, returned: map[string]Evidence{}}
+	c := provider.ToolCall{ID: "c", Name: "test", Arguments: json.RawMessage("{}")}
+	_, err = d.tool(t.Context(), c)
+	want(t, err, provider.ErrProtocol)
+	want(t, d.event(t.Context(), provider.Event{RunID: "other", Sequence: 1, Item: c}), ErrConflict)
+	check(t, d.event(t.Context(), provider.Event{RunID: "run", Sequence: 1, Item: c}))
+	go func() { close((<-w.tools.(gates)).done) }()
+	_, err = d.tool(t.Context(), c)
+	check(t, err)
+	_, err = d.tool(t.Context(), c)
+	want(t, err, provider.ErrProtocol)
 }
