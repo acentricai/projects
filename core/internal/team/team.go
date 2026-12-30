@@ -27,7 +27,7 @@ func New(log *events.Log) *Service { return &Service{log} }
 
 type NewProject struct {
 	Name     string
-	Timezone string // Empty is UTC.
+	Timezone string // Empty is that of the owner.
 	Grants   accounts.Grants
 	Manager  NewMember
 }
@@ -50,16 +50,21 @@ type NewSubagent struct {
 // CreateProject creates a project with its Manager.
 func (s *Service) CreateProject(tx *store.Tx, n NewProject) (Subject, error) {
 	if n.Timezone == "" {
-		n.Timezone = "UTC"
+		owner, err := GetOwner(tx)
+		if err != nil {
+			return Subject{}, err
+		}
+		n.Timezone = owner.Timezone
 	}
-	if zone, err := time.LoadLocation(n.Timezone); err != nil || zone == time.Local {
-		return Subject{}, problem.Invalid.Errorf("unknown timezone %q", n.Timezone)
+	zone, err := timezone(n.Timezone)
+	if err != nil {
+		return Subject{}, err
 	}
 	if !validName(n.Name) {
 		return Subject{}, errName
 	}
 	p := id.New[id.Project]()
-	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, created) VALUES(?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), n.Timezone, now()); err != nil {
+	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, created) VALUES(?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), zone, now()); err != nil {
 		return Subject{}, err
 	}
 	if err := insertGrants(tx, p, n.Grants); err != nil {
@@ -95,6 +100,9 @@ func (s *Service) insertMember(tx *store.Tx, p id.Project, role, by Role, n NewM
 	}
 	if n.Machine == "" || n.Choice.Account == "" {
 		return Subject{}, problem.Invalid.Errorf("a member needs a Machine and an account")
+	}
+	if _, err := accounts.Get(tx, n.Choice.Account); err != nil {
+		return Subject{}, err
 	}
 	m := id.New[id.Member]()
 	if _, err := tx.Exec(`INSERT INTO members(id, project, role, name, creator, machine, account, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,

@@ -16,11 +16,16 @@ import (
 	"github.com/acentricai/projects/internal/link"
 )
 
-const dialLimit = 10 * time.Second
+const (
+	dialLimit = 10 * time.Second
+	// For asking a port and for Gateway to record the access. Waking the Machine
+	// comes before.
+	checkLimit = 5 * time.Second
+)
 
 // dial opens one connection to a port of the Machine.
-func (a access) dial(port uint16) (net.Conn, error) {
-	ctx, cancel := context.WithTimeout(a.Context, dialLimit)
+func (a access) dial(port uint16, deadline time.Time) (net.Conn, error) {
+	ctx, cancel := context.WithDeadline(a.Context, deadline)
 	defer cancel()
 	conn, err := a.Machine.DialLoopback(ctx, port)
 	if errors.Is(err, link.ErrNotFound) {
@@ -41,12 +46,14 @@ func (ws *workspace) checkPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var out api.Preview
 	err := ws.use(r, "", func(a access) error {
-		conn, err := a.dial(in.Port)
+		deadline := time.Now().Add(checkLimit)
+		conn, err := a.dial(in.Port, deadline)
 		if err != nil {
 			return err
 		}
-		out.Machine = a.ID
-		return conn.Close()
+		err = conn.Close()
+		out = api.Preview{Machine: a.ID, LeftMillis: time.Until(deadline).Milliseconds()}
+		return err
 	})
 	reply(w, r, out, err)
 }
@@ -69,7 +76,7 @@ func (ws *workspace) connectPreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	err = ws.use(r, want, func(a access) error {
-		target, err := a.dial(uint16(port))
+		target, err := a.dial(uint16(port), time.Now().Add(dialLimit))
 		if err != nil {
 			return err
 		}

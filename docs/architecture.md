@@ -168,9 +168,9 @@ A module gets what it **calls** when it is constructed, and the functions that c
 | `provider` + `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in | Native checkpoint and profile files | – |
 | `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. | `accounts`, `sessions`, `usage` | store, events, provider |
 | `hosts` | Enrolled Hosts, their keys, live sessions, packages, install links | `hosts`, `install_links` | store, events, link |
-| `machines` + `boat` | Reserving, setting up, waking and removing Machines; templates | `machines`, `machine_defaults`, `templates` | store, events, link, hosts |
+| `machines` + `boat` | Reserving, setting up, waking and removing Machines; reservations, Boat credentials, templates | `machines`, `machine_defaults`, `templates` | store, events, link, hosts |
 | `commands` + `bash` | Running a command at most once and delivering its result | `commands` | store, events, link, hosts, machines |
-| `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants, archive | `owner`, `projects`, `members`, `agents`, `grants` | store, events, accounts |
+| `team` | Who exists and what they may do: owner, projects (including future sandbox size and setup), members, subagents, assignments, grants, archive | `owner`, `projects`, `members`, `agents`, `grants` | store, events, accounts |
 | `loop` | An agent's inputs, turns, waits and transcript | `loops`, `inputs`, `turns`, `transcript`, `waits`, `repairs`, `boundaries` | store, events, team, accounts, provider |
 | `messages` | Conversations, attachments, read marks | `messages`, `attachments`, `deliveries`, `reads` | store, events, link, team, loop, machines |
 | `resources` | External tools and who may use them | `resources`, `resource_grants`, `revocations` | store, events, team |
@@ -273,7 +273,7 @@ Both become internal packages. Each piece lists the files it took and the source
 
 **One database** holds everything Core knows. Outside it are only provider profile directories, Core's private key, attachment files and Host packages. A backup stops Core and copies the database and those files together. Gateway has its own small database. Losing it means pairing browsers again.
 
-**The writer.** One queue of limited length. No nested writes, and no network, provider or Machine call inside. `store` logs a write over 100 ms and fails a test over 1 s. On my Machine, with 32 callers, one queued writer reached 9,864 writes per second with a worst case of 7 ms. Competing writers reached 1,363 with a worst case of 1,450 ms. Heavy fixed bytes such as images may move to files if load tests ask for it. Transcript events and their links to inputs stay in the database.
+**The writer.** One queue of limited length. No nested writes, and no network, provider or Machine call inside. `store` logs a write over 100 ms and fails a test over 1 s. Competing writers would be slower and wait up to 1.5 s for each other. **Writes that wait at the same moment share one commit.** A commit waits for the disk, 1 to 6 ms on our Machines, which is longer than most writes need for everything else. Each write still succeeds or fails alone, through a savepoint, and nobody is told that a write succeeded before it is on the disk. With 100 agents starting at once, the 99th percentile of the wait fell from 190–1,240 ms to 26–69 ms on a slow disk. Heavy fixed bytes such as images may move to files if load tests ask for it. Transcript events and their links to inputs stay in the database.
 
 **Project journal.** It holds the 11 public event types that agents and automations can see. Modules write them in the same transaction as the change, which replaces 12 SQL triggers. It is not the screen's change list: feeding screen changes into it would wake automations for the wrong reasons.
 
@@ -476,7 +476,7 @@ Shared files are `app`, the dependency table and `go.mod`. Changes to them go th
 
 **One writer for everything.**
 *Wrong if* a run with 100 busy agents shows writes waiting over 50 ms at the 99th percentile.
-*Then* shorten the slow writes and move fixed bytes to files. Splitting the transcript from its inputs is not an option, because they must commit together.
+*Then* first look whether the time goes into commits or into the writes themselves. Shared commits solve the former. For the latter, shorten the slow writes and move fixed bytes to files. Splitting the transcript from its inputs is not an option, because they must commit together.
 
 **Gateway apart from Core.**
 *Wrong if* Gateway needs to know what a member or agent is, or most API changes need Gateway changes.

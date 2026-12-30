@@ -4,17 +4,19 @@
 // client, pairs browsers, and passes Core's browser routes on.
 // Owns: the session cookie and the limit on pairing attempts.
 // Not here: anything about projects, members or Machines, and any Core route by
-// name, except for dropping what was pending for a removed device.
+// name, except for previews and for dropping what was pending for a removed device.
 package server
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -25,19 +27,20 @@ import (
 )
 
 type Config struct {
-	Origin  string // Where browsers find Gateway, such as https://projects.example.com.
-	Core    string // Path of client.sock.
-	Web     fs.FS  // The built web client. Nil serves none, for development with Vite.
-	Devices *devices.Devices
+	Origin string // Where browsers find Gateway, such as https://projects.example.com.
+	Core   string // Path of client.sock.
+	Web    fs.FS  // The built web client. Nil serves none, for development with Vite.
+	DB     *sql.DB
 }
 
 type Server struct {
-	origin  *url.URL
-	devices *devices.Devices
-	core    *core
-	limits  limiter
-	mux     *http.ServeMux
-	policy  string // Of the web client's page.
+	origin   *url.URL
+	devices  *devices.Devices
+	previews *previews.Previews
+	core     *core
+	limits   limiter
+	mux      *http.ServeMux
+	policy   string // Of the web client's page.
 }
 
 func New(c Config) (*Server, error) { return build(c, api.Routes) }
@@ -47,7 +50,8 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{origin: origin, devices: c.Devices, core: newCore(c.Core), mux: http.NewServeMux(), policy: pagePolicy(origin)}
+	s := &Server{origin: origin, devices: devices.New(c.DB), core: newCore(c.Core), mux: http.NewServeMux(), policy: pagePolicy(origin)}
+	s.previews = previews.New(c.DB, s.devices, s.core, origin)
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("GET /api/session", s.paired(s.session))
 	s.mux.HandleFunc("DELETE /api/session", s.paired(s.signOut))
@@ -56,13 +60,16 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	s.mux.HandleFunc("DELETE /api/devices/{id}", s.paired(s.remove))
 	s.mux.HandleFunc("POST /api/pairing-keys", s.paired(s.newKey))
 	s.mux.HandleFunc("DELETE /api/pairing-keys/{id}", s.paired(s.cancelKey))
+	s.mux.HandleFunc(openPreview, s.paired(s.openPreview))
 	// Every route of Core is registered, also those that browsers may not call. A
 	// browser route with a wildcard could otherwise carry a request to a more
 	// specific route that Core knows and Gateway does not.
 	for _, r := range routes {
-		if r.For == api.Browser {
+		switch {
+		case r.Pattern() == openPreview: // Answered above.
+		case r.For == api.Browser:
 			s.mux.HandleFunc(r.Pattern(), s.paired(s.core.pass))
-		} else {
+		default:
 			s.mux.HandleFunc(r.Pattern(), notFound)
 		}
 	}
@@ -127,6 +134,10 @@ func pagePolicy(origin *url.URL) string {
 
 // ServeHTTP checks what holds for every request, whoever sends it.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if label, ok := s.previews.Label(r.Host); ok {
+		s.previews.Serve(w, r, label)
+		return
+	}
 	data := strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/v1/")
 	h := w.Header()
 	h.Set("Cache-Control", "no-store")
@@ -137,9 +148,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Security-Policy", dataPolicy)
 	}
 	if !strings.EqualFold(r.Host, s.origin.Host) {
-		// Caddy asks this before it gets a certificate. There are no previews yet.
-		if r.URL.Path == "/preview-allowed" {
-			fail(w, http.StatusForbidden, api.CodeDenied, "no preview has this address")
+		// Caddy asks this on the loopback address before it gets a certificate.
+		if at, err := netip.ParseAddrPort(r.Host); err == nil && at.Addr().IsLoopback() && r.Method == http.MethodGet && r.URL.Path == "/preview-allowed" {
+			s.previewAllowed(w, r)
 			return
 		}
 		fail(w, http.StatusMisdirectedRequest, api.CodeNotFound, "Gateway has another address")
@@ -211,7 +222,10 @@ const (
 )
 
 func failed(w http.ResponseWriter, err error) {
+	var refusal *previews.Refusal
 	switch {
+	case errors.As(err, &refusal):
+		fail(w, refusal.Status, refusal.Code, refusal.Message)
 	case errors.Is(err, devices.ErrSignedOut):
 		fail(w, http.StatusUnauthorized, codeSignedOut, err.Error())
 	case errors.Is(err, devices.ErrInvalidKey):

@@ -41,10 +41,13 @@ type Input struct {
 	Bash *Bash `json:"bash,omitempty"`
 
 	Attachments []string             `json:"attachments,omitempty"` // Paths on the Machine of the agent, also of the images.
-	Images      []provider.Image     `json:"-"`
+	Images      []Image              `json:"-"`
 	Digest      provider.ImageDigest `json:"digest,omitempty"` // Set by Enqueue.
 	At          time.Time            `json:"-"`                // Zero means now.
 }
+
+// Image is an image that the model sees. Modules that may not use provider name it so.
+type Image = provider.Image
 
 // Reply quotes the message that a message answers.
 type Reply struct {

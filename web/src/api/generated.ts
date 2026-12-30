@@ -320,11 +320,23 @@ export interface EditTemplate {
  * position as ?after= to read the next page.
  */
 export interface Entry {
+  /** Grows across all agents, with gaps. */
   position: number;
   at: string;
   run: string;
+  provider: string;
+  /** Of the provider. */
+  session: string;
+  /** Of the turn, not the one saved now. */
+  choice: Choice;
+  /** active, uncertain, committed, adopted or rolled_back */
   outcome: string;
+  /** The sequence of the last message of the turn, once known. */
+  final?: number;
+  /** Its sequence counts within the turn. */
   event: unknown;
+  /** The inputs that a user or steer message was made of. */
+  origins?: unknown;
 }
 
 /** Error is the body of every response that is not a success. */
@@ -660,6 +672,11 @@ export interface Port {
  */
 export interface Preview {
   machine: string;
+  /**
+   * What is left of the five seconds for asking the port and recording the access.
+   * They begin when the Machine is awake.
+   */
+  left_ms: number;
 }
 
 export interface PreviewLimits {
