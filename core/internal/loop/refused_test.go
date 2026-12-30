@@ -164,10 +164,8 @@ func TestStuckTurnIsTriedAgain(t *testing.T) {
 		t.Fatal("a message would have to wait", due)
 	}
 	w.send(a, "two", team.Direct)
+	w.wait(a, "tried again", func(Status) bool { return w.repairs.Load() == 2 })
 	w.resting(a, "stuck again", func(st Status) bool { return st.Stuck && st.Problem == ReconciliationRequired })
-	if n := w.repairs.Load(); n != 2 {
-		t.Fatal("tried", n, "times")
-	}
 	w.occupied.Store(true)
 	w.resume(a)
 	w.wait(a, "tried", func(st Status) bool { n, _ := repair(); return n == 1 && st.Recovering.IsZero() })
