@@ -305,7 +305,8 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 	s.status.State, s.status.RunID, s.status.RunRef, s.status.StartedAt = provider.SessionRunning, r.RunID, &ref, time.Now()
 	s.mu.Unlock()
 
-	p := &play{session: s, ctx: ctx, handlers: h, run: r.RunID, report: provider.RecoveryReport{RunID: r.RunID, NativeState: provider.NativeRunInterrupted, CanRollback: true}}
+	p := &play{session: s, ctx: ctx, handlers: h, run: r.RunID, report: provider.RecoveryReport{
+		RunID: r.RunID, NativeState: provider.NativeRunInterrupted, CanRollback: true, Items: []provider.Item{r.UserMessage()}}}
 	defer func() {
 		close(t.ended)
 		s.mu.Lock()
