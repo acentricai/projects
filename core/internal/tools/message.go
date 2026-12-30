@@ -14,10 +14,11 @@ import (
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/workflows"
 	"github.com/acentricai/projects/internal/link/protocol"
 )
 
-func RegisterMessages(r *Registry, c Callers, mail *messages.Service) error {
+func RegisterMessages(r *Registry, c Callers, mail workflows.Mail) error {
 	return r.Register(Command{
 		Path: "message send", Args: "TO [--reply-to ID] [--idempotency-key KEY] [CONTENT]", Stdin: true, Summary: "Send Markdown to one recipient. Returns a message ID.",
 		Allowed: func(ctx context.Context, h id.Host) bool { _, err := c.Lookup(ctx, h); return err == nil },
@@ -50,7 +51,7 @@ func RegisterMessages(r *Registry, c Callers, mail *messages.Service) error {
 					return err
 				}
 				draft.From = from
-				m, err = mail.Append(tx, draft)
+				m, err = mail.Deliver(tx, draft)
 				return err
 			})
 			if denied {
