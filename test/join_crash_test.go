@@ -183,3 +183,77 @@ func TestMissingNativeHistory(t *testing.T) {
 		t.Fatal("unexpected replay, commit or rollback")
 	}
 }
+
+// The saved command ID, not another launch, drives recovery. Notice and
+// acknowledgement now share a transaction; cover the old lost-ack race
+// by stopping on both sides of that commit.
+func TestNativeLostAck(t *testing.T) {
+	for _, tc := range []struct {
+		point, state, notice string
+	}{
+		{"commands/start/before-claim", "", "action may already have run"},
+		{"commands/start/after-claim", "lost", "Outcome unknown"},
+		{"commands/dispatch/before-send", "lost", "Outcome unknown"},
+		{"commands/dispatch/after-send", "exited", "completed-on-host"},
+		{"commands/observe/before-wait", "exited", "completed-on-host"},
+		{"commands/observe/after-wait", "exited", "completed-on-host"},
+		{"commands/deliver/before-commit", "exited", "completed-on-host"},
+		{"commands/deliver/after-commit", "exited", "completed-on-host"},
+	} {
+		t.Run(tc.point, func(t *testing.T) {
+			t.Parallel()
+			l := newLab(t)
+			// The key phrase cannot occur verbatim in prior tool arguments.
+			l.script(t, fmt.Sprintf(`[{"steps":[{"calls":[{"id":"work","name":"bash","arguments":{"command":"echo launch >> marker; until test -f release; do sleep .02; done; echo completed-\"on-host\"","cwd":%q,"wait":0,"timeout":25}}]}]}]`, l.dir), "-stop-at", tc.point)
+			m := l.attach(t, l.install(t))
+			path := l.create(t, m)
+			_ = l.request(t, "POST", path+"/messages", "initial", api.SendMessage{Content: "start"}, nil)
+			release := func() { check(t, os.WriteFile(filepath.Join(l.dir, "release"), nil, 0600)) }
+			// Keep the command alive through observation, or finish it on the far
+			// side of Core's crash, according to which checkpoint is under test.
+			complete := tc.point == "commands/observe/after-wait" || strings.HasPrefix(tc.point, "commands/deliver/")
+			if complete {
+				l.waitFor(t, path, "committed", "background")
+				release()
+			}
+			l.stopped(t)
+			if !complete {
+				release()
+			}
+			l.script(t, `[]`)
+			l.waitForHost(t)
+			l.send(t, path, "initial", "start")
+			all := l.waitFor(t, path, "committed", tc.notice)
+			var cmds []api.Command
+			check(t, l.request(t, "GET", "/machines/"+string(m.ID)+"/commands", "", nil, &cmds))
+			if tc.state == "" {
+				if len(cmds) != 0 {
+					t.Fatal("launched after dying before claim")
+				}
+			} else if len(cmds) != 1 || cmds[0].State != tc.state {
+				t.Fatalf("want one %s command, got %d", tc.state, len(cmds))
+			}
+			marker, err := os.ReadFile(filepath.Join(l.dir, "marker"))
+			if tc.state == "exited" {
+				check(t, err)
+				if string(marker) != "launch\n" {
+					t.Fatal("wrong launch count")
+				}
+			} else if !os.IsNotExist(err) {
+				t.Fatal("unexpected Host effect")
+			}
+			deliveries := 0
+			for _, e := range all {
+				if e.Outcome != "committed" && e.Outcome != "rolled_back" {
+					t.Fatal("unsettled turn", e.Outcome)
+				}
+				if e.Outcome == "committed" && strings.Contains(string(e.Event), tc.notice) {
+					deliveries++
+				}
+			}
+			if deliveries != 1 {
+				t.Fatal("notice deliveries", deliveries)
+			}
+		})
+	}
+}
