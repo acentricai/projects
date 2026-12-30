@@ -11,23 +11,30 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
 )
 
 func TestAutomationTriggerCLI(t *testing.T) {
-	db := storetest.Open(t, events.Schema, team.Schema, machines.Schema, automations.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, machines.Schema, automations.Schema)
 	log := events.New()
+	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
+	t.Cleanup(ac.Close)
+	account, err := ac.Register(t.Context(), "scripted", "test", storetest.Dir(t))
+	if err != nil {
+		t.Fatal(err)
+	}
 	ms := machines.New(db, log, nil)
 	rules := automations.New(db, log, nil, nil, ms.Ready)
 	var mgr team.Subject
-	err := db.Write(t.Context(), func(tx *store.Tx) error {
+	err = db.Write(t.Context(), func(tx *store.Tx) error {
 		m, err := ms.Attach(tx, id.New[id.Host]())
 		if err != nil {
 			return err
 		}
-		choice := accounts.Choice{Account: id.New[id.Account](), Model: "test-model"}
+		choice := accounts.Choice{Account: account.ID, Model: scripted.Model}
 		mgr, err = team.New(log).CreateProject(tx, team.NewProject{Name: "test", Manager: team.NewMember{Machine: m, Choice: choice}, Grants: accounts.Grants{choice.Account: {choice.Model: {}}}})
 		return err
 	})
