@@ -82,6 +82,15 @@ func Commands(s *commands.Service) Handlers {
 			st, err := s.Wait(r.Context(), id.Command(r.PathValue("command")), wait)
 			reply(w, r, commandView(st), err)
 		},
+		"POST /v1/commands/{command}/stop": func(w http.ResponseWriter, r *http.Request) {
+			c := id.Command(r.PathValue("command"))
+			if err := s.Stop(r.Context(), c); err != nil {
+				fail(w, r, err)
+				return
+			}
+			st, err := s.Wait(r.Context(), c, 0)
+			reply(w, r, commandView(st), err)
+		},
 		"DELETE /v1/commands/{command}": func(w http.ResponseWriter, r *http.Request) {
 			reply(w, r, nil, s.Forget(r.Context(), id.Command(r.PathValue("command"))))
 		},

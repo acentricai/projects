@@ -10,6 +10,7 @@ var CommandRoutes = []Route{
 	{Method: "GET", Path: "/v1/machines/{machine}/commands", For: Operator, Response: []Command{}},
 	{Method: "POST", Path: "/v1/machines/{machine}/commands", For: Operator, Key: true, Request: StartCommand{}, Response: Command{}},
 	{Method: "GET", Path: "/v1/commands/{command}", For: Operator, Response: Command{}},
+	{Method: "POST", Path: "/v1/commands/{command}/stop", For: Operator, Response: Command{}},
 	{Method: "DELETE", Path: "/v1/commands/{command}", For: Operator},
 	{Method: "GET", Path: "/v1/commands/{command}/output", For: Operator},
 }
