@@ -60,7 +60,9 @@ type EditProject struct {
 	Avatar   *NewAvatar `json:"avatar,omitzero"`
 }
 
-// DeleteProject repeats the current name, so that nobody deletes the wrong one.
+// DeleteProject repeats the exact name. A mismatch is invalid. All members,
+// including the Manager, are archived before removal. A conflict leaves the
+// project intact but archived; the owner can retry or send a direct message.
 type DeleteProject struct {
 	Name string `json:"name"`
 }

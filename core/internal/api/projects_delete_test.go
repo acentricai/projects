@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
@@ -15,6 +16,7 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/problem"
+
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
@@ -25,7 +27,7 @@ func (s *projectTest) deletion(t *testing.T) workflows.Provisioning {
 	engine, err := loop.New(t.Context(), s.db, s.log, s.ac)
 	check(t, err)
 	del := workflows.Provisioning{Log: s.log, Machines: s.ms, Loop: engine}
-	for pattern, h := range ProjectDeletion(s.db, s.group, del) {
+	for pattern, h := range ProjectDeletion(workflows.Members{Mail: workflows.Mail{DB: s.db, Team: s.group, Loop: engine, Log: s.log, Automations: automations.New(s.db, s.log, nil, nil, nil)}, Machines: s.ms}) {
 		s.mux.HandleFunc(pattern, h)
 	}
 	return del
@@ -33,7 +35,7 @@ func (s *projectTest) deletion(t *testing.T) workflows.Provisioning {
 
 func TestReturnPersonalMachine(t *testing.T) {
 	s := projectFixture(t)
-	del := s.deletion(t)
+	s.deletion(t)
 	ctx := t.Context()
 	links, err := hosts.New(s.db, storetest.Dir(t))
 	check(t, err)
@@ -58,13 +60,13 @@ func TestReturnPersonalMachine(t *testing.T) {
 		s.request(t, "DELETE", path, "", api.DeleteProject{Name: name}, status, nil)
 	}
 	remove("", 400)
-	remove(p.Name+" ", 409)
+	remove(p.Name+" ", 400)
 	net := network.New(s.db, s.ms, nil)
 	hostname, err := net.Expose(ctx, host, network.Port{Number: 9000})
 	check(t, err)
 	lease, err := s.ms.Acquire(ctx, s.in.Machine)
 	check(t, err)
-	remove(p.Name, 429)
+	remove(p.Name, 409)
 	check(t, s.db.Write(ctx, lease.HoldCommand))
 	lease.Release()
 	remove(p.Name, 409)
@@ -74,16 +76,14 @@ func TestReturnPersonalMachine(t *testing.T) {
 		}
 		return s.log.Record(tx, events.Event{Type: events.MemberIdle, Project: p.ID, Member: p.Manager})
 	}))
-	rollback := errors.New("abort deletion")
-	err = s.db.Write(ctx, func(tx *store.Tx) error {
-		if err := del.DeleteProject(tx, s.group, p.ID, p.Name); err != nil {
-			return err
-		}
-		return rollback
-	})
-	if !errors.Is(err, rollback) {
-		t.Fatal(err)
-	}
+	// Fail at the last step. Releasing the Machine, dropping its network
+	// and removing the other members must roll back together.
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`CREATE TRIGGER refuse BEFORE DELETE ON projects BEGIN SELECT raise(ABORT,'abort'); END`)
+		return err
+	}))
+	remove(p.Name, 500)
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`DROP TRIGGER refuse`); return err }))
 	ports, err := net.List(ctx, host)
 	check(t, err)
 	if ports.Hostname != hostname || len(ports.Ports) != 1 {
@@ -141,34 +141,38 @@ func TestDeleteSandboxProject(t *testing.T) {
 		other, err = s.ms.Reserve(tx, machines.Spec{Project: p.ID})
 		return err
 	}))
-	remove(429) // A Machine remains even though no other member does.
+	remove(409) // A Machine remains even though no other member does.
 	check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.ms.Remove(tx, other) }))
-	// Keep this attempt inside a transaction we deliberately roll back so
-	// we can continue testing the same retirement without deleting a member.
-	checkBusy := s.db.Write(ctx, func(tx *store.Tx) error {
+	var member team.Subject
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		m, err := s.ms.Reserve(tx, machines.Spec{Project: p.ID})
+		if err != nil {
+			return err
+		}
 		choice, _, _, err := team.Assignment(tx, manager.Agent)
 		if err != nil {
 			return err
 		}
-		member, err := s.group.CreateMember(tx, manager, team.NewMember{Name: "retained", Machine: id.New[id.Machine](), Choice: choice})
+		member, err = s.group.CreateMember(tx, manager, team.NewMember{Name: "retained", Machine: m, Choice: choice})
 		if err != nil {
+			return err
+		}
+		if _, err := s.group.CreateSubagent(tx, member, team.NewSubagent{Name: "helper"}); err != nil {
 			return err
 		}
 		if err := s.group.SetArchived(tx, member.Agent, true); err != nil {
 			return err
 		}
-		return del.DeleteProject(tx, s.group, p.ID, p.Name)
-	})
-	if !errors.Is(checkBusy, problem.Busy) {
-		t.Fatalf("archived member did not prevent deletion: %v", checkBusy)
-	}
-	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
 		return del.Loop.Enqueue(tx, manager.Agent, loop.Input{Key: "pending", Kind: loop.KindSystem, Delivery: team.Notice, Text: "pending"})
 	}))
-	remove(429)
-	check(t, s.db.Write(ctx, func(tx *store.Tx) error { return del.Loop.Pause(tx, manager.Agent) }))
 	remove(204)
 	check(t, s.db.Read(ctx, func(tx *store.Tx) error {
+		if _, err := team.Find(tx, member.Agent); !errors.Is(err, problem.NotFound) {
+			return errors.New("archived member remains")
+		}
+		if _, err := machines.ProvisionStatus(tx, member.Machine); !errors.Is(err, problem.NotFound) {
+			return errors.New("unused reservation remains")
+		}
 		st, err := machines.ProvisionStatus(tx, manager.Machine)
 		if st.State != machines.Removing {
 			return errors.New("owned Machine has no durable removal intent")

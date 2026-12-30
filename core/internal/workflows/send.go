@@ -267,7 +267,7 @@ func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) 
 		if err != nil {
 			return messages.Message{}, err
 		}
-		if to.Archived && to.Delivery == team.Direct && to.Role == team.Member {
+		if to.Archived && to.Delivery == team.Direct && (to.Role == team.Member || to.Role == team.Manager) {
 			if err := m.Reopen(tx, to.Subject); err != nil {
 				return messages.Message{}, err
 			}
@@ -277,12 +277,13 @@ func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) 
 }
 
 // Reopen continues an archived member, or one subagent. A subagent that was archived
-// by itself stays archived when its member is reopened.
+// by itself stays archived when its member is reopened. A direct message
+// can reopen the Manager after an interrupted project deletion.
 func (m Mail) Reopen(tx *store.Tx, who team.Subject) error {
 	if who.Role == team.Subagent {
 		return m.Team.SetArchived(tx, who.Agent, false)
 	}
-	if !who.Archived || who.Role != team.Member {
+	if !who.Archived || who.Role != team.Member && who.Role != team.Manager {
 		return nil
 	}
 	return errors.Join(

@@ -26,7 +26,7 @@ func BorrowedManager(tx *store.Tx, p id.Project, m id.Machine) (bool, error) {
 		return false, problem.Conflict.Errorf("a command is still running on your computer")
 	}
 	if other {
-		return false, problem.Busy.Errorf("other Machines are still assigned to the project")
+		return false, problem.Conflict.Errorf("other Machines are still assigned to the project")
 	}
 	return borrowed, nil
 }
