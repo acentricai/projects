@@ -1,9 +1,9 @@
-import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
 import { call, CallError, explain } from "../api/client.ts";
 import type { Member, MemberMachine } from "../api/generated.ts";
 import type { Project } from "../data/projects.ts";
-import { Button, useLasting, useToast } from "../ui/index.ts";
+import { useLasting, useToast } from "../ui/index.ts";
+import { Ask } from "./Ask.tsx";
 
 type Props = {
   project: Project;
@@ -114,29 +114,18 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
     <div className="chat-problem flex">
       <span role="status">{machine.reason || "The Machine isn’t answering."}</span>
       {machine.restartable && (
-        <Dialog.Root open={open} onOpenChange={ask}>
-          <Dialog.Trigger asChild>
-            <button type="button">Restart</button>
-          </Dialog.Trigger>
-          <Dialog.Portal>
-            <Dialog.Overlay className="ade-scrim">
-              <Dialog.Content className="ade-dialog">
-                <Dialog.Title>Restart this Machine?</Dialog.Title>
-                <Dialog.Description>
-                  Commands that are running now end and are not repeated. The files on its disk stay.
-                </Dialog.Description>
-                <footer className="flex">
-                  <Dialog.Close asChild>
-                    <Button>Cancel</Button>
-                  </Dialog.Close>
-                  <Button kind="danger" busy={busy} onClick={() => void restart()}>
-                    Restart Machine
-                  </Button>
-                </footer>
-              </Dialog.Content>
-            </Dialog.Overlay>
-          </Dialog.Portal>
-        </Dialog.Root>
+        <Ask
+          label="Restart"
+          title="Restart this Machine?"
+          confirm="Restart Machine"
+          danger
+          busy={busy}
+          open={open}
+          show={ask}
+          onConfirm={() => void restart()}
+        >
+          Commands that are running now end and are not repeated. The files on its disk stay.
+        </Ask>
       )}
     </div>
   );

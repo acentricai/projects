@@ -13,6 +13,7 @@ import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
 import type { Mailbox, Thread } from "./history.ts";
 import { MachineNotice } from "./MachineNotice.tsx";
+import { StuckNotice } from "./StuckNotice.tsx";
 import { memberList } from "./members.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { allows, sameChoice, useModels } from "./models.ts";
@@ -125,6 +126,8 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
     const code = error instanceof CallError ? error.code : undefined;
     if (code === "signed_out") return;
     if (code === "denied") models.refresh();
+    // Nobody can change the account or the model while it is unclear how a turn ended.
+    const stuck = code === "busy" && !!member?.stuck?.length;
     if (code === "not_found") {
       live.refresh(memberList(project.id));
       if (mailbox) live.refresh(mailbox.query);
@@ -136,7 +139,9 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
         conflict: "This message was already submitted with different content.",
         // For a new member it is the project that is not ready, which Core says itself.
         ...(!isNew && {
-          busy: "Your message wasn’t sent. The last turn hasn’t settled yet, so the model can’t change. Try again later, or send with the current model.",
+          busy: stuck
+            ? "The model can’t change yet. First choose “Continue without it” above the message."
+            : "Your message wasn’t sent. The last turn hasn’t settled yet, so the model can’t change. Try again later, or send with the current model.",
         }),
         not_found: isNew ? "This project no longer exists." : "This member no longer exists.",
       }),
@@ -325,6 +330,9 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
           </button>
         </div>
       )}
+      {member?.stuck?.map((stuck) => (
+        <StuckNotice key={stuck.turn} project={project.id} member={member.id} stuck={stuck} onChange={show} />
+      ))}
       {member && machine && (
         <MachineNotice
           project={project}
