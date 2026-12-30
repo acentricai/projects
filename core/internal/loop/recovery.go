@@ -69,7 +69,11 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 		if err := tx.QueryRow(`SELECT (SELECT coalesce(max(attempts), 0) FROM repairs WHERE run=?), EXISTS(SELECT 1 FROM loops WHERE agent=? AND problem<>'')`, run, t.Agent).Scan(&attempts, &stopped); err != nil {
 			return err
 		}
-		next, due := attempts+1, time.Now().Add(backoff(failureDelay, attempts)).UnixMilli()
+		next, delay := attempts+1, backoff(failureDelay, attempts)
+		if errors.Is(failure, accounts.ErrBusy) {
+			next, delay = attempts, busyDelay // It has not looked at the turn.
+		}
+		due := time.Now().Add(delay).UnixMilli()
 		answered := !transient(failure) && !errors.Is(failure, provider.ErrRecoveryChanged) && !errors.Is(failure, provider.ErrNoRecoveryRequired)
 		if answered {
 			// More tries are no use until somebody acts, also after a restart.

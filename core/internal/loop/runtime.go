@@ -49,7 +49,7 @@ func (s *Service) Run(ctx context.Context, t Tools) error {
 		}
 		timer.Stop()
 		if !found.next.IsZero() {
-			timer.Reset(max(0, time.Until(found.next)))
+			timer.Reset(min(max(0, time.Until(found.next)), s.look))
 		}
 		select {
 		case <-ctx.Done():
@@ -222,11 +222,11 @@ func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error
 		switch {
 		case err == nil || errors.Is(err, errChanged) || ctx.Err() != nil:
 			return nil
-		case stored || !transient(err) || attempt == 2:
+		case stored || !transient(err) || attempt >= 2 && !errors.Is(err, accounts.ErrBusy):
 			return s.failed(ctx, a, err)
 		}
 		select {
-		case <-time.After(250 * time.Millisecond << attempt):
+		case <-time.After(min(250*time.Millisecond<<min(attempt, 10), busyDelay)):
 		case <-ctx.Done():
 			return nil
 		}
