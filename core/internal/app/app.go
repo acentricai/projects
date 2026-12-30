@@ -100,6 +100,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
+	engine.IsBoat = ms.IsBoat
 	mail := messages.New(log, engine)
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
 	callbacks := commands.Handlers{

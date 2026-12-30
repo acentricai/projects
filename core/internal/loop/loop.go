@@ -60,6 +60,9 @@ var (
 )
 
 type Service struct {
+	// IsBoat is an optional local read for the turn environment. Set before Run.
+	IsBoat func(*store.Tx, id.Machine) (bool, error)
+
 	db       *store.DB
 	log      *events.Log
 	accounts Accounts

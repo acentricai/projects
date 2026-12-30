@@ -255,9 +255,9 @@ func TestInstructions(t *testing.T) {
 	f := newFamily(t)
 	check(t, f.db.Read(t.Context(), func(tx *store.Tx) error {
 		morning := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
-		a, err := Instructions(tx, f.member.Agent, morning)
-		b, e := Instructions(tx, f.member.Agent, morning.Add(20*time.Hour))
-		if a != b || !strings.Contains(a, `"current_date": "2026-12-30"`) || !strings.Contains(a, `"name": "Ada"`) {
+		a, err := Instructions(tx, f.member, morning, false)
+		b, e := Instructions(tx, f.member, morning.Add(20*time.Hour), false)
+		if a != b || !strings.Contains(a, `"current_date": "2026-12-30"`) || !strings.Contains(a, `"member_name": "Ada"`) {
 			t.Error(a, b)
 		}
 		return errors.Join(err, e)
