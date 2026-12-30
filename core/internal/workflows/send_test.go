@@ -1,0 +1,343 @@
+package workflows
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/automations"
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func want(t *testing.T, err, target error) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		t.Fatalf("got %v, want %v", err, target)
+	}
+}
+
+// shop offers its own models. Only scripted.Model can run.
+type shop struct {
+	*scripted.Provider
+	models []string
+	check  func() error // Called for every choice that is validated.
+}
+
+func (s *shop) Models(ctx context.Context) (out provider.Catalog, err error) {
+	for _, m := range s.models {
+		out = append(out, provider.Model{Provider: "scripted", ID: m, Name: m})
+	}
+	return out, s.check()
+}
+
+func (s *shop) ValidateSettings(context.Context, string, provider.Settings) error { return nil }
+
+// desk is a project with a member, who has two subagents, and two accounts.
+type desk struct {
+	Mail
+	t            *testing.T
+	loop         *loop.Service
+	turns        chan *scripted.Turn
+	old, new     *shop
+	one, two     id.Account
+	member, a, b team.Subject
+}
+
+func newDesk(t *testing.T) *desk {
+	t.Helper()
+	d := &desk{t: t, turns: make(chan *scripted.Turn, 10)}
+	fine := func() error { return nil }
+	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine}
+	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine}
+	homes := map[string]*shop{}
+	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	d.Log = events.New()
+	d.Accounts = accounts.New(d.DB, d.Log, map[string]accounts.Factory{"scripted": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
+		s := homes[p.Home]
+		_, err := s.Open(ctx, p)
+		return s, err
+	}})
+	t.Cleanup(func() { d.Accounts.Close() })
+	register := func(s *shop) id.Account {
+		home := storetest.Dir(t)
+		homes[home] = s
+		a, err := d.Accounts.Register(t.Context(), "scripted", "Test", home)
+		check(t, err)
+		return a.ID
+	}
+	d.one, d.two = register(d.old), register(d.new)
+	d.Team = team.New(d.Log)
+	var err error
+	d.loop, err = loop.New(t.Context(), d.DB, d.Log, d.Accounts)
+	check(t, err)
+	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.loop, storetest.Dir(t))
+	check(t, err)
+	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
+	member := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
+	grants := accounts.Grants{d.one: {scripted.Model: {}, "both": {}, "old": {}}, d.two: {scripted.Model: {}, "both": {}, "old": {}}}
+	check(t, d.write(func(tx *store.Tx) error {
+		manager, err := d.Team.CreateProject(tx, team.NewProject{Name: "Test", Grants: grants, Manager: member})
+		if err != nil {
+			return err
+		}
+		member.Name, member.Machine = "Ada", id.New[id.Machine]()
+		if d.member, err = d.Team.CreateMember(tx, manager, member); err != nil {
+			return err
+		}
+		if d.a, err = d.Team.CreateSubagent(tx, d.member, team.NewSubagent{Name: "a", Choice: accounts.Choice{Account: d.one, Model: "both"}}); err != nil {
+			return err
+		}
+		d.b, err = d.Team.CreateSubagent(tx, d.member, team.NewSubagent{Name: "b", Choice: accounts.Choice{Account: d.one, Model: "old"}})
+		return err
+	}))
+	return d
+}
+
+func (d *desk) write(fn func(*store.Tx) error) error { return d.DB.Write(d.t.Context(), fn) }
+
+func (d *desk) owner(key string, c *Change) (messages.Message, error) {
+	return d.SendOwner(d.t.Context(), OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: key, Content: "Go on", Change: c})
+}
+
+// models are those of the member and, sorted, of its subagents, after the account.
+func (d *desk) models() string {
+	d.t.Helper()
+	var out []string
+	check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) error {
+		list, _, err := team.Selections(tx, d.member.Member)
+		for _, s := range list {
+			if len(out) == 0 {
+				out = append(out, map[id.Account]string{d.one: "one", d.two: "two"}[s.Choice.Account])
+			}
+			out = append(out, s.Choice.Model)
+		}
+		return err
+	}))
+	slices.Sort(out[2:])
+	return strings.Join(out, " ")
+}
+
+func (d *desk) inputs() int {
+	d.t.Helper()
+	var list []loop.Received
+	check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) (err error) {
+		list, err = d.loop.Inputs(tx, d.member.Agent, 0, 100)
+		return err
+	}))
+	return len(list)
+}
+
+func TestChatChangeOnSend(t *testing.T) {
+	d := newDesk(t)
+	start := accounts.Choice{Account: d.one, Model: scripted.Model}
+	same := accounts.Choice{Account: d.one, Model: "both"}
+	switched := accounts.Choice{Account: d.two, Model: "both"}
+	refused := func(what string, c Change, target error) {
+		t.Helper()
+		before := d.models()
+		_, err := d.owner(what, &c)
+		want(t, err, target)
+		if d.models() != before {
+			t.Fatal(what, d.models())
+		}
+	}
+	refused("stale", Change{same, switched}, team.ErrChanged)
+	refused("no grant", Change{start, accounts.Choice{Account: d.one, Model: "other"}}, problem.Denied)
+	refused("not offered", Change{start, accounts.Choice{Account: d.two, Model: "old"}}, problem.Denied)
+	d.new.check = func() error { return errors.New("private text of the provider") }
+	refused("provider down", Change{start, switched}, problem.Unavailable)
+	short, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	d.new.check = func() error { <-short.Done(); return errors.New("private text of the provider") }
+	_, err := d.SendOwner(short, OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "slow", Content: "x", Change: &Change{start, switched}})
+	want(t, err, context.DeadlineExceeded)
+	if d.inputs() != 0 {
+		t.Fatal("sent after the time was over")
+	}
+	d.new.check = func() error { return nil }
+
+	first, err := d.owner("k", &Change{start, same})
+	check(t, err)
+	if d.models() != "one both both old" || d.inputs() != 1 {
+		t.Fatal("subagents keep their choice with the same account", d.models())
+	}
+	// A retry finds the first message, although the choice is another one now.
+	again, err := d.owner("k", &Change{start, same})
+	check(t, err)
+	if !reflect.DeepEqual(first, again) || d.inputs() != 1 {
+		t.Fatal(again)
+	}
+	_, err = d.owner("k", &Change{start, switched})
+	want(t, err, problem.Conflict)
+	if errors.Is(err, team.ErrChanged) {
+		t.Fatal("a reused key is not a stale choice")
+	}
+	_, err = d.owner("l", &Change{same, switched})
+	check(t, err)
+	if d.models() != "two both both both" {
+		t.Fatal(d.models())
+	}
+	// Both or nothing: the message is refused, so the choice stays.
+	_, err = d.SendOwner(t.Context(), OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "m", Content: " ", Change: &Change{switched, start}})
+	want(t, err, problem.Invalid)
+	_, err = d.SendOwner(t.Context(), OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "n", Content: "x",
+		Attachments: []id.Attachment{"att-gone"}, Change: &Change{switched, start}})
+	want(t, err, problem.Invalid)
+	if d.models() != "two both both both" || d.inputs() != 2 {
+		t.Fatal(d.models(), d.inputs())
+	}
+}
+
+// The key belongs to the request as it was, also if its uploads cannot be used.
+func TestKeyOfOtherRequest(t *testing.T) {
+	d := newDesk(t)
+	_, err := d.owner("k", nil)
+	check(t, err)
+	for _, n := range []int{1, 257} {
+		_, err := d.SendOwner(t.Context(), OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "k", Content: "Go on", Attachments: make([]id.Attachment, n)})
+		want(t, err, problem.Conflict)
+	}
+	if d.inputs() != 1 {
+		t.Fatal(d.inputs())
+	}
+}
+
+// The grants change while the provider is asked. The choice must be checked again.
+func TestGrantsChangeDuringSend(t *testing.T) {
+	d := newDesk(t)
+	start := accounts.Choice{Account: d.one, Model: scripted.Model}
+	left := 1
+	d.old.check = func() error {
+		if left--; left < 0 {
+			return nil
+		}
+		return d.write(func(tx *store.Tx) error {
+			return d.Team.SetGrants(tx, d.member.Project, accounts.Grants{d.one: {scripted.Model: {}}})
+		})
+	}
+	_, err := d.owner("k", &Change{start, accounts.Choice{Account: d.one, Model: "both"}})
+	want(t, err, problem.Denied)
+	if d.inputs() != 0 {
+		t.Fatal("the message was sent")
+	}
+}
+
+// Until loop-transfer, another account stops an agent that has a conversation. The
+// message still arrives, and is there when it can continue.
+func TestChangeStopsConversation(t *testing.T) {
+	d := newDesk(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = d.loop.Run(ctx, silent{}) }()
+	t.Cleanup(func() { cancel(); d.Accounts.Close(); <-done })
+	_, err := d.owner("a", nil)
+	check(t, err)
+	select {
+	case x := <-d.turns:
+		x.Finish("done")
+	case <-time.After(10 * time.Second):
+		t.Fatal("no turn")
+	}
+	status := func(ok func(loop.Status) bool) {
+		t.Helper()
+		var st loop.Status
+		for range 5000 {
+			check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
+				all, err := d.loop.Status(tx, []id.Agent{d.member.Agent})
+				st = all[d.member.Agent]
+				return err
+			}))
+			if ok(st) {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatalf("%+v", st)
+	}
+	status(func(st loop.Status) bool { return st.Run == "" && st.Inputs == 0 && st.Activity == loop.Idle })
+	next := accounts.Choice{Account: d.two, Model: scripted.Model}
+	m, err := d.owner("b", &Change{accounts.Choice{Account: d.one, Model: scripted.Model}, next})
+	check(t, err)
+	status(func(st loop.Status) bool { return st.Problem == loop.HandoffUnsupported && st.Inputs == 1 })
+	check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
+		list, _, err := messages.Before(tx, d.member.Member, 0)
+		if len(list) != 2 || list[1].ID != m.ID {
+			t.Fatal(list)
+		}
+		return err
+	}))
+}
+
+type silent struct{}
+
+func (silent) Definitions(team.Subject) []provider.Tool { return nil }
+func (silent) Call(context.Context, loop.Attempt, provider.ToolCall, <-chan struct{}) (provider.ToolResult, error) {
+	return provider.ToolResult{}, nil
+}
+func (silent) Evidence(context.Context, loop.Attempt, provider.ToolCall) (loop.Evidence, error) {
+	return "", nil
+}
+
+// A direct message reopens a member, but no subagent. A retry reopens nothing.
+func TestReopen(t *testing.T) {
+	d := newDesk(t)
+	archive := func(a team.Subject) {
+		check(t, d.write(func(tx *store.Tx) error { return d.Team.SetArchived(tx, a.Agent, true) }))
+	}
+	archived := func(a team.Subject) (yes bool) {
+		check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
+			who, err := team.Find(tx, a.Agent)
+			yes = who.Archived
+			return err
+		}))
+		return yes
+	}
+	archive(d.a)
+	archive(d.member)
+	_, err := d.SendOwner(t.Context(), OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "x", Content: ""})
+	want(t, err, problem.Invalid)
+	if !archived(d.member) {
+		t.Fatal("a refused message has reopened the member")
+	}
+	_, err = d.owner("k", nil)
+	check(t, err)
+	if archived(d.member) || !archived(d.a) || archived(d.b) {
+		t.Fatal("wrong agents reopened")
+	}
+	err = d.write(func(tx *store.Tx) error {
+		who, err := team.Find(tx, d.member.Agent)
+		if err != nil {
+			return err
+		}
+		_, err = d.Deliver(tx, messages.Draft{From: who, To: "a", Content: "x", Key: "k"})
+		return err
+	})
+	want(t, err, problem.Conflict)
+	archive(d.member)
+	_, err = d.owner("k", nil)
+	check(t, err)
+	if !archived(d.member) {
+		t.Fatal("a retry has reopened the member")
+	}
+}
