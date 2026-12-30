@@ -15,5 +15,5 @@ export { ScrollFade } from "./scroll-fade.tsx";
 export { SettingPicker } from "./setting-picker.tsx";
 export { SettingRow } from "./setting-row.tsx";
 export { ToastProvider, useToast } from "./toast.tsx";
-export { useCopy } from "./use-copy.ts";
+export { copyText, useCopy } from "./use-copy.ts";
 export { Welcome, WelcomeForm } from "./welcome.tsx";

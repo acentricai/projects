@@ -10,3 +10,41 @@
   letter-spacing: 0.08em;
   user-select: all;
 }
+/* In the settings, below the heading of the accounts. */
+.sign-in-card {
+  display: grid;
+  gap: 14px;
+  padding: 14px 20px;
+}
+.sign-in-card > .flex {
+  gap: 12px;
+}
+.sign-in-fields {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.sign-in-fields > :is(.ade-input, .shown-code) {
+  flex: 1 1 200px;
+  min-width: 0;
+  height: 32px;
+  font-size: 14px;
+  background: var(--app);
+}
+.sign-in-fields > .ade-btn {
+  height: 32px;
+}
+@container (width < 660px) {
+  .sign-in-card {
+    padding-inline: 16px;
+  }
+}
+@container (width < 490px) {
+  .sign-in-fields > :is(.ade-input, .shown-code) {
+    flex-basis: 100%;
+  }
+  .sign-in-fields > .primary {
+    flex: 1;
+  }
+}
