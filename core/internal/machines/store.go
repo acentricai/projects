@@ -55,6 +55,7 @@ type Status struct {
 	Setup                       SetupStatus
 	Active                      int
 	PowerProblem, Online, Ready bool
+	Networked                   bool
 }
 
 // The endpoint, token and setup inputs must never enter Status.
@@ -111,7 +112,7 @@ func load(tx *store.Tx, m id.Machine) (record, error) {
 	r := record{Status: Status{ID: m}}
 	var created int64
 	err := tx.QueryRow(`SELECT coalesce(host,''),state,problem,project,created,size,version,coalesce(environment,''),generation,coalesce(token,''),snapshot,script,timeout_ms,started,preexisting,command_holds,
- attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode)
+ attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,network!='' FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.Networked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return record{}, problem.NotFound.Errorf("no such Machine")
 	}

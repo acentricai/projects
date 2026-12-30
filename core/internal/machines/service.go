@@ -114,30 +114,39 @@ func (l Lease) Ready() bool {
 
 // Acquire pins the binding through Release, not just for the life of ctx.
 func (s *Service) Acquire(ctx context.Context, m id.Machine) (Lease, error) {
-	return s.acquire(ctx, m, "", false, false)
+	return s.acquire(ctx, m, "", ordinary)
 }
 
 func (s *Service) AcquireReady(ctx context.Context, m id.Machine) (Lease, error) {
-	return s.acquire(ctx, m, "", false, true)
+	return s.acquire(ctx, m, "", waitForReady)
 }
 
 // AcquireSetup allows just the saved setup attempt to run before attachment.
 func (s *Service) AcquireSetup(ctx context.Context, m id.Machine, key string) (Lease, error) {
-	return s.acquire(ctx, m, key, false, true)
+	return s.acquire(ctx, m, key, waitForReady)
 }
 
 // AcquireNetworkSource pins a live source during forwarding, including
 // while a setup script runs. It is not a grant to launch ordinary work.
 func (s *Service) AcquireNetworkSource(ctx context.Context, m id.Machine) (Lease, error) {
-	return s.acquire(ctx, m, "", true, false)
+	return s.acquire(ctx, m, "", networkSource)
 }
 
 // AcquireSetupOutput allows diagnosis of a failed script, not a launch.
 func (s *Service) AcquireSetupOutput(ctx context.Context, m id.Machine) (Lease, error) {
-	return s.acquire(ctx, m, "", true, false)
+	return s.acquire(ctx, m, "", setupLog)
 }
 
-func (s *Service) acquire(ctx context.Context, m id.Machine, key string, logs, wait bool) (Lease, error) {
+type leaseMode int
+
+const (
+	ordinary leaseMode = iota
+	waitForReady
+	networkSource
+	setupLog
+)
+
+func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode leaseMode) (Lease, error) {
 	l := Lease{id: m, service: s}
 	var hostname string
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
@@ -150,7 +159,7 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, logs, w
 		if err != nil {
 			return err
 		}
-		if state != Attached && !(state == SettingUp && (logs || key != "" && key == attempt)) {
+		if state != Attached && !(state == SettingUp && (mode == setupLog || mode == networkSource || key != "" && key == attempt)) {
 			return problem.Unavailable.Errorf("Machine is not ready")
 		}
 		s.mu.Lock()
@@ -164,7 +173,7 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, logs, w
 	if err == nil && l.token != "" {
 		err = s.waitForPower(ctx, m)
 	}
-	if err == nil && (wait || l.token != "") {
+	if err == nil && (mode == waitForReady || l.token != "" && mode != networkSource) {
 		err = s.waitForHost(ctx, l.host)
 	}
 	if err == nil {
