@@ -1,0 +1,33 @@
+package api
+
+// The stream starts with one event named "start", whose data is a ChangesStart.
+// Every following event is a Change. After a lost connection, send the last
+// number as Last-Event-ID, which browsers do by themselves, or as ?after=.
+var changesRoutes = []Route{
+	{Method: "GET", Path: "/v1/changes", For: Browser, Events: Change{}},
+}
+
+// ChangesStart is the number from which the stream continues. If it is not the
+// number the client asked for, the client must read everything on screen again.
+type ChangesStart struct {
+	Number int64 `json:"number"`
+}
+
+// Change says that an object is new, different or gone. The client reads the
+// object to find out which. Numbers only grow. If an object changes several
+// times, a client that was away gets only the last change.
+type Change struct {
+	Number int64      `json:"number"`
+	Kind   ObjectKind `json:"kind"`
+	ID     string     `json:"id"`
+}
+
+// ObjectKind is the kind of an object that screens show.
+type ObjectKind string
+
+const (
+	ObjectAccount ObjectKind = "account"
+	ObjectMachine ObjectKind = "machine"
+	ObjectMember  ObjectKind = "member"
+	ObjectProject ObjectKind = "project"
+)

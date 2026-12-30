@@ -1,0 +1,45 @@
+# Runs after a merge and blocks nobody. If it fails, fix or revert before merging
+# anything else.
+name: main
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # Repeats the check on main and saves what the next pull requests start from.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+            ~/.npm
+          key: check-${{ github.sha }}
+          restore-keys: check-
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod, cache: false }
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .node-version }
+      - run: make check
+        env: { CHECK_ALL: 1 }
+  full:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod } # Has a cache of its own, for the race detector.
+      - run: make race
+      - run: make system
+      - name: Build for every platform
+        run: |
+          for platform in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            GOOS=${platform%/*} GOARCH=${platform#*/} go build ./...
+          done
