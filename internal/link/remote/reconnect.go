@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"time"
 
@@ -108,24 +109,45 @@ func (h *ManagedMachine) maintain() {
 	}
 }
 
-// Probe end to end, including the Host daemon.
-func (h *ManagedMachine) monitor(c *Client) {
+// Probe the session and the ability to launch a supervisor independently:
+// losing the latter must not cut off access to existing jobs or diagnostics.
+func (h *ManagedMachine) monitor(c *Client) (timedOut bool) {
 	ticker := time.NewTicker(probeInterval)
 	defer ticker.Stop()
+	supportsProbe := true
 	for {
+		op := "info"
 		select {
 		case <-h.ctx.Done():
-			return
+			return false
 		case <-c.Done():
-			return
+			return false
 		case <-ticker.C:
+			if supportsProbe {
+				op = "probe"
+			}
 		case <-h.refreshSignal():
 		}
 		ctx, cancel := context.WithTimeout(h.ctx, probeTimeout)
-		info, err := call[m.Info](ctx, &c.machineAPI, request{Op: "info"})
+		info, err := call[m.Info](ctx, &c.machineAPI, request{Op: op})
+		timeout := errors.Is(ctx.Err(), context.DeadlineExceeded)
 		cancel()
-		if err != nil || !info.Online || info.ID != h.id {
-			return
+		if op == "probe" && errors.Is(err, m.ErrInvalid) {
+			// An older Host answered but knows only the info heartbeat.
+			supportsProbe = false
+			continue
+		}
+		blocked := op == "probe" && errors.Is(err, m.ErrUnavailable)
+		if !blocked && (err != nil || !info.Online || info.ID != h.id) {
+			return timeout
+		}
+		if op == "probe" {
+			h.mu.Lock()
+			if h.selected == c && h.status.ProcessBlocked != blocked {
+				h.status.ProcessBlocked = blocked
+				h.notifyLocked()
+			}
+			h.mu.Unlock()
 		}
 	}
 }

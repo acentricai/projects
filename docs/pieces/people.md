@@ -2,6 +2,8 @@
 
 Step 3. Members, subagents, prompts, archive, removal and the owner’s activity view. [Projects](projects.md) owns project creation, settings, deletion, grants, Machine defaults and hooks, owner settings and avatars. The rules in [README](README.md) apply.
 
+The [subagents](subagents.md) piece owns prompts and the subagent commands, including the subagent part of RUN-61. The standalone part is dropped per the architecture.
+
 ## Paths
 
 - `core/internal/team/`
@@ -9,11 +11,14 @@ Step 3. Members, subagents, prompts, archive, removal and the owner’s activity
 - `core/api/members.go`
 - `core/internal/api/members*.go`
 - `core/internal/tools/member*.go`
-- `core/internal/tools/subagent*.go`
+- except `core/internal/team/prompts/`
+- except `core/internal/team/instructions*.go`
+- except `core/internal/team/subagent*.go`
+- except `core/internal/workflows/subagent*.go`
 
 ## Inventory
 
-CLI-44 to 47, CLI-50 to 64, CLI-69, RUN-01 to 06, RUN-61 to 62, RUN-65, RUN-67, HTTP-30.
+CLI-44 to 47, CLI-50 to 58, CLI-69, RUN-61 to 62, RUN-65, HTTP-30.
 
 ## Done
 

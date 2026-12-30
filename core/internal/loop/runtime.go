@@ -38,6 +38,9 @@ func (s *Service) Run(ctx context.Context, t Tools) error {
 		for _, run := range found.repairs {
 			s.start(ctx, &work, done, run.agent, Recovering, func(*slot) error { return s.recover(ctx, run.run) })
 		}
+		for _, a := range found.limits {
+			s.start(ctx, &work, done, a, Checking, func(slot *slot) error { return s.check(ctx, a, slot) })
+		}
 		for _, a := range found.ready {
 			s.start(ctx, &work, done, a, Starting, func(slot *slot) error { return s.execute(ctx, a, slot) })
 		}
@@ -97,6 +100,7 @@ func (s *Service) occupy(slot *slot, run id.Run, stop context.CancelFunc) {
 
 type found struct {
 	ready   []id.Agent // Can start a turn, or steer into one.
+	limits  []id.Agent // Wait for a limit that may be over.
 	repairs []uncertainRun
 	next    time.Time // When something is due that is not yet. Zero if nothing is.
 }
@@ -117,7 +121,8 @@ func (s *Service) scan(ctx context.Context) (f found, err error) {
 	err = s.db.Read(ctx, func(tx *store.Tx) error {
 		f = found{}
 		var waiting []id.Agent
-		rows, err := tx.Query(`SELECT i.agent, coalesce(w.due, 0) FROM (SELECT DISTINCT agent FROM inputs WHERE run IS NULL) i
+		limited := map[id.Agent]bool{}
+		rows, err := tx.Query(`SELECT i.agent, coalesce(w.due, 0), coalesce(w.reason='limit' AND w.due>0, 0) FROM (SELECT DISTINCT agent FROM inputs WHERE run IS NULL) i
  LEFT JOIN loops l ON l.agent=i.agent LEFT JOIN waits w ON w.agent=i.agent
  WHERE coalesce(l.paused, 0)=0 AND coalesce(l.problem, '')='' AND coalesce(w.due, 0)>=0
  AND NOT EXISTS(SELECT 1 FROM turns t WHERE t.agent=i.agent AND t.state IN ('active', 'uncertain') AND t.state='uncertain')`)
@@ -128,20 +133,28 @@ func (s *Service) scan(ctx context.Context) (f found, err error) {
 		for rows.Next() {
 			var a id.Agent
 			var due int64
-			if err := rows.Scan(&a, &due); err != nil {
+			var limit bool
+			if err := rows.Scan(&a, &due, &limit); err != nil {
 				return err
 			}
 			if due > now {
 				soon(due)
 			} else {
-				waiting = append(waiting, a)
+				waiting, limited[a] = append(waiting, a), limit
 			}
 		}
 		if err := rows.Err(); err != nil {
 			return err
 		}
-		if f.ready, err = team.Active(tx, waiting); err != nil {
+		if waiting, err = team.Active(tx, waiting); err != nil {
 			return err
+		}
+		for _, a := range waiting {
+			if limited[a] {
+				f.limits = append(f.limits, a)
+			} else {
+				f.ready = append(f.ready, a)
+			}
 		}
 		// Also of paused and archived agents. A problem needs somebody to act first.
 		rows, err = tx.Query(`SELECT t.agent, t.run, coalesce(r.due, 0) FROM turns t LEFT JOIN repairs r ON r.run=t.run
@@ -205,6 +218,7 @@ func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error
 // failed decides what a failure means for the agent: a delay, or a problem that
 // somebody has to solve. It says nothing about an agent that has changed since.
 func (s *Service) failed(ctx context.Context, a admission, failure error) error {
+	limit, limited := errors.AsType[*provider.LimitError](failure)
 	return s.save(ctx, func(tx *store.Tx) error {
 		open, err := unsettled(tx, a.Agent)
 		if err != nil {
@@ -214,8 +228,10 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 			switch {
 			case permanent(failure):
 				return s.halt(tx, a.Subject, problemOf(failure))
+			case limited:
+				return nil // Stored with the turn, see settle.
 			case transient(failure) || errors.Is(failure, provider.ErrSessionLost):
-				return s.hold(tx, a.Agent, a.choice, Failure) // After the repair.
+				return s.hold(tx, a.Subject, a.choice, nil) // After the repair.
 			}
 			return nil
 		}
@@ -225,19 +241,12 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 		if paused, err := isPaused(tx, a.Agent); err != nil || paused {
 			return err
 		}
-		if _, limited := errors.AsType[*provider.LimitError](failure); limited {
-			return s.hold(tx, a.Agent, a.choice, Limit)
-		}
-		if transient(failure) {
-			return s.hold(tx, a.Agent, a.choice, Failure)
+		if limited || transient(failure) {
+			return s.hold(tx, a.Subject, a.choice, limit)
 		}
 		slog.Warn("an agent has stopped", "agent", a.Agent, "problem", problemOf(failure))
 		return s.halt(tx, a.Subject, problemOf(failure))
 	})
-}
-
-func backoff(attempts int) time.Duration {
-	return min(2*time.Second<<min(attempts, 10), 15*time.Minute)
 }
 
 // permanent failures stay the same until somebody signs in, changes the choice or

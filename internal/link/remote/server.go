@@ -121,6 +121,11 @@ func (s *server) dispatch(ctx context.Context, st transport.Stream, q request) e
 		return m.ErrOffline
 	}
 	switch q.Op {
+	case "probe":
+		if p, ok := d.(interface{ CheckProcess(context.Context) bool }); ok && !p.CheckProcess(ctx) {
+			return m.ErrUnavailable
+		}
+		return writeValue(st, d.Info())
 	case "info":
 		return writeValue(st, d.Info())
 	case "bash":

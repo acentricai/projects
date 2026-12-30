@@ -1,0 +1,92 @@
+.browser-address label {
+  flex: 1;
+  min-width: 0;
+  height: var(--control);
+  padding: 0 8px;
+  border: var(--stroke);
+  border-radius: var(--radius-control);
+  background: var(--app);
+  color: var(--muted);
+  font: 400 13px/20px var(--sans);
+  cursor: text;
+  overflow: hidden;
+  transition: border-color var(--ui);
+}
+.browser-address label:hover {
+  border-color: var(--ring);
+}
+.browser-address label:focus-within {
+  border-color: var(--muted);
+}
+.browser-address label input {
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  outline: none;
+  text-overflow: ellipsis;
+}
+.browser-address label input::placeholder {
+  color: var(--muted);
+}
+.pane-bar.browser-bar {
+  gap: 2px;
+}
+.browser-bar .ade-btn {
+  flex: none;
+}
+.browser-address {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  margin: 0 4px;
+}
+.browser-page {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  min-height: 0;
+}
+.browser-page iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: white;
+}
+.browser-page[data-phone] {
+  padding: 16px;
+}
+.browser-page[data-phone] iframe {
+  max-width: 390px;
+  max-height: 844px;
+  border: var(--stroke);
+  border-radius: var(--radius-panel);
+}
+.browser-live {
+  margin: 0 4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.browser-options {
+  overflow: auto;
+  min-height: 0;
+  justify-content: safe center;
+}
+.browser-options .pane-key {
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container pane (width < 335px) {
+  .browser-bar {
+    padding-inline: 4px;
+    gap: 0;
+  }
+  .browser-bar .ade-btn {
+    width: 24px;
+  }
+  .browser-address {
+    margin-inline: 2px;
+  }
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
@@ -22,6 +23,7 @@ type Mail struct {
 	Log      *events.Log
 	Accounts *accounts.Service
 	Team     *team.Service
+	Loop     *loop.Service
 	Messages *messages.Service
 	// Automations of an archived member rest.
 	Automations *automations.Service
@@ -91,7 +93,7 @@ func (m Mail) SendOwner(ctx context.Context, msg OwnerMessage) (sent messages.Me
 					return err
 				}
 				if !replay {
-					if err := m.Team.SetSelections(tx, msg.To, plan.before, plan.next); err != nil {
+					if err := m.move(tx, msg.To, plan); err != nil {
 						stale = errors.Is(err, team.ErrChanged)
 						return err
 					}
@@ -137,6 +139,21 @@ func (m Mail) plan(ctx context.Context, msg OwnerMessage, key string) (p move, e
 // move is a checked change of choices, for team.SetSelections. Without next there
 // is nothing to change.
 type move struct{ before, next []team.Selection }
+
+// move saves a checked change. What stopped an agent because of its old choice does
+// not stop it any more.
+func (m Mail) move(tx *store.Tx, member id.Member, p move) error {
+	if err := m.Team.SetSelections(tx, member, p.before, p.next); err != nil {
+		return err
+	}
+	var changed []id.Agent
+	for i, x := range p.next {
+		if x.Choice != p.before[i].Choice {
+			changed = append(changed, x.Agent)
+		}
+	}
+	return m.Loop.ChoiceChanged(tx, changed)
+}
 
 // Choose returns the selections of a member and its subagents after the member
 // got another choice, see team.Selections. A subagent keeps its own choice if it is
