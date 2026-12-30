@@ -121,6 +121,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Machines(db, ms),
 		handlers.Boat(ms),
 		handlers.MachineTerminals(ms),
+		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
 		handlers.Messages(db, log, engine, mail),

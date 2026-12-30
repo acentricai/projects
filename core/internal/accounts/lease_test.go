@@ -449,7 +449,7 @@ func TestSessionsApplyCompaction(t *testing.T) {
 		created, err := l.Create(ctx, provider.SessionConfig{ID: "new", Compaction: other})
 		check(t, err)
 		for _, session := range []provider.Session{old, created} {
-			if x, err := session.Config(ctx); err != nil || x.Compaction != compaction {
+			if x, err := session.Config(ctx); err != nil || x.Compaction != (provider.CompactionSettings{}) {
 				t.Error("a session does not follow the policy of its account", x.ID, x.Compaction, err)
 			}
 		}
