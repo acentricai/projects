@@ -43,11 +43,12 @@ func (s *Service) LoadBoat(ctx context.Context, serverKey string) error {
 	return nil
 }
 
-// BoatName reads local setup state only. It never needs a live Boat connection.
-func (s *Service) BoatName(tx *store.Tx) (string, error) {
-	var name string
-	err := tx.QueryRow(`SELECT boat_name FROM machine_defaults WHERE id=1`).Scan(&name)
-	return name, err
+// Connected reports the verified and committed connection for setup. It
+// never contacts Boat and a failed recheck never erases it.
+func (s *Service) Connected(tx *store.Tx) (bool, error) {
+	var connected bool
+	err := tx.QueryRow(`SELECT boat_name!='' AND boat_key!='' FROM machine_defaults WHERE id=1`).Scan(&connected)
+	return connected, err
 }
 
 func (s *Service) savedBoat(ctx context.Context) (BoatAccount, string, error) {
