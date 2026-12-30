@@ -52,6 +52,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
+		handlers.Clients(),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.Commands(jobs),

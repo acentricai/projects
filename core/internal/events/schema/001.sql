@@ -18,3 +18,10 @@ CREATE TABLE changes (
  number INTEGER NOT NULL UNIQUE,
  PRIMARY KEY (kind, id)
 ) STRICT, WITHOUT ROWID;
+
+-- What keeps a member working now. It is idle without a row.
+CREATE TABLE work (
+ member TEXT NOT NULL,
+ source TEXT NOT NULL,
+ PRIMARY KEY (member, source)
+) STRICT, WITHOUT ROWID;
