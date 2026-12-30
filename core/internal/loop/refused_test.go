@@ -145,3 +145,33 @@ func TestRefusedAccountBusy(t *testing.T) {
 	now(1)
 	w.resting(a, "settled", func(st Status) bool { return st.Problem == AuthenticationRequired && !st.Stuck && st.Run == "" })
 }
+
+// A person who resumes the agent, or writes to it, wants Core to look again at once.
+func TestStuckTurnIsTriedAgain(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	x := w.ask(a, "one")
+	w.refuse(x, provider.NativeRunUnknown)
+	w.resting(a, "stuck", func(st Status) bool { return st.Stuck })
+	repair := func() (attempts int, due int64) {
+		w.read(func(tx *store.Tx) error {
+			return tx.QueryRow(`SELECT attempts, due FROM repairs WHERE run=?`, x.Request.RunID).Scan(&attempts, &due)
+		})
+		return attempts, due
+	}
+	if _, due := repair(); due != 0 {
+		t.Fatal("a message would have to wait", due)
+	}
+	w.send(a, "two", team.Direct)
+	w.resting(a, "stuck again", func(st Status) bool { return st.Stuck && st.Problem == ReconciliationRequired })
+	if n := w.repairs.Load(); n != 2 {
+		t.Fatal("tried", n, "times")
+	}
+	w.occupied.Store(true)
+	w.resume(a)
+	w.wait(a, "tried", func(st Status) bool { n, _ := repair(); return n == 1 && st.Recovering.IsZero() })
+	if st := w.status(a); st.Stuck || st.Problem != ReconciliationRequired || st.Waiting != Recovery {
+		t.Fatal("offered before Core has tried again", st)
+	}
+}

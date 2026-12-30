@@ -62,6 +62,7 @@ func TestTurnLimitError(t *testing.T) {
 		{"bare", refusal, provider.RateLimit, "", time.Time{}},
 		{"allowed", rejected + `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}},` + refusal, provider.RateLimit, "", time.Time{}},
 		{"other", rejected + `{"type":"assistant","error":"server_error"}`, "", "", time.Time{}},
+		{"signed out", `{"type":"assistant","error":"authentication_failed"}`, "", "", time.Time{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := bridgeFixture(t, `
@@ -76,6 +77,9 @@ exports.query = () => ({
 			limit, ok := errors.AsType[*provider.LimitError](err)
 			if !errors.Is(err, provider.ErrSessionLost) || !errors.Is(err, ErrTurn) || ok != (tc.want != "") || ok && (limit.Kind != tc.want || limit.WindowID != tc.window || limit.ResetsAt != tc.reset) {
 				t.Fatalf("%v, limit %+v", err, limit)
+			}
+			if errors.Is(err, ErrLogin) != (tc.name == "signed out") {
+				t.Fatal(err)
 			}
 		})
 	}
