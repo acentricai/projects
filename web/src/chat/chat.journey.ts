@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { button, heading, intercept, journeys, loseAnswer, phone, shot } from "../../journeys/browser.ts";
+import { withAccounts } from "../../journeys/accounts.ts";
 import { fakeAccount, fakeChat, fakeModel } from "../../journeys/chat.ts";
 import { fakeProject } from "../../journeys/fake.ts";
 
@@ -433,6 +434,40 @@ test("says why a member does not work, and resumes it with its own model", async
   await field(p).press("Enter");
   await said(p, "Member").waitFor();
   await p.getByRole("img", { name: "Archived" }).waitFor({ state: "detached" });
+});
+
+test("names the account that is signed out, and leads to the account settings", async () => {
+  const { fake, chat } = await two();
+  withAccounts(fake);
+  chat.manager().choice = { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" };
+  const used = chat.accounts.find(({ id }) => id === "a-codex")!;
+  used.name = "Work";
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").waitFor();
+  used.state = "signed_out";
+  fake.changed("account", used.id);
+  await p.getByText("ChatGPT · Work is signed out.", { exact: true }).waitFor();
+  await field(p).fill("Go on");
+  await field(p).press("Enter");
+  await p.getByText("ChatGPT · Work is signed out. Sign in, or choose another model.").first().waitFor();
+  assert.equal(await field(p).inputValue(), "Go on");
+  assert.equal(chat.sent.length, 0);
+  await shot(p, "manager-signed-out");
+  await button(p, "Sign in").click();
+  await p.getByRole("dialog", { name: "Account settings" }).waitFor();
+  await p.locator(".account-card").first().waitFor(); // The page with the accounts.
+  await p.keyboard.press("Escape");
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+
+  used.state = "connected";
+  fake.changed("account", used.id);
+  await p.getByText("ChatGPT · Work is signed out.", { exact: true }).waitFor({ state: "detached" });
+  // The provider can also refuse it during a turn, before Core knows about the account.
+  chat.set(chat.manager(), { stop: { reason: "authentication_required", resume: true } });
+  await p.getByText("ChatGPT · Work: The provider refused the account. Sign in to it again, then resume.").waitFor();
+  assert.equal(await button(p, "Sign in").count(), 1);
+  await button(p, "Resume").click();
+  await button(p, "Resume").waitFor({ state: "detached" });
 });
 
 test("says that a Machine hangs, and restarts it only after a question", async () => {
