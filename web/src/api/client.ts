@@ -96,6 +96,7 @@ export async function request<T>(
 async function failure(response: Response) {
   const { code, message } = ((await response.json().catch(() => null)) ?? {}) as { code?: FailureCode; message?: string };
   if (code === "signed_out") signedOut();
+  if (!code && response.status === 404) return new CallError("not_found", "This does not exist.");
   // Without a code, something in front of Core answered.
   if (!code) return new CallError("unreachable", unreachable);
   return new CallError(code, gatewayErrors[code as keyof typeof gatewayErrors] ?? message ?? unreachable);

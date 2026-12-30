@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { button, heading, journeys, phone, shot } from "./browser.ts";
-import type { Fake } from "./fake.ts";
+import { button, heading, journeys, phone, shot } from "../../journeys/browser.ts";
+import type { Fake } from "../../journeys/fake.ts";
 
 const { fake: start, paired } = journeys();
 

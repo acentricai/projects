@@ -37,6 +37,8 @@ test("throws the error of Core", async () => {
   await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "conflict" && e.message === "already used");
   answer(502, "bad gateway");
   await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "unreachable");
+  answer(404, "404 page not found"); // Gateway does not know the route.
+  await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "not_found");
 });
 
 test("sends the cookie to this origin only and follows no redirect", async () => {
