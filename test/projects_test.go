@@ -47,4 +47,12 @@ printf 'tested-%s' settings`
 	if settings.Script != string(data) || settings.Revision != 3 {
 		t.Fatal("changed the wrong settings")
 	}
+	eventually(t, func() error {
+		return l.request(t, "DELETE", "/projects/"+summary["id"].(string), "", api.DeleteProject{Name: "Join"}, nil)
+	})
+	var projects []api.Project
+	check(t, l.request(t, "GET", "/projects", "", nil, &projects))
+	if len(projects) != 0 {
+		t.Fatal("project still visible after deletion")
+	}
 }
