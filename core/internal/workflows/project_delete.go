@@ -40,12 +40,15 @@ func (s Provisioning) DeleteProject(tx *store.Tx, group *team.Service, key id.Pr
 	if err := s.Loop.CheckExports(tx, p.ID, ""); err != nil {
 		return err
 	}
+	if err := s.Loop.CheckDeleting(tx, agents); err != nil {
+		return err
+	}
 	status, err := s.Loop.Status(tx, agents)
 	if err != nil {
 		return err
 	}
 	st := status[p.Agent]
-	if st.Run != "" || st.Phase != "" || (st.Inputs > 0 && st.Activity == loop.Idle && st.Problem == "" && st.Waiting == "") {
+	if st.Inputs > 0 && st.Activity == loop.Idle && st.Problem == "" && st.Waiting == "" {
 		return problem.Busy.Errorf("the Manager still has work in progress")
 	}
 	borrowed, err := machines.BorrowedManager(tx, p.ID, p.Machine)
@@ -58,7 +61,7 @@ func (s Provisioning) DeleteProject(tx *store.Tx, group *team.Service, key id.Pr
 	if borrowed {
 		err = s.Machines.Unassign(tx, p.Machine, p.ID)
 	} else {
-		err = s.Machines.Remove(tx, p.Machine)
+		err = s.Machines.RemoveSandbox(tx, p.Machine, p.ID)
 	}
 	if err != nil {
 		return err
