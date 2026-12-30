@@ -18,10 +18,12 @@ import (
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/linktest"
+	"github.com/acentricai/projects/internal/link/protocol"
 )
 
 type registry struct{ host link.Machine }
 
+func (r registry) Ready(id.Host) (int64, bool)           { return 1, true }
 func (r registry) Machine(id.Host) (link.Machine, error) { return r.host, nil }
 
 func check(t *testing.T, err error) {
@@ -258,7 +260,7 @@ func TestDispatchEnvironmentAndAutomationIdentity(t *testing.T) {
 		if o.Env["LOCAL"] != "kept-value" || o.Env["ADDED"] != "injected-value" {
 			t.Error("bad environment")
 		}
-		key := o.Env[invocationEnv]
+		key := o.Env[protocol.InvocationEnv]
 		if script == "private-script" {
 			invocation = key
 			if err := f.db.Read(ctx, func(tx *store.Tx) error {
@@ -276,9 +278,9 @@ func TestDispatchEnvironmentAndAutomationIdentity(t *testing.T) {
 	}}
 	f = open(t, captured, Handlers{Environment: func(context.Context, id.Machine) (map[string]string, error) {
 		resolved.Add(1)
-		return map[string]string{"ADDED": "injected-value", invocationEnv: "forged"}, nil
+		return map[string]string{"ADDED": "injected-value", protocol.InvocationEnv: "forged"}, nil
 	}})
-	q := Spec{Key: "fire", Agent: "agent", Kind: Automation, Machine: f.m, Script: "private-script", Env: map[string]string{"ADDED": "caller-value", "LOCAL": "kept-value", invocationEnv: "fake"}, Stdin: []byte("private-stdin")}
+	q := Spec{Key: "fire", Agent: "agent", Kind: Automation, Machine: f.m, Script: "private-script", Env: map[string]string{"ADDED": "caller-value", "LOCAL": "kept-value", protocol.InvocationEnv: "fake"}, Stdin: []byte("private-stdin")}
 	if _, err := f.s.Start(ctx, q, func(*store.Tx) error { return problem.Denied }); !errors.Is(err, problem.Denied) || host.Starts() != 0 {
 		t.Fatal(err)
 	}

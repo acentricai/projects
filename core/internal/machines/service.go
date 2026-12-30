@@ -21,6 +21,7 @@ var Schema = store.Schema{Module: "machines", Files: files}
 
 type Hosts interface {
 	Machine(id.Host) (link.Machine, error)
+	Ready(id.Host) (generation int64, ok bool)
 }
 
 type Service struct {
@@ -91,15 +92,23 @@ type Lease struct {
 	Machine    link.Machine
 	Release    func()
 	id         id.Machine
+	hosts      Hosts
+	host       id.Host
 	generation int64
+}
+
+// Ready checks the live binding, not merely connectivity. A reconnected
+// Host can be online before its tools and network endpoints are installed.
+func (l Lease) Ready() bool {
+	_, ready := l.hosts.Ready(l.host)
+	return ready && l.Machine.Info().Online
 }
 
 // Acquire pins the binding through Release, not just for the life of ctx.
 func (s *Service) Acquire(ctx context.Context, m id.Machine) (Lease, error) {
-	l := Lease{id: m}
-	var host id.Host
+	l := Lease{id: m, hosts: s.hosts}
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
-		err := tx.QueryRow(`SELECT host,generation FROM machines WHERE id=?`, m).Scan(&host, &l.generation)
+		err := tx.QueryRow(`SELECT host,generation FROM machines WHERE id=?`, m).Scan(&l.host, &l.generation)
 		if errors.Is(err, sql.ErrNoRows) {
 			return problem.NotFound.Errorf("no such Machine")
 		}
@@ -120,9 +129,9 @@ func (s *Service) Acquire(ctx context.Context, m id.Machine) (Lease, error) {
 		return nil
 	})
 	if err == nil {
-		l.Machine, err = s.hosts.Machine(host)
+		l.Machine, err = s.hosts.Machine(l.host)
 	}
-	if err == nil && !l.Machine.Info().Online {
+	if err == nil && !l.Ready() {
 		err = link.ErrOffline
 	}
 	if err != nil {

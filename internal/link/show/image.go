@@ -1,4 +1,5 @@
-// Package show stores images in command results.
+// Package show defines the published image format shared by Host capture
+// and Core collection. Both sides independently validate the complete batch.
 package show
 
 import (
@@ -9,16 +10,18 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"path"
 	"regexp"
+	"strings"
 
 	_ "golang.org/x/image/webp"
 )
 
 const (
-	// The images from a command must fit in one tool result. Core must
-	// validate them again when collecting from a Machine.
-	maxImages = 16
-	maxBytes  = 5 << 20
+	// Match provider limits so a command result can be used
+	// as one tool result. Validate again when collecting from a Machine.
+	MaxImages = 16
+	MaxBytes  = 5 << 20
 	maxTotal  = 10 << 20
 )
 
@@ -27,19 +30,33 @@ type Image struct {
 	Data     []byte
 }
 
-// Fixed-width names preserve call order and argument order in the daemon's
+// Fixed-width names preserve call order and argument order in the Host's
 // path-sorted file list. User-supplied names never determine output paths.
+var batchName = regexp.MustCompile(`^\.tools-show-[0-9]{2}$`)
 var imageName = regexp.MustCompile(`^[0-9]{2}\.(png|jpeg|webp)$`)
 
-type budget struct{ count, total int }
+func BatchName(n int) string       { return fmt.Sprintf(".tools-show-%02d", n) }
+func (im Image) Name(n int) string { return fmt.Sprintf("%02d.%s", n, im.Extension()) }
+func (im Image) Extension() string { return strings.TrimPrefix(im.MIMEType, "image/") }
+func ValidName(name string) bool   { return imageName.MatchString(name) }
 
-func (b *budget) add(size int64) error {
+// Marked ignores interrupted staging and unrelated files.
+// This only recognizes a name, not whether the path is safe to open.
+func Marked(file string) bool {
+	return batchName.MatchString(path.Base(path.Dir(file))) && ValidName(path.Base(file))
+}
+
+// A Budget accounts for the complete result, including earlier batches.
+// The zero value starts an empty result.
+type Budget struct{ count, total int }
+
+func (b *Budget) Add(size int64) error {
 	switch {
 	case size <= 0:
 		return errors.New("empty image")
-	case size > maxBytes:
+	case size > MaxBytes:
 		return errors.New("image exceeds 5 MiB")
-	case b.count >= maxImages:
+	case b.count >= MaxImages:
 		return errors.New("at most 16 images per command")
 	case b.total+int(size) > maxTotal:
 		return errors.New("images exceed 10 MiB per command")
@@ -49,8 +66,9 @@ func (b *budget) add(size int64) error {
 	return nil
 }
 
-func readImage(r io.Reader, size int64, b *budget) (Image, error) {
-	if err := b.add(size); err != nil {
+// Read charges this image against the budget, then fully decodes it.
+func (b *Budget) Read(r io.Reader, size int64) (Image, error) {
+	if err := b.Add(size); err != nil {
 		return Image{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(r, size+1))
