@@ -108,7 +108,6 @@ export function Conversation({
   thread: { member, messages, unread },
   lastSent,
   read,
-  waiting,
   earlier,
   loadingOlder,
 }: {
@@ -117,7 +116,6 @@ export function Conversation({
   /** The number of the last message sent from this screen. */
   lastSent: number;
   read: (number: number) => void;
-  waiting: boolean;
   earlier?: () => void;
   loadingOlder: boolean;
 }) {
@@ -181,21 +179,6 @@ export function Conversation({
             previous={messages[i - 1]?.number}
           />
         ))}
-        {waiting && last.from === "owner" && (
-          <span
-            className="chat-wait"
-            role="status"
-            aria-label={
-              member.role === "manager"
-                ? "Waiting for the manager"
-                : "Waiting for the member"
-            }
-          >
-            <i />
-            <i />
-            <i />
-          </span>
-        )}
       </div>
     </ScrollFade>
   );

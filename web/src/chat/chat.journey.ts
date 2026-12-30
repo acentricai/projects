@@ -17,6 +17,7 @@ const model = (p: Page, name: string) => p.getByRole("button", { name: new RegEx
 const option = (p: Page, name: string) => p.getByRole("option", { name, exact: true });
 const said = (p: Page, who: "You" | "Manager" | "Member") => p.getByRole("article", { name: who, exact: true });
 const conversation = (p: Page) => p.getByRole("region", { name: "Conversation" });
+const working = (p: Page) => p.getByRole("status").filter({ hasText: "Working…" });
 const dots = (p: Page) => p.locator(".sidebar-tab[data-unread]");
 const notes = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Project notes") };
 const switchTo = async (p: Page, from: string, to: string) => {
@@ -381,7 +382,7 @@ test("loads earlier messages without moving, and catches up over several pages",
   await p.locator('.conversation[data-bottom="false"]').waitFor();
   await p.waitForFunction(() => !document.querySelector(".sidebar-tab[data-unread]"));
   assert.deepEqual(chat.reads.at(-1), { member: manager.id, number: reply.number });
-  await p.getByRole("status", { name: "Waiting for the manager" }).waitFor();
+  await working(p).waitFor();
 });
 
 test("shows replies as Markdown and never loads something from elsewhere", async () => {
@@ -545,6 +546,28 @@ test("starts a failed setup again, for a member and for the Manager", async () =
   await button(p, "Night shift").click();
   chat.set(member, failed);
   await retried(2);
+});
+
+test("says all the time that somebody works, and moves nothing for it", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const manager = chat.manager();
+  for (let i = 1; i <= 12; i++) chat.write(manager, `Note ${i}\n\nwith more lines`);
+  chat.reply(manager, "Looking into it.");
+  const p = await paired(fake);
+  const reply = said(p, "Manager").first();
+  await reply.locator(".message-body p:not(.message-text)").waitFor(); // Markdown is ready.
+  assert.equal(await working(p).count(), 0);
+  const before = await reply.boundingBox();
+  chat.set(manager, { busy: true });
+  await working(p).waitFor(); // Also after a first reply.
+  await shot(p, "manager-working");
+  assert.deepEqual(await reply.boundingBox(), before);
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  assert.ok((await working(p).boundingBox())!.y > 500);
+  chat.set(manager, { busy: true, stop: { reason: "paused", resume: true } });
+  await working(p).waitFor({ state: "detached" });
+  await p.getByText("Manager paused.").waitFor();
 });
 
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
