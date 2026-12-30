@@ -21,6 +21,10 @@ if tools project get --project other; then exit 1; fi
 if tools project update --description -; then exit 1; fi
 if tools project machine-setup update; then exit 1; fi
 printf 'New title\n' | tools --stdin project update --description -
+printf 'temporary\n' | tools --stdin project machine-setup update
+if printf 'secret' | tools --stdin project machine-setup update --clear; then exit 1; fi
+tools project machine-setup update --clear
+test -z "$(tools project machine-setup get)"
 printf 'echo private\n' | tools --stdin project machine-setup update
 tools project machine-setup get > saved
 tools project get > summary
@@ -44,7 +48,7 @@ printf 'tested-%s' settings`
 	}
 	var settings api.MachineDefaults
 	check(t, l.request(t, "GET", "/projects/"+summary["id"].(string)+"/machines", "", nil, &settings))
-	if settings.Script != string(data) || settings.Revision != 3 {
+	if settings.Script != string(data) || settings.Revision != 5 {
 		t.Fatal("changed the wrong settings")
 	}
 	eventually(t, func() error {

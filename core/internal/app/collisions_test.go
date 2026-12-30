@@ -271,7 +271,9 @@ func TestCallerLifetime(t *testing.T) {
 		return s.engine.Pause(tx, child.Agent)
 	}))
 	registry := tools.New()
-	check(t, tools.RegisterMessages(registry, tools.Callers{DB: s.db, Jobs: s.native.Jobs, Machines: s.ms}, s.native.Mail))
+	callers := tools.Callers{DB: s.db, Jobs: s.native.Jobs, Machines: s.ms}
+	check(t, tools.RegisterMessages(registry, callers, s.native.Mail))
+	check(t, tools.RegisterProjects(registry, callers, s.group))
 	s.start(t)
 	st, err := s.native.Jobs.Start(ctx, commands.Spec{Agent: child.Agent, Machine: child.Machine, Kind: commands.Automation, Key: "script", Script: "tools"}, func(*store.Tx) error { return nil })
 	check(t, err)
@@ -284,6 +286,11 @@ func TestCallerLifetime(t *testing.T) {
 			t.Fatalf("%v: got exit %d, want %d", args, result.ExitCode, want)
 		}
 	}
+	// Even a valid invocation on a project Machine must not discover or
+	// modify the Manager's project settings.
+	try(host, call, 2, "help", "project", "get")
+	try(host, call, 2, "project", "machine-setup", "get")
+	try(host, call, 2, "project", "update", "--description", "unauthorized")
 	try("another", call, 2, "help", "message", "send")
 	try(host, call+"x", 2, "help", "message", "send")
 	for _, who := range []team.Subject{child, parent} {
