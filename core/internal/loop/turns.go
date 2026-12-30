@@ -36,6 +36,12 @@ func (s *Service) touch(tx *store.Tx, m id.Member) error {
 	return s.log.Touch(tx, events.Member, string(m))
 }
 
+// work records that an agent is busy, which is while its turn is active. A turn
+// that is being recovered is not work, because it can wait for a person.
+func (s *Service) work(tx *store.Tx, who team.Subject, busy bool) error {
+	return errors.Join(s.log.SetWork(tx, who.Project, who.Member, "loop:"+string(who.Agent), busy), s.touch(tx, who.Member))
+}
+
 // begin stores a turn with its first message before the provider is called. Every
 // attempt has a new run, so an existing one never allows a second call.
 func (s *Service) begin(tx *store.Tx, a admission, t turn, b batch) error {
@@ -67,7 +73,7 @@ func (s *Service) begin(tx *store.Tx, a admission, t turn, b batch) error {
 	if err := accounts.BeginUsage(tx, t.owner(), t.operation()); err != nil {
 		return err
 	}
-	return s.touch(tx, t.Member)
+	return s.work(tx, t.Subject, true)
 }
 
 // ready reports errChanged for an agent that must not start a turn now.
@@ -215,7 +221,7 @@ func (s *Service) uncertain(tx *store.Tx, t turn) error {
 	if err := changed(1)(tx.Exec(`UPDATE turns SET state='uncertain' WHERE run=? AND state IN ('active', 'uncertain')`, t.run)); err != nil {
 		return err
 	}
-	return s.touch(tx, t.Member)
+	return s.work(tx, t.Subject, false)
 }
 
 // commit closes a turn with the checkpoint of the provider. That the provider
@@ -261,7 +267,7 @@ func (s *Service) commit(tx *store.Tx, t turn, c provider.RunCheckpoint) error {
 			return err
 		}
 	}
-	return s.touch(tx, t.Member)
+	return s.work(tx, t.Subject, false)
 }
 
 // validate compares the transcript with a checkpoint.

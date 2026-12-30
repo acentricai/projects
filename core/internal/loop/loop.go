@@ -86,8 +86,20 @@ type slot struct {
 func New(ctx context.Context, db *store.DB, log *events.Log, a Accounts) (*Service, error) {
 	s := &Service{db: db, log: log, accounts: a, changed: make(chan struct{}, 1), slots: map[id.Agent]*slot{}}
 	return s, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE turns SET state='uncertain' WHERE state IN ('active', 'uncertain')`)
-		return err
+		left, err := runs(tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='active'`))
+		if err != nil {
+			return err
+		}
+		for _, run := range left {
+			t, err := readTurn(tx, run)
+			if err != nil {
+				return err
+			}
+			if err := s.uncertain(tx, t); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 

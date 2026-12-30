@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/provider"
@@ -451,4 +452,39 @@ func TestToolNeedsStoredCall(t *testing.T) {
 	check(t, err)
 	_, err = d.tool(t.Context(), c)
 	want(t, err, provider.ErrProtocol)
+}
+
+// A member works while a turn runs. A crash ends the work, and recovery is none.
+func TestWork(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	journal := func(want ...events.Type) {
+		t.Helper()
+		var got []events.Type
+		w.read(func(tx *store.Tx) error {
+			all, err := events.New().Journal(tx, a.Project, 0, 100)
+			for _, e := range all {
+				if e.Member == a.Member {
+					got = append(got, e.Type)
+				}
+			}
+			return err
+		})
+		equal(t, "journal", got, want...)
+	}
+	w.start()
+	w.send(a, "one", team.Direct)
+	receive(t, w.turns)
+	journal(events.MemberWorking)
+	w.pause(a)
+	w.wait(a, "stopped", func(st Status) bool { return st.Phase == "" })
+	journal(events.MemberWorking, events.MemberIdle)
+	w.resume(a)
+	receive(t, w.turns).Say("hello")
+	w.kill()
+	w.open()
+	w.pause(a)
+	w.start()
+	w.wait(a, "recovered", func(st Status) bool { return st.Run == "" })
+	journal(events.MemberWorking, events.MemberIdle, events.MemberWorking, events.MemberIdle)
 }

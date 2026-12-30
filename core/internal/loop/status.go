@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -125,12 +126,16 @@ func release(tx *store.Tx, a id.Agent, force bool) error {
 	return err
 }
 
-func running(tx *store.Tx, agents []id.Agent) (runs []id.Run, err error) {
+func running(tx *store.Tx, agents []id.Agent) ([]id.Run, error) {
 	list, err := json.Marshal(agents)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='active' AND agent IN (SELECT value FROM json_each(?))`, string(list))
+	return runs(tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='active'
+ AND agent IN (SELECT value FROM json_each(?))`, string(list)))
+}
+
+func runs(rows *sql.Rows, err error) (all []id.Run, _ error) {
 	if err != nil {
 		return nil, err
 	}
@@ -140,9 +145,9 @@ func running(tx *store.Tx, agents []id.Agent) (runs []id.Run, err error) {
 		if err := rows.Scan(&run); err != nil {
 			return nil, err
 		}
-		runs = append(runs, run)
+		all = append(all, run)
 	}
-	return runs, rows.Err()
+	return all, rows.Err()
 }
 
 // GrantsChanged cancels the running turns of these agents that the new grants no
