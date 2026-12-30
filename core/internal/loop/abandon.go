@@ -3,6 +3,7 @@ package loop
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -80,7 +81,7 @@ func (s *Service) Abandon(ctx context.Context, run id.Run, allowed func(*store.T
 			if err := s.rollback(tx, t, found); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(`UPDATE turns SET abandoned=1 WHERE run=?`, run); err != nil {
+			if _, err := tx.Exec(`UPDATE turns SET abandoned=1, abandoned_at=? WHERE run=?`, time.Now().UnixMilli(), run); err != nil {
 				return err
 			}
 			_, err := tx.Exec(`UPDATE loops SET problem='' WHERE agent=?`, t.Agent)
@@ -157,6 +158,42 @@ func (s *Service) StuckTurns(tx *store.Tx) (out []StuckTurn, err error) {
 		}
 	}
 	return out, nil
+}
+
+// AbandonedTurn is a turn that its agent continued without.
+type AbandonedTurn struct {
+	Run   id.Run
+	Agent id.Agent
+	At    time.Time // When somebody decided that.
+}
+
+// Abandoned returns the turns that these agents continued without, from one time until
+// just before another, the oldest first. A zero time is no limit.
+func Abandoned(tx *store.Tx, agents []id.Agent, from, to time.Time) (out []AbandonedTurn, err error) {
+	list, err := json.Marshal(agents)
+	if err != nil {
+		return nil, err
+	}
+	// There are few of them, so the index with only those is faster than that of the
+	// agents. Without a stored time, the last event of the turn is the closest one.
+	rows, err := tx.Query(`SELECT run, agent, at FROM (
+ SELECT run, agent, number, iif(abandoned_at>0, abandoned_at, coalesce((SELECT max(at) FROM transcript WHERE run=t.run), 0)) AS at
+ FROM turns t INDEXED BY turns_abandoned WHERE abandoned=1 AND agent IN (SELECT value FROM json_each(?))
+) WHERE at>=? AND (? OR at<?) ORDER BY at, number`, string(list), from.UnixMilli(), to.IsZero(), to.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var t AbandonedTurn
+		var at int64
+		if err := rows.Scan(&t.Run, &t.Agent, &at); err != nil {
+			return nil, err
+		}
+		t.At = time.UnixMilli(at).UTC()
+		out = append(out, t)
+	}
+	return out, rows.Err()
 }
 
 // take reserves an agent that nobody works for.
