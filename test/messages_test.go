@@ -41,7 +41,7 @@ func TestOwnerMessages(t *testing.T) {
 	file := l.upload(t, project, "a report.pdf", "%PDF")
 	old := page().Member.Choice
 	next := old
-	next.Reasoning = "high"
+	next.Reasoning = "low" // Creation picks high for this model.
 	req := api.SendMessage{Content: "look", Change: &api.ChangeChoice{Before: old, Next: next}}
 	req.Attachments = append(req.Attachments, file.ID)
 	var first, again api.Message
