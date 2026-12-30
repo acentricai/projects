@@ -128,7 +128,7 @@ func TestAbandonedTurnsPage(t *testing.T) {
 		say("another agent", ms)
 	}
 	want := map[id.Run]api.AbandonedTurn{first: {Turn: first, At: at(1)}}
-	for ms := 5; ms <= count*10+5; ms += 5 {
+	for ms := count*10 + 5; ms >= 5; ms -= 5 { // The last turn can be given up first.
 		a := api.AbandonedTurn{At: at(ms)}
 		agent := who
 		switch ms % 15 {
