@@ -24,6 +24,7 @@ type office struct {
 	t *testing.T
 	*Service
 	people                 *team.Service
+	loop                   *loop.Service
 	manager, member, child team.Subject
 }
 
@@ -35,7 +36,7 @@ func fixture(t *testing.T) *office {
 	must(t, err)
 	ms := machines.New(db, log, nil)
 	ready := func(tx *store.Tx, m id.Machine) (bool, error) { _, err := ms.Host(tx, m); return err == nil, err }
-	o := &office{t: t, Service: New(db, log, messages.New(log, l), commands.New(db, ms), ready), people: team.New(log)}
+	o := &office{t: t, Service: New(db, log, messages.New(log, l), commands.New(db, ms), ready), people: team.New(log), loop: l}
 	must(t, db.Write(t.Context(), func(tx *store.Tx) error {
 		choice := accounts.Choice{Account: id.New[id.Account](), Model: "test-model"}
 		member := func(name string) team.NewMember {
