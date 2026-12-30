@@ -111,6 +111,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
 	members := workflows.Members{Mail: post, Machines: ms}
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post}
+	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	callbacks := commands.Handlers{
 		// Setup already belongs to a project, even before a member can use it.
 		Environment: git.CommandEnvironment(func(tx *store.Tx, m id.Machine) (bool, error) {
@@ -179,6 +180,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
+		handlers.ProjectDeletion(db, group, provision),
 		handlers.ProjectGrants(db, ac, group, engine),
 		handlers.Owner(db, group),
 		handlers.Setup(db, ac, ms),
@@ -235,7 +237,6 @@ func Run(ctx context.Context, c Config) (err error) {
 		releases = filepath.Join(filepath.Dir(exe), "hosts")
 	}
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
-	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	if err := ms.Start(ctx, machines.Handlers{
 		Commands: jobs, Interrupt: jobs.InterruptMachine, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,

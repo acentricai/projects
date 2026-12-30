@@ -11,7 +11,6 @@ import (
 // with both. The list must be empty before the first real installation.
 var planned = []string{
 	"GET /v1/owner/avatar/{version}",
-	"DELETE /v1/projects/{project}",
 	"GET /v1/projects/{project}/members/{member}/transcript/export",
 }
 
