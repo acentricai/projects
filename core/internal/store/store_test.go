@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -349,6 +350,15 @@ var processes = map[string]func(*testing.T, *DB, string){
 			return errors.Join(add("one")(tx), Save(tx, Request{Key: "k"}, "one"))
 		}))
 	},
+	"batch": func(t *testing.T, d *DB, point string) {
+		check(t, d.Close())
+		synctest.Test(t, func(t *testing.T) {
+			d := open(t, os.Getenv("STORE_TEST_DIR"), testSchema) // Its channels must belong to the test.
+			faulttest.StopAt(point)
+			write := func(tx *Tx) error { tx.AfterCommit(func() { fmt.Println("told") }); return add("one")(tx) }
+			together(t, d, write, write, write)
+		})
+	},
 	"nested": func(t *testing.T, d *DB, _ string) {
 		_ = d.Write(t.Context(), func(*Tx) error { return d.Write(t.Context(), add("nested")) })
 	},
@@ -369,13 +379,32 @@ func process(t *testing.T, dir, name string) (string, error) {
 	return string(out), err
 }
 
+// stopped runs a process that must end at a crash point.
+func stopped(t *testing.T, dir, name string) string {
+	t.Helper()
+	out, err := process(t, dir, name)
+	if exit := new(exec.ExitError); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+		t.Fatalf("%s: not stopped: %v\n%s", name, err, out)
+	}
+	return out
+}
+
+// A crash saves all writes of a shared commit or none, and until it is over nobody
+// is told.
+func TestStopInSharedCommit(t *testing.T) {
+	for point, want := range map[string]int{"store/write/before-commit": 0, "store/write/after-commit": 3} {
+		dir := privateDir(t)
+		out := stopped(t, dir, "batch,"+point)
+		if got := len(all(t, open(t, dir, testSchema))); got != want || strings.Contains(out, "told") {
+			t.Errorf("%s: %d notes\n%s", point, got, out)
+		}
+	}
+}
+
 func TestStopAtEachPoint(t *testing.T) {
 	for point, want := range map[string]int{"store/write/before-commit": 0, "store/write/after-commit": 1} {
 		dir := privateDir(t)
-		out, err := process(t, dir, "stop,"+point)
-		if exit := new(exec.ExitError); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-			t.Fatalf("%s: not stopped: %v\n%s", point, err, out)
-		}
+		stopped(t, dir, "stop,"+point)
 		d := open(t, dir, testSchema)
 		var found bool
 		check(t, d.Read(t.Context(), func(tx *Tx) (err error) { _, found, err = Replay(tx, Request{Key: "k"}); return err }))
