@@ -304,6 +304,18 @@ export interface EditResource {
 }
 
 /**
+ * EditTemplate always uses the revision last seen. An update saves only
+ * the draft. Build and clear return before the remote work is complete.
+ */
+export interface EditTemplate {
+  revision: number;
+  /** update, build or clear */
+  action: string;
+  /** Required only for update. Up to 1 MiB; empty is valid. */
+  script?: string;
+}
+
+/**
  * Entry belongs to one turn, including turns that rolled back. Use its
  * position as ?after= to read the next page.
  */
@@ -671,6 +683,25 @@ export interface Project {
   revision: number;
 }
 
+/**
+ * ProjectTemplate shows the draft and latest build. Active means future
+ * sandboxes use the last successful snapshot, even after a failed rebuild.
+ */
+export interface ProjectTemplate {
+  revision: number;
+  script: string;
+  /** idle, queued, building, saving, cleaning, ready, failed or clearing */
+  state: string;
+  busy: boolean;
+  active: boolean;
+  /** The draft differs from the active script. */
+  changed: boolean;
+  built_at?: string;
+  started_at?: string;
+  logs?: string;
+  error?: string;
+}
+
 export interface RenameAccount {
   revision: number;
   name: string;
@@ -950,6 +981,8 @@ export interface Routes {
   "PATCH /v1/projects/{project}/resources/{resource}": { key: false; request: EditResource; response: Resource };
   "GET /v1/projects/{project}/resources": { key: false; response: ResourceSettings };
   "POST /v1/projects/{project}/resources": { key: true; request: CreateResource; response: Resource };
+  "GET /v1/projects/{project}/template": { key: false; response: ProjectTemplate };
+  "POST /v1/projects/{project}/template": { key: true; request: EditTemplate; response: ProjectTemplate };
   "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };

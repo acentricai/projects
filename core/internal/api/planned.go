@@ -22,6 +22,8 @@ var planned = []string{
 	"GET /v1/projects/{project}/members/{member}/resources",
 	"PUT /v1/projects/{project}/members/{member}/resources/{resource}",
 	"DELETE /v1/projects/{project}/members/{member}/resources/{resource}",
+	"GET /v1/projects/{project}/template",
+	"POST /v1/projects/{project}/template",
 	"DELETE /v1/accounts/{account}",
 	"GET /v1/accounts/{account}/models",
 	"GET /v1/accounts/{account}/models/{model}",

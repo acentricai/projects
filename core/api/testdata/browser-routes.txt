@@ -33,6 +33,7 @@ GET /v1/projects/{project}/members
 GET /v1/projects/{project}/members/{member}/messages
 GET /v1/projects/{project}/resources
 GET /v1/projects/{project}/resources/{resource}/tools
+GET /v1/projects/{project}/template
 GET /v1/setup
 GET /v1/status
 PATCH /v1/accounts/{account}
@@ -52,6 +53,7 @@ POST /v1/projects/{project}/members/{member}/messages
 POST /v1/projects/{project}/members/{member}/resume
 POST /v1/projects/{project}/resources
 POST /v1/projects/{project}/resources/{resource}/refresh
+POST /v1/projects/{project}/template
 PUT /v1/accounts/{account}/compaction
 PUT /v1/boat
 PUT /v1/projects/{project}/members/{member}/read

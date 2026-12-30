@@ -130,7 +130,8 @@ func (s *Service) signIn(ctx context.Context, t *attempt) error {
 	var a Account
 	var err error
 	if creating {
-		a, err = s.beginCreation(ctx, t.view.Provider, "Claude")
+		name := map[string]string{"claude": "Claude", "antigravity": "Antigravity"}[t.view.Provider]
+		a, err = s.beginCreation(ctx, t.view.Provider, name)
 	} else {
 		if err := s.reserve(k); err != nil {
 			return err

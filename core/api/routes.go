@@ -24,4 +24,5 @@ var Routes = slices.Concat(
 	terminalRoutes,
 	workspaceRoutes,
 	setupRoutes,
+	templateRoutes,
 )
