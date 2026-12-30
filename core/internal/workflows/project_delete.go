@@ -37,6 +37,9 @@ func (s Provisioning) DeleteProject(tx *store.Tx, group *team.Service, key id.Pr
 	if len(agents) != 1 {
 		return problem.Busy.Errorf("remove other members and subagents first")
 	}
+	if err := s.Loop.CheckExports(tx, p.ID, ""); err != nil {
+		return err
+	}
 	status, err := s.Loop.Status(tx, agents)
 	if err != nil {
 		return err

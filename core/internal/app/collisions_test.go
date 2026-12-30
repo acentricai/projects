@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"io"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
@@ -60,7 +62,7 @@ func check(t *testing.T, err error) {
 func openSystem(t *testing.T, dir, profile string, play func(*scripted.Turn)) *system {
 	t.Helper()
 	ctx := t.Context()
-	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
+	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema)
 	check(t, err)
 	t.Cleanup(func() { db.Close() })
 	log := events.New()
@@ -311,4 +313,33 @@ func TestCallerLifetime(t *testing.T) {
 		t.Fatal("command still running")
 	}
 	try(host, call, 2, "help", "message", "send")
+}
+
+// A reader can be stalled for a long time without holding a transaction.
+// Deletion must still see it, and release the Machine once it finishes.
+func TestProjectDeletionDuringExport(t *testing.T) {
+	s := openSystem(t, storetest.Dir(t), storetest.Dir(t), func(x *scripted.Turn) { x.Finish("answer") })
+	who := s.queue(t)
+	stop := s.start(t)
+	s.await(t, who.Agent, func(st loop.Status) bool { return st.Inputs == 0 && st.Run == "" })
+	stop()
+	// Use a fresh loop so that only the export, not the turn which made the
+	// transcript, could still be active.
+	engine, err := loop.New(t.Context(), s.db, s.log, s.ac)
+	check(t, err)
+	service := workflows.Provisioning{Log: s.log, Machines: s.ms, Loop: engine}
+	remove := func(tx *store.Tx) error { return service.DeleteProject(tx, s.group, who.Project, "test") }
+	reader, writer := io.Pipe()
+	defer reader.Close()
+	go func() {
+		writer.CloseWithError(engine.Export(t.Context(), who.Agent, loop.Window{}, 0, loop.Markdown, writer))
+	}()
+	_, err = io.ReadFull(reader, make([]byte, 1))
+	check(t, err)
+	if err := s.db.Write(t.Context(), remove); !errors.Is(err, problem.Conflict) {
+		t.Fatalf("deletion during export: %v", err)
+	}
+	_, err = io.Copy(io.Discard, reader)
+	check(t, err)
+	check(t, s.db.Write(t.Context(), remove))
 }
