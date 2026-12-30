@@ -10,6 +10,7 @@ import (
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
@@ -165,5 +166,6 @@ func memberView(tx *store.Tx, l *loop.Service, who team.Subject) (api.Member, er
 		m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == ""}
 	}
 	m.Busy = !m.Archived && m.Stop == nil && (st.Run != "" || st.Inputs > 0)
-	return m, nil
+	m.Unread, err = messages.Unread(tx, who.Member)
+	return m, err
 }

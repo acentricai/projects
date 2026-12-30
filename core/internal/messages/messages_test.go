@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,9 @@ type office struct {
 	loop                                      *loop.Service
 	s                                         *Service
 	turns                                     chan *scripted.Turn
+	state                                     string
+	people                                    *team.Service
+	project                                   team.NewProject
 	person, manager, member, helper, stranger team.Subject
 }
 
@@ -68,14 +72,19 @@ func newOffice(t *testing.T) *office {
 	check(t, err)
 	o.loop, err = loop.New(t.Context(), o.db, log, o.accounts)
 	check(t, err)
-	o.s = New(log, o.loop)
-	people := team.New(log)
+	o.state = storetest.Dir(t)
+	o.s, err = Open(t.Context(), o.db, log, o.loop, o.state)
+	check(t, err)
+	o.people = team.New(log)
+	people := o.people
 	choice := accounts.Choice{Account: a.ID, Model: scripted.Model}
 	member := func(name string) team.NewMember {
 		return team.NewMember{Name: name, Machine: id.New[id.Machine](), Choice: choice}
 	}
 	check(t, o.write(func(tx *store.Tx) (err error) {
 		n := team.NewProject{Name: "Test", Grants: accounts.Grants{a.ID: {scripted.Model: {}}}, Manager: member("")}
+		o.project = n
+		o.project.Manager.Machine = id.New[id.Machine]()
 		if o.manager, err = people.CreateProject(tx, n); err != nil {
 			return err
 		}
@@ -162,7 +171,7 @@ func TestAppend(t *testing.T) {
 	check(t, err)
 	again, err := o.send(d)
 	check(t, err)
-	if reply != again || reply.ReplyTo != first.Number || reply.Excerpt != "Hello, Manager" || reply.Member != o.manager.Member || reply.Delivery != team.ToHuman {
+	if !reflect.DeepEqual(reply, again) || reply.ReplyTo != first.Number || reply.Excerpt != "Hello, Manager" || reply.Member != o.manager.Member || reply.Delivery != team.ToHuman {
 		t.Fatal(reply, again)
 	}
 	d.Content = "Something else"
@@ -175,9 +184,17 @@ func TestAppend(t *testing.T) {
 
 	task := o.must(o.manager, string(o.member.Member), "Please look")
 	check(t, o.db.Read(t.Context(), func(tx *store.Tx) error {
-		all, err := WithHuman(tx, o.manager.Member, 0, 10)
-		if len(all) != 2 || all[0] != first || all[1] != reply {
+		all, more, err := After(tx, o.manager.Member, 0)
+		if more || !reflect.DeepEqual(all, []Message{first, reply}) {
 			t.Fatal(all)
+		}
+		return err
+	}))
+	check(t, o.db.Read(t.Context(), func(tx *store.Tx) error {
+		var sender id.Agent // An automation must not react to its own message.
+		err := tx.QueryRow(`SELECT sender FROM journal WHERE json_extract(data, '$.id')=?`, task.Ref()).Scan(&sender)
+		if sender != o.manager.Agent {
+			t.Fatal(sender)
 		}
 		return err
 	}))
