@@ -491,3 +491,49 @@ func TestWork(t *testing.T) {
 	w.wait(a, "recovered", func(st Status) bool { return st.Run == "" })
 	journal(events.MemberWorking, events.MemberIdle, events.MemberWorking, events.MemberIdle)
 }
+
+// The choice changes after the session was opened, but before the turn is stored.
+// Nothing is sent with the old one.
+func TestChoiceDuringPreparation(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	reached, release := faulttest.Block(t, "loop/prepare/after-create")
+	w.start()
+	w.send(a, "one", team.Direct)
+	receive(t, reached)
+	w.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE agents SET reasoning='high', revision=revision+1 WHERE id=?`, a.Agent)
+		return err
+	})
+	release()
+	x := receive(t, w.turns)
+	if x.Config.Settings.Reasoning != provider.ReasoningHigh {
+		t.Fatal(x.Config)
+	}
+	x.Finish("done")
+	w.settled(a)
+	if log := w.transcript(a); len(log) != 2 {
+		t.Fatal(log)
+	}
+}
+
+// The provider has a turn in the conversation that Core knows nothing about. Core
+// does not continue from there.
+func TestUnknownCheckpoint(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.send(a, "one", team.Direct)
+	x := receive(t, w.turns)
+	x.Finish("done")
+	w.settled(a)
+	session, err := w.model.OpenSession(t.Context(), x.Config.ID)
+	check(t, err)
+	go func() { (<-w.turns).Finish("unknown") }()
+	_, err = session.Run(t.Context(), provider.RunRequest{RunID: "other", Input: "hello"}, provider.Handlers{})
+	check(t, err)
+	w.send(a, "two", team.Direct)
+	w.stopped(a, ReconciliationRequired)
+	quiet(t, "continued from an unknown turn", w.turns)
+	equal(t, "states", states(w.inputs(a)), Delivered, Waiting)
+}
