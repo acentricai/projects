@@ -5,6 +5,19 @@ export interface AbandonTurn {
   turn: string;
 }
 
+/**
+ * AbandonedTurn explains in the conversation why an answer is missing. Its place is where
+ * somebody continued without the turn. The agent got the messages of the turn again.
+ */
+export interface AbandonedTurn {
+  turn: string;
+  /** The number of the message it follows. Zero before the first one. */
+  after: number;
+  at: string;
+  /** As in StuckTurn. */
+  subagent?: string;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -153,6 +166,12 @@ export interface Conversation {
   messages: Message[];
   /** With "after" there are later ones, otherwise earlier ones. */
   more: boolean;
+  /**
+   * Turns of the member and its subagents that somebody continued without, see
+   * StuckTurn. The oldest first. Each belongs to the page with the messages around it.
+   * Until there is a later message, "after" returns it again.
+   */
+  abandoned?: AbandonedTurn[];
 }
 
 /**
