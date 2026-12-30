@@ -133,10 +133,47 @@ func TestCoreConnectivity(t *testing.T) {
 		}
 	}
 	probe()
+
+	// Stop one command between exec and its callback. The very same
+	// process must be able to use the republished socket after a Core crash.
+	tools := filepath.Join(dir, "tools")
+	check(t, os.Remove(tools))
+	check(t, os.WriteFile(tools, []byte(`#!/bin/sh
+cd "${0%/*}" || exit 1
+: > started
+until test -f resume; do sleep .02; done
+./tools "$@" > reply
+`), 0700))
+	interrupted := make(chan error, 1)
+	go func() {
+		res, err := operator.Post(hosts+"/"+string(regs[0].ID)+"/probe", "", nil)
+		if err == nil {
+			res.Body.Close()
+		}
+		interrupted <- err
+	}()
+	eventually(t, func() error { _, err := os.Stat(filepath.Join(dir, "started")); return err })
+	check(t, os.Remove(tools))
+	check(t, os.Symlink(binary, tools))
 	check(t, core.Process.Kill())
 	_ = core.Wait()
+	if <-interrupted == nil {
+		t.Fatal("probe completed before command was released")
+	}
 	startCore()
 	probe()
+	check(t, os.WriteFile(filepath.Join(dir, "resume"), nil, 0600))
+	eventually(t, func() error {
+		reply, err := os.ReadFile(filepath.Join(dir, "reply"))
+		if err != nil {
+			return err
+		}
+		if string(reply) != "pong\n" {
+			return errors.New("no callback after restart")
+		}
+		return nil
+	})
+
 	for _, reg := range regs {
 		path := "/" + string(reg.ID)
 		req, err := http.NewRequestWithContext(t.Context(), "DELETE", hosts+path, nil)
