@@ -1,13 +1,19 @@
 package provider
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // Classify errors with errors.Is. A single failure can match both its
 // original cause (including a callback error) and ErrSessionLost.
 var (
-	ErrSessionExists      = errors.New("session already exists")
-	ErrUnsupported        = errors.New("unsupported session operation or setting")
-	ErrInvalidRequest     = errors.New("invalid provider request")
+	ErrSessionExists  = errors.New("session already exists")
+	ErrUnsupported    = errors.New("unsupported session operation or setting")
+	ErrInvalidRequest = errors.New("invalid provider request")
+	// ErrInvalidInput means the submitted text, layout or images failed
+	// preflight. It never indicates a bad setting, tool result or native error.
+	ErrInvalidInput       = fmt.Errorf("%w: invalid user input", ErrInvalidRequest)
 	ErrCannotAdopt        = errors.New("native completion cannot be verified")
 	ErrRecoveryChanged    = errors.New("recovery evidence changed since inspection")
 	ErrNoRecoveryRequired = errors.New("session does not require recovery")

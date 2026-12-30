@@ -18,6 +18,7 @@ import (
 // inputs can be grouped differently.
 type batch struct {
 	keys    []string
+	refusal bool // A delivery failure notice. Never replace that notice in turn.
 	text    string
 	layout  provider.InputLayout
 	images  []provider.Image
@@ -62,6 +63,20 @@ func load(tx *store.Tx, a id.Agent, first bool) (batch, error) {
 	var blocks []provider.InputBlock
 	count, size := 0, 0
 	for _, in := range waiting {
+		// Retry each member of a refused batch as a separate Run. Do not mix
+		// newer input into the retry or steer it into an earlier retry.
+		if in.retry != "" && (!first || !b.empty()) {
+			// Even while it waits for its own Run, direct input must
+			// release an earlier turn's wait for a tool result.
+			for _, r := range waiting {
+				b.direct = b.direct || r.Delivery == team.Direct
+			}
+			break
+		}
+		if in.retry == "notice" {
+			b.refusal = true
+			in.Input = Input{Key: in.Key, Kind: KindSystem, Delivery: in.Delivery, At: in.At, Text: refusalText(in)}
+		}
 		if in.Digest != "" {
 			in.Images, err = readImages(tx, a, in.Key, in.Digest)
 			if errors.Is(err, errImages) && !b.empty() {
@@ -89,6 +104,9 @@ func load(tx *store.Tx, a id.Agent, first bool) (batch, error) {
 		}
 		b.keys, b.origins = append(b.keys, in.Key), append(b.origins, o)
 		b.direct = b.direct || in.Delivery == team.Direct
+		if in.retry != "" {
+			break
+		}
 	}
 	b.text, b.images, b.layout = provider.PackInput(blocks)
 	b.digest = provider.DigestImages(b.images)

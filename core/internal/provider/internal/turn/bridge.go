@@ -43,18 +43,15 @@ func (b *Bridge) RunID() string         { return b.runID }
 func (b *Bridge) PendingToolCalls() int { return int(b.pending.Load()) }
 
 func validateRequest(r adapter.Request) error {
-	for _, v := range []string{r.AccountID, r.SessionID, r.Model, r.Input} {
+	for _, v := range []string{r.AccountID, r.SessionID, r.Model} {
 		if strings.TrimSpace(v) == "" || !utf8.ValidString(v) {
-			return fmt.Errorf("%w: account, session, model and input must be nonblank UTF-8", provider.ErrInvalidRequest)
+			return fmt.Errorf("%w: account, session and model must be nonblank UTF-8", provider.ErrInvalidRequest)
 		}
 	}
 	if !utf8.ValidString(r.Instructions) || !utf8.ValidString(r.RunID) {
 		return fmt.Errorf("%w: invalid UTF-8", provider.ErrInvalidRequest)
 	}
-	if _, err := r.Layout.Split(r.Input, r.Images); err != nil {
-		return err
-	}
-	return media.Validate(r.Images)
+	return media.ValidateInput(r.Input, r.Images, r.Layout)
 }
 
 func New(r adapter.Request, handlers provider.Handlers) (*Bridge, error) {

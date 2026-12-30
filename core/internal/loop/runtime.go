@@ -204,11 +204,19 @@ func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error
 		owner := accounts.Owner{Project: a.Project, Member: a.Member, Agent: a.Agent}
 		err = s.accounts.WithSelection(ctx, owner, a.choice, a.grants, func(ctx context.Context, p accounts.Sessions) error {
 			plan, err := s.prepare(ctx, a, p)
-			if err != nil || plan.batch.empty() {
+			if plan.batch.empty() {
 				return err
 			}
-			stored = true
-			return s.drive(ctx, a, plan, slot)
+			if err == nil {
+				stored = true
+				err = s.drive(ctx, a, plan, slot)
+			}
+			// Handoff preparation validates the same input as Run. A stored
+			// attempt must settle before its inputs can be retried.
+			if errors.Is(err, provider.ErrInvalidInput) && !errors.Is(err, ErrUnsettled) && !errors.Is(err, provider.ErrSessionLost) && !plan.batch.refusal {
+				return s.refusedInput(ctx, a, plan, stored)
+			}
+			return err
 		})
 		switch {
 		case err == nil || errors.Is(err, errChanged) || ctx.Err() != nil:

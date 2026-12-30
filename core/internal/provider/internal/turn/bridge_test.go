@@ -345,7 +345,28 @@ func TestToolImages(t *testing.T) {
 	}
 	// A second call sees the corrupted attachment and must stop before delivery.
 	out, err = b.Call(t.Context(), lookup("second"))
-	if !errors.Is(err, provider.ErrInvalidRequest) || out.Images != nil || finished != 1 {
+	if !errors.Is(err, provider.ErrInvalidRequest) || errors.Is(err, provider.ErrInvalidInput) || out.Images != nil || finished != 1 {
 		t.Fatal("delivered corrupt tool image", err)
+	}
+}
+
+func TestInvalidInputIsSpecific(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		input bool
+		set   func(*adapter.Request)
+	}{
+		{"text", true, func(r *adapter.Request) { r.Input = " " }},
+		{"blocks", true, func(r *adapter.Request) { r.Layout = provider.InputLayout{{TextBytes: 3}} }},
+		{"image", true, func(r *adapter.Request) { r.Images = []provider.Image{{MIMEType: "image/png", Data: []byte("broken")}} }},
+		{"model", false, func(r *adapter.Request) { r.Model = "" }},
+		{"tools", false, func(r *adapter.Request) { r.Tools = []provider.Tool{{Name: "test"}} }},
+	} {
+		r := request
+		tc.set(&r)
+		_, err := turn.New(r, provider.Handlers{OnToolCall: adaptertest.Lookup})
+		if !errors.Is(err, provider.ErrInvalidRequest) || errors.Is(err, provider.ErrInvalidInput) != tc.input {
+			t.Error(tc.name, err)
+		}
 	}
 }

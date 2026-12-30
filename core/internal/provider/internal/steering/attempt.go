@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/internal/checkpoint"
@@ -54,13 +56,10 @@ func (a *Attempt) setState(state provider.SteerState) error {
 
 func (a *Attempt) Steer(ctx context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
 	out := provider.SteerReceipt{AttemptID: r.Run.AttemptID, MessageID: r.MessageID, State: provider.SteerUnsent}
-	if !(provider.SteerMessage{MessageID: r.MessageID, Text: r.Text}).Valid() {
+	if strings.TrimSpace(r.MessageID) == "" || !utf8.ValidString(r.MessageID) {
 		return out, provider.ErrInvalidRequest
 	}
-	if _, err := r.Layout.Split(r.Text, r.Images); err != nil {
-		return out, err
-	}
-	if err := media.Validate(r.Images); err != nil {
+	if err := media.ValidateInput(r.Text, r.Images, r.Layout); err != nil {
 		return out, err
 	}
 	images := provider.DigestImages(r.Images)
