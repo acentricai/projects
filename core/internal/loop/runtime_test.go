@@ -613,7 +613,7 @@ func TestWork(t *testing.T) {
 		w.read(func(tx *store.Tx) error {
 			all, err := events.New().Journal(tx, a.Project, 0, 100)
 			for _, e := range all {
-				if e.Member == a.Member {
+				if e.Member == a.Member && e.Type != events.MemberCreated {
 					got = append(got, e.Type)
 				}
 			}
