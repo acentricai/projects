@@ -26,6 +26,7 @@ import (
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/resources"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/tools"
@@ -50,7 +51,7 @@ type Config struct {
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
 	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
-		team.Schema, loop.Schema, messages.Schema)
+		team.Schema, resources.Schema, loop.Schema, messages.Schema)
 	if err != nil {
 		return err
 	}
@@ -117,6 +118,16 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	catalog := resources.New(db, log, func(tx *store.Tx, p id.Project) (bool, error) {
+		m, _, err := team.ManagerMachine(tx, p)
+		if err != nil {
+			return false, err
+		}
+		return ms.Ready(tx, m)
+	})
+	if err := tools.RegisterResources(registry, callers, catalog); err != nil {
+		return err
+	}
 	if err := tools.RegisterEvents(registry, callers, log); err != nil {
 		return err
 	}
@@ -140,6 +151,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
 		handlers.Setup(db, ac, ms),
+		handlers.Resources(catalog),
 		handlers.Messages(db, log, engine, mail),
 		handlers.Transcript(db, engine),
 	)
@@ -201,6 +213,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
 	workers := []func() error{
+		func() error { catalog.ServeRevocations(ctx); return nil },
 		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
 		func() error { return jobs.Run(ctx, callbacks) },
 		func() error { return engine.Run(ctx, native) },
