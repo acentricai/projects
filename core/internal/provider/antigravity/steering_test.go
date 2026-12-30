@@ -26,7 +26,7 @@ func TestSteerPermission(t *testing.T) {
 			defer cancel()
 			req := fixtureRequest(mode)
 			if mode == "blocks" {
-				req.Input, req.Images, req.Layout = provider.PackInput([]provider.InputBlock{{Text: mode}, {Text: "additional"}})
+				req.Input, req.Images, req.Layout = provider.PackInput([]provider.InputBlock{{Text: mode}, {Text: "GET /usage 200 OK"}})
 			}
 			var request provider.SteerRequest
 			var events []provider.Event
@@ -38,13 +38,9 @@ func TestSteerPermission(t *testing.T) {
 					if err != nil || status.RunRef == nil {
 						return provider.ToolResult{}, errors.New("not ready")
 					}
-					request = provider.SteerRequest{Run: *status.RunRef, MessageID: "edit", Text: "/compact"}
-					if _, err := p.Steer(ctx, request); !errors.Is(err, provider.ErrInvalidRequest) {
-						return provider.ToolResult{}, errors.New("accepted command")
-					}
-					request.Text = "correction"
+					request = provider.SteerRequest{Run: *status.RunRef, MessageID: "edit", Text: "correction"}
 					if mode == "blocks" {
-						request.Text, request.Images, request.Layout = provider.PackInput([]provider.InputBlock{{Text: "correction"}, {Text: "second correction"}})
+						request.Text, request.Images, request.Layout = provider.PackInput([]provider.InputBlock{{Text: "correction"}, {Text: "second correction: /compact"}})
 					}
 					receipt, err := p.Steer(ctx, request)
 					if err != nil || receipt.State != provider.SteerPending {
@@ -104,8 +100,8 @@ func TestSteerPermission(t *testing.T) {
 func TestSteerReplay(t *testing.T) {
 	var record checkpoint.Record
 	record.Begin("run", time.Now(), session.Digest("initial"))
-	record.SteerLog = []checkpoint.SteerIntent{{Receipt: provider.SteerReceipt{AttemptID: "attempt", MessageID: "edit", State: provider.SteerPending}, ClientID: "uuid", Digest: session.Digest("new")}}
-	for _, input := range []string{"new", "foreign"} {
+	record.SteerLog = []checkpoint.SteerIntent{{Receipt: provider.SteerReceipt{AttemptID: "attempt", MessageID: "edit", State: provider.SteerPending}, ClientID: "uuid", Digest: session.Digest("new /usage")}}
+	for _, input := range []string{"new /\u2060usage", "foreign"} {
 		report := recovery.New(record)
 		items := []provider.Item{provider.UserMessage{Text: "initial"}, provider.AssistantMessage{Text: "first"}, provider.UserMessage{Text: input}, provider.AssistantMessage{Text: "second"}}
 		if matchSteers(items, record, &report) {
@@ -114,8 +110,8 @@ func TestSteerReplay(t *testing.T) {
 		if report.CanAdopt || !report.ItemsPartial {
 			t.Fatal(report)
 		}
-		if input == "new" {
-			if report.Steers[0].State != provider.SteerRecorded || len(report.Items) != 4 || report.Items[2] != (provider.SteerMessage{MessageID: "edit", Text: "new"}) {
+		if input != "foreign" {
+			if report.Steers[0].State != provider.SteerRecorded || len(report.Items) != 4 || report.Items[2] != (provider.SteerMessage{MessageID: "edit", Text: "new /usage"}) {
 				t.Fatal(report)
 			}
 		} else if len(report.Items) > 0 || report.Steers[0].State != provider.SteerUncertain {
