@@ -128,7 +128,8 @@ export const Conversation = memo(function Conversation({
   loadingOlder: boolean;
 }) {
   const column = useRef<HTMLDivElement>(null);
-  const last = messages.at(-1)!;
+  // A member that only worked for the Manager can have a turn given up before its first message here.
+  const last = messages.at(-1)?.number ?? 0;
   /** The turns that somebody gave up after this message and before the next one. */
   const continued = (i: number) =>
     abandoned
@@ -138,11 +139,11 @@ export const Conversation = memo(function Conversation({
           {subagent ? `Continued without this turn of ${subagent}` : "Continued without this turn"}
         </p>
       ));
-  const { handlers, follow } = useFollow(column, last.number);
+  const { handlers, follow } = useFollow(column, last);
   useRead(column, unread, read);
   const anchor = useRef<{ number: number; offset: number } | null>(null);
   const releaseAnchor = useRef<(() => void) | null>(null);
-  const first = messages[0]!.number;
+  const first = messages[0]?.number ?? 0;
   useLayoutEffect(() => {
     const col = column.current;
     const el = col?.parentElement;

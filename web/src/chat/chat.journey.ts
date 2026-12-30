@@ -844,6 +844,31 @@ test("says where somebody continued without a turn, also after a reload", async 
   assert.equal(await line.count(), 2);
 });
 
+test("says so too in a conversation without messages, and above the first one", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const reader = chat.add("pr-one", "Reader");
+  chat.set(reader, { stuck: [{ turn: "run-new" }] });
+  const p = await paired(fake);
+  await button(p, "Reader").click();
+  await heading(p, "Reader");
+  await button(p, "Continue without it").click();
+  await button(p, "Continue").click();
+  const line = p.locator(".chat-continued");
+  await line.waitFor();
+  assert.equal(chat.messages.get(reader.id)?.length ?? 0, 0);
+  await p.reload();
+  await line.waitFor();
+  await shot(p, "turn-continued-first");
+  chat.write(reader, "Hello Reader");
+  await p.getByText("Hello Reader").waitFor();
+  const shown = () => p.locator(".conversation-column").evaluate((el) => [...el.children].map((x) => x.querySelector(".message-text")?.textContent ?? x.textContent));
+  assert.deepEqual(await shown(), ["Continued without this turn", "Hello Reader"]);
+  await p.reload();
+  await p.getByText("Hello Reader").waitFor();
+  assert.deepEqual(await shown(), ["Continued without this turn", "Hello Reader"]);
+});
+
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
   const { fake, chat } = await two();
   chat.add("pr-one", "Older");
