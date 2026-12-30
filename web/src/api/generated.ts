@@ -358,6 +358,8 @@ export interface Entry {
   event: unknown;
   /** The inputs that a user or steer message was made of. */
   origins?: unknown;
+  /** After this event the provider summarized what came before. */
+  compaction?: boolean;
 }
 
 /** Error is the body of every response that is not a success. */

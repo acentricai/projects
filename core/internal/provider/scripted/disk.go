@@ -31,6 +31,7 @@ type snapshot struct {
 	Config  provider.SessionConfig
 	Status  provider.SessionStatus
 	Report  provider.RecoveryReport
+	Known   []string         // See session.known.
 	Events  []provider.Event // The wire representation of Report.Items.
 }
 
@@ -62,7 +63,7 @@ func (p *Provider) find(id string) (*session, error) {
 	for _, e := range x.Events {
 		x.Report.Items = append(x.Report.Items, e.Item)
 	}
-	s := &session{p: p, config: x.Config, status: x.Status, report: x.Report}
+	s := &session{p: p, config: x.Config, status: x.Status, report: x.Report, known: x.Known}
 	p.sessions[id] = s
 	return s, nil
 }
@@ -77,7 +78,7 @@ func (s *session) save() (err error) {
 	if s.p.home == "" {
 		return nil
 	}
-	x := snapshot{Account: s.p.account, Config: s.config, Status: s.status, Report: s.report}
+	x := snapshot{Account: s.p.account, Config: s.config, Status: s.status, Report: s.report, Known: s.known}
 	if x.Status.State == provider.SessionRunning {
 		x.Status.State = provider.SessionRecoveryRequired
 		x.Status.Interrupted = s.active
