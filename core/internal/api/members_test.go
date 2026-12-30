@@ -1,0 +1,147 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json/v2"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/automations"
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/workflows"
+	"github.com/acentricai/projects/internal/link/linktest"
+)
+
+func TestOwnerMembers(t *testing.T) {
+	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	log := events.New()
+	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
+	t.Cleanup(ac.Close)
+	account, err := ac.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
+	check(t, err)
+	engine, err := loop.New(t.Context(), db, log, ac)
+	check(t, err)
+	mail, err := messages.Open(t.Context(), db, log, engine, storetest.Dir(t))
+	check(t, err)
+	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}})
+	work := workflows.Members{Machines: ms, Loop: engine, Mail: workflows.Mail{DB: db, Log: log, Accounts: ac, Team: team.New(log), Messages: mail,
+		Automations: automations.New(db, log, mail, nil, ms.Ready)}}
+	write := func(fn func(*store.Tx) error) { t.Helper(); check(t, db.Write(t.Context(), fn)) }
+	var manager team.Subject
+	write(func(tx *store.Tx) error {
+		m, err := ms.Attach(tx, id.New[id.Host]())
+		if err != nil {
+			return err
+		}
+		manager, err = work.Team.CreateProject(tx, team.NewProject{Name: "One", Grants: accounts.Grants{account.ID: {scripted.Model: {}}},
+			Manager: team.NewMember{Machine: m, Choice: accounts.Choice{Account: account.ID, Model: scripted.Model}}})
+		return err
+	})
+
+	handlers := Members(work)
+	var routes []api.Route
+	for _, r := range api.Routes {
+		if handlers[r.Pattern()] != nil {
+			routes = append(routes, r)
+		}
+	}
+	server, err := build(routes, handlers)
+	check(t, err)
+	client, operator := start(t, server)
+	path := "/v1/projects/" + string(manager.Project) + "/members"
+	call := func(c *http.Client, method, path, key string, in any, want int, out any) http.Header {
+		t.Helper()
+		body, err := json.Marshal(in)
+		check(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://core"+path, bytes.NewReader(body))
+		check(t, err)
+		req.Header.Set(api.KeyHeader, key)
+		res, err := c.Do(req)
+		check(t, err)
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatal(method, path, res.Status)
+		}
+		if out != nil {
+			check(t, json.UnmarshalRead(res.Body, out))
+		}
+		return res.Header
+	}
+
+	choice := api.Choice{Account: account.ID, Model: scripted.Model, Reasoning: "low"}
+	content := "Read the\n report " + strings.Repeat("ä", 60)
+	var first, again, second api.Member
+	call(client, "POST", path, "a", api.CreateMember{Content: content, Choice: choice}, 200, &first)
+	if first.Role != api.RoleMember || first.Name != "Read the report "+strings.Repeat("ä", 43)+"…" || first.Choice != choice || !first.Busy || first.Stop != nil || first.Machine != (api.MemberMachine{State: api.MachineStarting}) {
+		t.Fatalf("%+v", first)
+	}
+	call(client, "POST", path, "a", api.CreateMember{Content: content, Choice: choice}, 200, &again)
+	if again != first {
+		t.Fatalf("created another one: %+v", again)
+	}
+	call(client, "POST", path, "a", api.CreateMember{Content: "other", Choice: choice}, 409, nil)
+	call(client, "POST", path, "b", api.CreateMember{Content: " ", Choice: choice}, 400, nil)
+	call(client, "POST", path, "b", api.CreateMember{Content: "x", Attachments: []id.Attachment{"at-gone"}, Choice: choice}, 400, nil)
+	call(client, "POST", path, "b", api.CreateMember{Content: "x", Choice: api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
+	call(client, "POST", path, "b", api.CreateMember{Content: "Test it", Choice: choice}, 200, &second)
+	if second.Name != "Test it" {
+		t.Fatal(second.Name)
+	}
+
+	write(func(tx *store.Tx) error {
+		who, err := team.Primary(tx, manager.Project, first.ID)
+		if err != nil {
+			return err
+		}
+		if err := work.Archive(tx, who); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`UPDATE members SET created=created+1 WHERE id=?`, second.ID); err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE machines SET problem='allocation' WHERE id=?`, who.Machine)
+		return err
+	})
+	var list []api.Member
+	header := call(client, "GET", path, "", nil, 200, &list)
+	if header.Get(api.ChangeHeader) == "" {
+		t.Fatal("no number of the latest change")
+	}
+	var ids []id.Member
+	for _, m := range list {
+		ids = append(ids, m.ID)
+	}
+	if !slices.Equal(ids, []id.Member{manager.Member, second.ID, first.ID}) || list[0].Role != api.RoleManager || !list[2].Archived || list[2].Busy {
+		t.Fatalf("%+v", list)
+	}
+	if list[0].Machine.State != api.MachineReady || list[2].Machine.State != api.MachineStarting || list[2].Machine.Reason == "" {
+		t.Fatal(list[0].Machine, list[2].Machine)
+	}
+	call(client, "GET", "/v1/projects/p-other/members", "", nil, 404, nil)
+
+	// The owner can stop and continue everyone, but reopening needs more than this.
+	for _, m := range []id.Member{manager.Member, second.ID} {
+		var paused, now api.Member
+		call(operator, "POST", path+"/"+string(m)+"/pause", "", nil, 200, &paused)
+		if paused.Stop == nil || paused.Stop.Reason != api.StopPaused || !paused.Stop.Resume || paused.Busy {
+			t.Fatalf("%+v", paused)
+		}
+		call(client, "POST", path+"/"+string(m)+"/resume", "", nil, 200, &now)
+		if now.Stop != nil {
+			t.Fatalf("%+v", now)
+		}
+	}
+	call(client, "POST", path+"/"+string(first.ID)+"/resume", "", nil, 409, nil)
+}

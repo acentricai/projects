@@ -152,9 +152,6 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 	} else if now != revision {
 		return team.Subject{}, team.ErrChanged
 	}
-	if _, err := accounts.Get(tx, n.Choice.Account); err != nil {
-		return team.Subject{}, err
-	}
 	if err := s.settled(tx, by.Project); err != nil {
 		return team.Subject{}, err
 	}
