@@ -102,7 +102,7 @@ func TestProjectReservationRecovery(t *testing.T) {
 	path := "/v1/projects/" + string(p.ID)
 	machinesOnDisk, err := s.ms.List(t.Context())
 	check(t, err)
-	if len(machinesOnDisk) != 1 || machinesOnDisk[0].Project != p.ID || !machinesOnDisk[0].Networked || machinesOnDisk[0].State != machines.Provisioning {
+	if len(machinesOnDisk) != 1 || machinesOnDisk[0].Project != p.ID || machinesOnDisk[0].State != machines.Provisioning {
 		t.Fatal("wrong reservation or orphaned Machine")
 	}
 	check(t, s.db.Read(t.Context(), func(tx *store.Tx) error {
@@ -133,7 +133,7 @@ func TestProjectReservationRecovery(t *testing.T) {
 	// Simulate offline recovery: no provider or installer can be used.
 	s.ac.Close()
 	prov := workflows.Provisioning{Log: s.log, Machines: s.ms}
-	check(t, s.ms.Start(t.Context(), machines.Handlers{Failed: prov.Failed, Setup: prov.Setup, Prepare: prov.Prepare, Finished: prov.Finished}))
+	check(t, s.ms.Start(t.Context(), machines.Handlers{Failed: prov.Failed, Setup: prov.Setup, Finished: prov.Finished}))
 	defer s.ms.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

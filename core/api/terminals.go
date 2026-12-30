@@ -1,7 +1,5 @@
 package api
 
-import "time"
-
 // The terminals of the Manager's Machine. "busy" means that the project is still
 // being set up or that the Machine restarts, and "offline" that it cannot be used.
 // Allow 90 seconds, because the Machine may have to wake up.
@@ -17,11 +15,6 @@ var terminalRoutes = []Route{
 	{Method: "GET", Path: "/v1/projects/{project}/manager/terminals", For: Browser, Response: []Terminal{}},
 	{Method: "DELETE", Path: "/v1/projects/{project}/manager/terminals/{terminal}", For: Browser},
 	{Method: "GET", Path: "/v1/projects/{project}/manager/terminal", For: Browser},
-
-	// The same for any Machine. The WebSocket starts with an OpenMachineTerminal.
-	{Method: "GET", Path: "/v1/machines/{machine}/terminals", For: Operator, Response: []MachineTerminal{}},
-	{Method: "DELETE", Path: "/v1/machines/{machine}/terminals/{terminal}", For: Operator},
-	{Method: "GET", Path: "/v1/machines/{machine}/terminal", For: Operator},
 }
 
 type Terminal struct {
@@ -68,23 +61,3 @@ const (
 	TerminalUnavailable  TerminalEnd = "unavailable"  // It could not be opened, for example because the Machine is offline.
 	TerminalInvalid      TerminalEnd = "invalid"      // The client sent something else than described.
 )
-
-type MachineTerminal struct {
-	ID        string    `json:"id"`
-	Attached  bool      `json:"attached"`
-	Cwd       string    `json:"cwd"`
-	Cols      uint16    `json:"cols"`
-	Rows      uint16    `json:"rows"`
-	StartedAt time.Time `json:"started_at"`
-}
-
-// OpenMachineTerminal starts a terminal, or connects to one that is running. With an
-// ID, nothing else may be set. Without a size, a new one has 80 by 24.
-type OpenMachineTerminal struct {
-	ID      *string           `json:"id,omitzero"`
-	Command string            `json:"command,omitempty"` // Runs with bash -c. Left out is the login shell.
-	Cwd     string            `json:"cwd,omitempty"`
-	Env     map[string]string `json:"env,omitempty"`
-	Cols    uint16            `json:"cols,omitzero"`
-	Rows    uint16            `json:"rows,omitzero"`
-}

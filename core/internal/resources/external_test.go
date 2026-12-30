@@ -87,13 +87,11 @@ func TestResourceManagerHTTPS(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 	}
 	spec := Spec{Name: "build", Endpoint: Endpoint{URL: "https://example.com/api"}}
-	_, err := member.Register(ctx, "", spec, "", nil)
+	_, err := member.Register(ctx, "", spec, "")
 	require(t, err, ErrDenied)
-	_, err = mgr.Register(ctx, "", spec, "", &Rights{})
-	require(t, err, ErrDenied)
-	v, err := mgr.Register(ctx, "", spec, "private-1", nil)
+	v, err := mgr.Register(ctx, "", spec, "private-1")
 	require(t, err, nil)
-	if v.Policy.ManagedBy != "manager" || !v.CanUse || !v.Policy.Manager.Delegate || v.Endpoint != spec.Endpoint || !v.HasBearerToken {
+	if v.Policy.ManagedBy != "manager" || v.grant == "" || v.Endpoint != spec.Endpoint || !v.HasBearerToken {
 		t.Fatal("missing manager rights", v)
 	}
 	v, err = mgr.Update(ctx, v.Ref, Edits{Name: new("renamed"), Description: new("test server")})
@@ -143,7 +141,7 @@ func TestResourceManagerHTTPS(t *testing.T) {
 		t.Fatal("human takeover", hidden)
 	}
 	require(t, mgr.Delete(ctx, v.Ref), ErrDenied)
-	v, err = mgr.Register(ctx, "", spec, "private-2", nil)
+	v, err = mgr.Register(ctx, "", spec, "private-2")
 	require(t, err, nil)
 	require(t, mgr.Delete(ctx, v.Ref), nil)
 }

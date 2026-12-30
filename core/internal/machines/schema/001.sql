@@ -11,12 +11,17 @@ CREATE TABLE machines (
     restart_issue TEXT NOT NULL DEFAULT '',
     problem TEXT NOT NULL DEFAULT '',
     project TEXT NOT NULL DEFAULT '',
-    network TEXT NOT NULL DEFAULT '',
     hostname TEXT UNIQUE,
     -- Only Boat reservations have a token. It is also the create key.
     token TEXT UNIQUE,
     size TEXT NOT NULL DEFAULT '',
     version TEXT NOT NULL DEFAULT '',
+    -- Upgrade intent, distinct from setup failures and the installed version.
+    updating INTEGER NOT NULL DEFAULT 0 CHECK(updating=0 OR token IS NOT NULL AND update_target!=''),
+    update_target TEXT NOT NULL DEFAULT '',
+    update_attempts INTEGER NOT NULL DEFAULT 0,
+    update_after INTEGER NOT NULL DEFAULT 0,
+    update_issue TEXT NOT NULL DEFAULT '',
     started INTEGER NOT NULL DEFAULT 0,
     snapshot TEXT NOT NULL DEFAULT '',
     environment TEXT UNIQUE,
@@ -31,7 +36,7 @@ CREATE TABLE machines (
     exit_code INTEGER,
     CHECK (token IS NOT NULL OR host IS NOT NULL),
     CHECK (state!='attached' OR host IS NOT NULL),
-    CHECK ((network='') = (hostname IS NULL))
+    CHECK ((project='') = (hostname IS NULL))
 ) STRICT;
 CREATE INDEX machines_work ON machines(state,problem);
 

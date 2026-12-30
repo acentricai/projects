@@ -360,19 +360,6 @@ func (s *Service) OpenOutput(ctx context.Context, id id.Command, opts link.Outpu
 	return s.openSnapshot(ctx, st, opts)
 }
 
-// OpenRuntimeOutput binds the read to the previously authorized Host
-// command, even if the logical ID was forgotten and reused meanwhile.
-func (s *Service) OpenRuntimeOutput(ctx context.Context, st Status, opts link.OutputOptions) (io.ReadCloser, error) {
-	if st.Agent == "" || opts.Follow || opts.Validate() != nil {
-		return nil, link.ErrInvalid
-	}
-	current, err := s.Wait(ctx, st.ID, 0)
-	if err != nil || current.Machine != st.Machine || current.Command.ID != st.Command.ID || current.Agent != st.Agent || current.Kind != st.Kind {
-		return nil, link.ErrNotFound
-	}
-	return s.openSnapshot(ctx, st, opts)
-}
-
 func (s *Service) outputLease(ctx context.Context, st Status) (machines.Lease, error) {
 	if st.Kind == Setup {
 		return s.machines.AcquireSetupOutput(ctx, st.Machine)

@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	"github.com/acentricai/projects/core/api"
@@ -23,7 +22,7 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 )
 
-func resourceServer(t *testing.T) (*Server, string, string) {
+func resourceServer(t *testing.T) (*Server, string) {
 	t.Helper()
 	ctx := t.Context()
 	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, resources.Schema)
@@ -33,15 +32,11 @@ func resourceServer(t *testing.T) (*Server, string, string) {
 	acct, err := ac.Register(ctx, "test", "Test", storetest.Dir(t))
 	check(t, err)
 	group := team.New(log)
-	var member team.Subject
+	var project id.Project
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		m := team.NewMember{Choice: accounts.Choice{Account: acct.ID, Model: "model"}, Machine: id.New[id.Machine]()}
 		root, err := group.CreateProject(tx, team.NewProject{Name: "One", Grants: accounts.Grants{acct.ID: {"model": {}}}, Manager: m})
-		if err != nil {
-			return err
-		}
-		m.Name, m.Machine = "worker", id.New[id.Machine]()
-		member, err = group.CreateMember(tx, root, m)
+		project = root.Project
 		return err
 	}))
 	h := Resources(resources.New(db, log, func(*store.Tx, id.Project) (bool, error) { return true, nil }))
@@ -53,13 +48,10 @@ func resourceServer(t *testing.T) (*Server, string, string) {
 	}
 	s, err := build(routes, h)
 	check(t, err)
-	project := "/v1/projects/" + string(member.Project)
-	return s, project + "/resources", project + "/members/" + string(member.Member) + "/resources"
+	return s, "/v1/projects/" + string(project) + "/resources"
 }
 
 func TestResourceSettings(t *testing.T) {
-	s, base, member := resourceServer(t)
-	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer fixture-bearer" {
 			http.Error(w, "fixture-bearer", 401)
@@ -68,18 +60,12 @@ func TestResourceSettings(t *testing.T) {
 		switch r.URL.Path {
 		case "/tools":
 			io.WriteString(w, `{"tools":[{"name":"copy","summary":"Copy data","stdin":true}]}`)
-		case "/call":
-			calls.Add(1)
-			var req map[string]any
-			if json.NewDecoder(r.Body).Decode(&req) != nil || req["stdin_base64"] != "/w==" || req["grant_id"] != nil {
-				t.Error("bad call")
-			}
-			io.WriteString(w, `{"exit_code":42,"stderr_base64":"/w=="}`)
 		default:
 			t.Error("unexpected request")
 		}
 	}))
 	defer server.Close()
+	s, base := resourceServer(t)
 	send := func(h http.Handler, method, path, body string, want int) string {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -107,30 +93,10 @@ func TestResourceSettings(t *testing.T) {
 		t.Fatal("bad settings summary")
 	}
 	send(s.client, "GET", item, "", 404)
-	send(s.client, "POST", item+"/call", `{"tool":"copy"}`, 404)
-	send(s.operator, "PUT", item+"/manager", `{"use":true}`, 400)
-	send(s.operator, "PUT", item+"/manager", `{"use":false,"delegate":true}`, 204)
-	grant := member + "/" + string(row.ID)
-	send(s.operator, "PUT", grant, "{}", 400)
-	send(s.operator, "PUT", grant, "", 204)
-	if !strings.Contains(send(s.operator, "GET", member, "", 200), `"docs"`) {
-		t.Fatal("missing grant")
-	}
-	send(s.operator, "DELETE", grant, "", 204)
 	var detail api.ResourceDetail
 	check(t, json.Unmarshal([]byte(send(s.operator, "GET", item, "", 200)), &detail))
-	if len(detail.Members) != 0 || detail.PendingRevocations != 1 || detail.Manager.Use || !detail.Manager.Delegate {
-		t.Fatal("wrong policy")
-	}
-	send(s.operator, "POST", item+"/call", `{"tool":"copy","stdin":"","stdin_base64":""}`, 400)
-	for range 2 {
-		raw := send(s.operator, "POST", item+"/call", `{"tool":"copy","stdin_base64":"/w=="}`, 200)
-		if !strings.Contains(raw, `"exit_code":42`) || !strings.Contains(raw, `"stderr_base64":"/w=="`) || !strings.Contains(raw, `"stdout":""`) {
-			t.Fatal("lost binary or empty output")
-		}
-	}
-	if calls.Load() != 1 {
-		t.Fatal("repeated registered call")
+	if detail.ManagedBy != "human" || len(detail.Tools) != 1 || len(detail.Members) != 0 || detail.PendingRevocations != 0 {
+		t.Fatal("wrong detail")
 	}
 	send(s.client, "POST", item+"/refresh", `{"revision":1}`, 200)
 	server.Close()

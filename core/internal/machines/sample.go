@@ -12,19 +12,23 @@ import (
 	"github.com/acentricai/projects/core/internal/store"
 )
 
+const maxUpdates = 3
+
 // Sample reads only the local binding, power monitor and Host connection.
 // A reservation, setup failure or removal belongs to the lifecycle hooks.
 func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool, error) {
 	sample := events.MachineSample{Machine: m}
 	var h id.Host
-	err := tx.QueryRow(`SELECT host,token IS NULL,problem,state='restarting',restart_issue,CASE WHEN token IS NULL THEN 0 ELSE generation END FROM machines WHERE id=? AND state IN ('attached','restarting')`, m).Scan(&h, &sample.Existing, &sample.Problem, &sample.Restarting, &sample.RestartIssue, &sample.RestartGeneration)
+	var target, issue string
+	var attempts int
+	err := tx.QueryRow(`SELECT updating,update_target,update_attempts,update_issue,host,token IS NULL,problem,state='restarting',restart_issue,CASE WHEN token IS NULL THEN 0 ELSE generation END FROM machines WHERE id=? AND state IN ('attached','restarting')`, m).Scan(&sample.Updating, &target, &attempts, &issue, &h, &sample.Existing, &sample.Problem, &sample.Restarting, &sample.RestartIssue, &sample.RestartGeneration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return events.MachineSample{}, false, nil
 	}
 	if err != nil {
 		return events.MachineSample{}, false, err
 	}
-	if sample.Restarting {
+	if sample.Restarting || sample.Updating {
 		return sample, true, nil
 	}
 	s.mu.RLock()
@@ -35,12 +39,32 @@ func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool
 		_, ready := s.hosts.Ready(h)
 		online := host.Info().Online
 		sample.Ready = ready && online
-		if !sample.Ready && sample.Problem == "" {
-			sample.Problem = s.fault(h)
+		st := s.hostStatus(h)
+		if !sample.Existing && target == s.bundled && issue != "" {
+			switch issue {
+			case "inspect":
+				sample.UpdateReason = "Core could not check for open terminals."
+			case "power", "channel":
+				sample.UpdateReason = "Core could not reach the sandbox through Boat."
+			default:
+				sample.UpdateReason = "Core could not confirm installation of the new Host."
+			}
+			if attempts >= maxUpdates {
+				sample.UpdateReason += " Restart the sandbox to try the update again."
+			} else {
+				sample.UpdateReason += " Core will retry the update automatically."
+			}
+		} else if sample.Existing {
+			sample.UpdateReason = s.PersonalUpdate(st)
+		} else if st.Problem == hosts.Outdated {
+			sample.UpdateReason = "This sandbox needs a newer Host to connect."
+		}
+		if !sample.Ready && sample.Problem == "" && (explain(st.Problem) != "" || st.Problem == hosts.Outdated) {
+			sample.Problem = st.Problem
 		}
 		// No Boat request. Sleep is allowed only for a managed Machine with
 		// no active hold. Never disguise a known outage as normal inactivity.
-		sample.Idle = !sample.Existing && !online && !held && !sample.PowerProblem && sample.Problem == "" && sample.RestartIssue == ""
+		sample.Idle = !sample.Existing && !online && !held && !sample.PowerProblem && sample.Problem == "" && sample.RestartIssue == "" && sample.UpdateReason == ""
 	} else {
 		sample.Problem = "registration"
 	}
@@ -103,9 +127,14 @@ func health(sample events.MachineSample) Health {
 	if sample.Restarting {
 		return Health{State: "restarting", Reason: restartReason(sample.RestartIssue)}
 	}
+	if sample.Updating {
+		return Health{State: "updating", Reason: "Installing a newer Host."}
+	}
 	result := Health{State: "offline", Restartable: !sample.Existing, Idle: sample.Idle}
 	if reason := explain(sample.Problem); reason != "" {
 		result.State, result.Reason = "not_answering", reason
+	} else if sample.UpdateReason != "" {
+		result.State, result.Reason = "update_needed", sample.UpdateReason
 	} else if sample.Ready {
 		result.State = "ready"
 	}
@@ -115,16 +144,26 @@ func health(sample events.MachineSample) Health {
 	return result
 }
 
-func (s *Service) fault(h id.Host) string {
+// PersonalUpdate is read-only. Only the owner can replace a personal Host;
+// reinstalling in place preserves the original binding and command files.
+func (s *Service) PersonalUpdate(st hosts.Status) string {
+	if st.Problem == hosts.Outdated {
+		return "This Host is too old to connect. Run the install command again on this computer."
+	}
+	if hosts.Newer(s.bundled, st.Version) {
+		return "A newer Host is available. Run the install command again on this computer."
+	}
+	return ""
+}
+
+func (s *Service) hostStatus(h id.Host) hosts.Status {
 	if live, ok := s.hosts.(interface {
 		Status(id.Host) (hosts.Status, error)
 	}); ok {
 		st, _ := live.Status(h)
-		if explain(st.Problem) != "" {
-			return st.Problem
-		}
+		return st
 	}
-	return ""
+	return hosts.Status{}
 }
 
 func explain(code string) string {
@@ -133,6 +172,14 @@ func explain(code string) string {
 		return "The Host did not answer its connection check."
 	case "process_start":
 		return "The Host responded but could not start a process in time."
+	}
+	return ""
+}
+
+func (s *Service) fault(h id.Host) string {
+	code := s.hostStatus(h).Problem
+	if explain(code) != "" {
+		return code
 	}
 	return ""
 }

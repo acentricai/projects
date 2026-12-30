@@ -101,13 +101,8 @@ sh ./install-host.sh ./host %s %s %s %s %s %s %s`,
 		quote(r.digest), quote(r.version+" "+r.platform), quote(s.Root), quote(s.Name), quote(s.Scope), quote(key), quote(s.Mode), quote(s.Address), quote(token))
 }
 
-// Install verifies the artifact before transferring it and verifies the
-// authenticated running service before retiring the backup.
-func (d *Deployer) Install(ctx context.Context, run Run, s Spec) (status Status, err error) {
-	return d.InstallBound(ctx, run, s, nil)
-}
-
-// InstallBound checkpoints the returned Host identity before Core accepts its
+// InstallBound verifies the artifact before transferring it, and the authenticated
+// running service before retiring the backup. It checkpoints the returned Host identity before Core accepts its
 // registration. A rejected binding aborts the installation and rolls it back.
 func (d *Deployer) InstallBound(ctx context.Context, run Run, s Spec, bind func(Registration) error) (status Status, err error) {
 	if err = s.Validate(); err != nil {

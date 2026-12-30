@@ -316,6 +316,13 @@ func TestChanges(t *testing.T) {
 	touch("later")
 	read(b, "later")
 
+	// What is not stored comes without a new number, and the next change still has one.
+	log.Hint(events.Member, "phase")
+	var hint api.Change
+	if name := b.next(t, &hint); name != "" || hint != (api.Change{Number: 9, Kind: api.ObjectMember, ID: "phase"}) {
+		t.Fatalf("got %q %+v", name, hint)
+	}
+
 	// A client that knows a number this database never gave must start over.
 	if c := connect(t, client, "1000"); c.start != 9 {
 		t.Fatal("started at", c.start)

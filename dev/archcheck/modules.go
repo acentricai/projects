@@ -6,7 +6,8 @@ import (
 )
 
 // module says which other modules a module may import. This is the table in
-// section 3 of docs/architecture.md. Changing it is a change of the architecture.
+// section 3 of docs/architecture.md. Changing it is a change of the architecture. What
+// nobody uses is removed.
 //
 // Every module may use id, fault and problem. Subpackages, such as
 // provider/codex, must be named. "*" is every
@@ -22,21 +23,21 @@ var modules = map[string]module{
 	"events":      {"store"},
 	"provider":    {},
 	"accounts":    {"store events provider provider/codex provider/claude provider/antigravity"},
-	"hosts":       {"store events link"},
+	"hosts":       {"store link"},
 	"machines":    {"store events link hosts"},
-	"commands":    {"store events link hosts machines"},
+	"commands":    {"store link machines"},
 	"team":        {"store events accounts"},
 	"loop":        {"store events provider accounts team"},
 	"messages":    {"store events link team loop machines"},
 	"resources":   {"store events team"},
-	"network":     {"store events link team machines commands"},
+	"network":     {"store link machines commands"},
 	"automations": {"store events team messages commands"},
 	"github":      {"store events"},
 
-	"workflows": {"store events accounts hosts machines commands commands/bash team loop messages resources network automations github"},
+	"workflows": {"store events accounts hosts machines commands commands/bash team loop messages resources network automations"},
 	"tools":     {"* commands/bash link"},
-	"api":       {"* commands/bash link core/api"},
-	"app":       {"* tools api commands/bash machines/boat link core/api"},
+	"api":       {"* link core/api"},
+	"app":       {"* tools api commands/bash core/api"},
 }
 
 func (m module) mayUse(name string) bool {

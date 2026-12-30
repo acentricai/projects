@@ -167,17 +167,17 @@ A module gets what it **calls** when it is constructed, and the functions that c
 | `events` | Project journal and the change numbers for screens | `journal`, `work`, `outages`, `changes` | store |
 | `provider` + `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in | Native checkpoint and profile files | – |
 | `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. | `accounts`, `sessions`, `usage` | store, events, provider |
-| `hosts` | Enrolled Hosts, their keys, live sessions, packages, install links | `hosts`, `install_links` | store, events, link |
+| `hosts` | Enrolled Hosts, their keys, live sessions, packages, install links | `hosts`, `install_links` | store, link |
 | `machines` + `boat` | Reserving, setting up, waking and removing Machines; reservations, Boat credentials, templates | `machines`, `machine_defaults`, `templates` | store, events, link, hosts |
-| `commands` + `bash` | Running a command at most once and delivering its result | `commands` | store, events, link, hosts, machines |
+| `commands` + `bash` | Running a command at most once and delivering its result | `commands` | store, link, machines |
 | `team` | Who exists and what they may do: owner, projects (including future sandbox size and setup), members, subagents, assignments, grants, archive | `owner`, `projects`, `members`, `agents`, `grants` | store, events, accounts |
 | `loop` | An agent's inputs, turns, waits and transcript | `loops`, `inputs`, `turns`, `transcript`, `waits`, `repairs`, `boundaries` | store, events, team, accounts, provider |
 | `messages` | Conversations, attachments, read marks | `messages`, `attachments`, `deliveries`, `reads` | store, events, link, team, loop, machines |
-| `resources` | External tools and who may use them | `resources`, `resource_grants`, `revocations` | store, events, team |
-| `network` | Private networking between Machines | `exposures` | store, events, link, team, machines, commands |
+| `resources` | External tools and who may use them. The Manager may use every resource of its project and grant it to members. The owner's address and credential stay hidden from it. | `resources`, `resource_grants`, `revocations` | store, events, team |
+| `network` | Private networking between Machines | `exposures` | store, link, machines, commands |
 | `automations` | Timers, schedules, event triggers, webhooks | `automations`, `triggers`, `firings` | store, events, team, messages, commands |
 | `github` | GitHub connections and tokens for commands | `github` | store, events |
-| `workflows` | Operations that change several modules together | nothing | all of the above except `provider` |
+| `workflows` | Operations that change several modules together | nothing | all of the above except `provider` and `github` |
 | `tools`, `api` | What an agent can do, and what the owner can do. They translate and call. | nothing | modules, `workflows` |
 | `app` | Builds and starts everything | nothing | all |
 
@@ -373,6 +373,8 @@ A newer push cancels the older run.
 | "Fast" speed setting | Checked: every agent already runs at standard speed. Every run still asks the provider for standard speed. | part of AC-16 |
 | Installing over SSH, or locally from Core | Checked: operator route only. The install command for personal Machines remains. | part of VM-21, HTTP-13 |
 | Operator routes that nothing uses: file find, search, watch and editing, port watch, test routes for commands, owner routes for events and automations | Checked. Agents keep events and automations through `tools`. Adding a route later is small, because the function exists. | VM-55–56, HTTP-18–21, HTTP-34 |
+| 23 more operator routes that nothing in the new system calls | Approved by the Manager on 30 December 2026. [Dropped](pieces/dropped.md) lists them, and what does the same for an agent or a person. | HTTP-23, parts of HTTP-13, 16, 25, 30, 32, EV-47 |
+| Withholding a resource from the Manager, in part or in whole | Approved by the Manager on 30 December 2026. It was possible only through an operator route: the app always gave both rights, and so did a Manager that added a resource. | parts of EV-32, EV-34, HTTP-32 |
 | The Dictate button | It only says that dictation is unavailable | part of UI-34 |
 | **Follows from the fresh start** | | |
 | Upgrade code, old message and input formats, old Host versions, `/workers/` and `th-` links | | AC-02, RUN-26, EV-21, EV-58, HTTP-28 |

@@ -18,7 +18,6 @@ var transcriptRoutes = []Route{
 	// jsonl, with one Entry in each line. Takes ?after=, ?through= and ?agent= too. A
 	// transfer that breaks off is not complete.
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/transcript/export", For: Operator},
-	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/pause", For: Operator, Response: Member{}},
 }
 
 // Entry belongs to one turn, including turns that rolled back. Use its

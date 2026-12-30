@@ -56,6 +56,8 @@ func RegisterMembers(r *Registry, m Members) error {
 			false, m.list),
 		add("get", "ID", "Inspect a member's assignment, Machine, subagents and current activity.",
 			"Includes running Bash command previews, waits and failures when present. waiting_for manual_resume means that the choice has changed since a limit stopped the agent: a message or member resume continues it.", false, m.get),
+		add("usage", "ID", "Show token totals for a member and its subagents, broken down by agent, provider, model and account.",
+			"Accepts archived members and your own member ID. A null count means no measurements. Missing counts finished turns without that measurement. Pending turns are separate.", false, m.usage),
 		add("update", "ID [--name NAME] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
 			"Changing accounts requires --model. Subagents keep compatible settings or inherit the member's new selection. A new model prefers high when available. Use --reasoning persistent where supported. Active turns finish on their original selection. Resume separately after a pause or a limit.",
 			false, m.update),

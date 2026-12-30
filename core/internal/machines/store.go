@@ -56,12 +56,15 @@ type Status struct {
 	Setup                       SetupStatus
 	Active                      int
 	PowerProblem, Online, Ready bool
-	Networked                   bool
 }
 
 // The endpoint, token and setup inputs must never enter Status.
 type record struct {
-	resumeAfter int64
+	resumeAfter               int64
+	updating                  bool
+	updateTarget, updateIssue string
+	updateAttempts            int
+	updateAfter               int64
 	Status
 	generation                        int64
 	token, snapshot, script, setupKey string
@@ -100,8 +103,8 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 	if q.Project != "" {
 		hostname = newHostname()
 	}
-	r, err := tx.Exec(`INSERT INTO machines(id,host,state,project,network,hostname,token,size,preexisting,script,timeout_ms)
- VALUES(?,nullif(?,''),'reserved',?,?,nullif(?,''),nullif(?,''),?,?,?,?) ON CONFLICT DO NOTHING`, m, q.Host, q.Project, q.Project, hostname, token, q.Size, q.Host != "", q.SetupScript, q.SetupTimeoutMS)
+	r, err := tx.Exec(`INSERT INTO machines(id,host,state,project,hostname,token,size,preexisting,script,timeout_ms)
+ VALUES(?,nullif(?,''),'reserved',?,nullif(?,''),nullif(?,''),?,?,?,?) ON CONFLICT DO NOTHING`, m, q.Host, q.Project, hostname, token, q.Size, q.Host != "", q.SetupScript, q.SetupTimeoutMS)
 	if err != nil {
 		return "", err
 	}
@@ -115,7 +118,7 @@ func load(tx *store.Tx, m id.Machine) (record, error) {
 	r := record{Status: Status{ID: m}}
 	var created int64
 	err := tx.QueryRow(`SELECT coalesce(host,''),state,problem,project,created,size,version,coalesce(environment,''),generation,coalesce(token,''),snapshot,script,timeout_ms,started,preexisting,command_holds,
- attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,network!='',restart_step,stop_id,restart_issue,resume_after FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.Networked, &r.restartStep, &r.stopID, &r.restartIssue, &r.resumeAfter)
+ attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,restart_step,stop_id,restart_issue,resume_after,updating,update_target,update_attempts,update_after,update_issue FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.restartStep, &r.stopID, &r.restartIssue, &r.resumeAfter, &r.updating, &r.updateTarget, &r.updateAttempts, &r.updateAfter, &r.updateIssue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return record{}, problem.NotFound.Errorf("no such Machine")
 	}
@@ -126,7 +129,7 @@ func load(tx *store.Tx, m id.Machine) (record, error) {
 // Only the lifecycle worker saves a record. Network edits, assignments,
 // command IDs and power holds have independent writers and are never replaced.
 func (s *Service) save(tx *store.Tx, r record) error {
-	result, err := tx.Exec(`UPDATE machines SET host=nullif(?,''),state=?,problem=?,version=?,environment=nullif(?,''),snapshot=?,script=?,started=?,preexisting=?,
+	result, err := tx.Exec(`UPDATE machines SET host=nullif(?,''),state=?,problem=?,version=CASE WHEN state='provisioning' THEN ? ELSE version END,environment=nullif(?,''),snapshot=?,script=?,started=?,preexisting=?,
  setup_state=?,reason=?,exit_code=? WHERE id=? AND generation=?`, r.Host, r.State, r.Problem, r.Version, r.Environment, r.snapshot, r.script, r.started, r.preexisting, r.Setup.State, r.Setup.Reason, r.Setup.ExitCode, r.ID, r.generation)
 	if err != nil {
 		return err
@@ -160,7 +163,7 @@ func (s *Service) Status(ctx context.Context, m id.Machine) (Status, error) {
 		if machine, err := s.hosts.Machine(st.Host); err == nil {
 			st.Online = machine.Info().Online
 			_, ready := s.hosts.Ready(st.Host)
-			st.Ready = st.State == Attached && st.Online && ready
+			st.Ready = !r.updating && st.State == Attached && st.Online && ready
 			if st.State == Attached && !st.Ready && st.Problem == "" {
 				st.Problem = s.fault(st.Host)
 			}

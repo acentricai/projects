@@ -33,8 +33,8 @@ func free(tx *store.Tx, r Resource) error {
 }
 
 // Register checks both sides of discovery. Only the owner API supplies a
-// request key and chooses Manager rights. Agent commands are not retried.
-func (a Access) Register(ctx context.Context, key string, spec Spec, token string, rights *Rights) (Resource, error) {
+// request key. Agent commands are not retried. The Manager may always use the resource.
+func (a Access) Register(ctx context.Context, key string, spec Spec, token string) (Resource, error) {
 	if !valid(spec, token) {
 		return Resource{}, ErrInvalid
 	}
@@ -42,7 +42,6 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 	var req store.Request
 	var result Resource
 	var replay bool
-	var initial Rights
 	r := Resource{Spec: spec, Ref: Ref{ID: id.New[id.Resource](), Revision: 1}}
 	prepare := func(tx *store.Tx) error {
 		current, err := a.check(tx)
@@ -56,14 +55,10 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 		r.ProjectID = who.Project
 		switch who.Role {
 		case team.Human:
-			if rights != nil {
-				initial = *rights
-			}
 			data, err := json.Marshal(struct {
-				Spec   Spec
-				Token  string
-				Rights *Rights
-			}{spec, token, rights})
+				Spec  Spec
+				Token string
+			}{spec, token})
 			if err != nil {
 				return err
 			}
@@ -78,10 +73,6 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 				return err
 			}
 		case team.Manager:
-			if rights != nil {
-				return ErrDenied
-			}
-			initial = Rights{Use: true, Delegate: true}
 		default:
 			return ErrDenied
 		}
@@ -101,17 +92,15 @@ func (a Access) Register(ctx context.Context, key string, spec Spec, token strin
 		if err := prepare(tx); err != nil || replay {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO resources(id,project,name,description,endpoint,bearer,tools,managed_by,delegate) VALUES(?,?,?,?,?,?,?,?,?)`, r.ID, r.ProjectID, r.Name, r.Description, r.Endpoint.URL, token, string(data), who.Role, initial.Delegate); err != nil {
+		if _, err := tx.Exec(`INSERT INTO resources(id,project,name,description,endpoint,bearer,tools,managed_by) VALUES(?,?,?,?,?,?,?,?)`, r.ID, r.ProjectID, r.Name, r.Description, r.Endpoint.URL, token, string(data), who.Role); err != nil {
 			return err
 		}
-		if initial.Use {
-			mgr, err := team.Primary(tx, who.Project, "")
-			if err != nil {
-				return err
-			}
-			if err = changeGrant(tx, r.ID, mgr.Member, true); err != nil {
-				return err
-			}
+		mgr, err := team.Primary(tx, who.Project, "")
+		if err != nil {
+			return err
+		}
+		if err = changeGrant(tx, r.ID, mgr.Member, true); err != nil {
+			return err
 		}
 		if who.Role == team.Human {
 			if err := store.Save(tx, req, string(r.ID)); err != nil {

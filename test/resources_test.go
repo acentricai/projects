@@ -3,13 +3,13 @@ package test
 import (
 	"bufio"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -47,10 +47,12 @@ func TestResourceCLI(t *testing.T) {
 					Agent string `json:"agent_id"`
 				}
 			}
-			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Grant == "" || req.Input != "/w==" || len(req.Args) != 1 || req.Args[0] != "two words" || req.Caller.Role != "manager" || req.Caller.Agent == "" {
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.Grant == "" || req.Input != "/w==" || len(req.Args) != 1 || req.Args[0] != "two words" || req.Caller.Agent == "" {
 				t.Error("bad call")
 			}
-			grant.Store(req.Grant)
+			if req.Caller.Role == "member" {
+				grant.Store(req.Grant)
+			}
 			io.WriteString(w, `{"exit_code":8,"stdout_base64":"AP8=","stderr":"diagnostic"}`)
 		case "/revoke":
 			var req struct {
@@ -67,50 +69,65 @@ func TestResourceCLI(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	use := `set -eo pipefail
- tools resource list | grep '"can_delegate":false'
- tools resource get files > detail
- grep '"can_use":true' detail
- if grep -E 'url|token' detail; then exit 1; fi
- if tools resource refresh files; then exit 1; fi
- tools use | grep files
+	other := &lab{dir: filepath.Join(l.dir, "b"), address: l.address, operator: l.operator} // The same Core.
+	check(t, os.Mkdir(other.dir, 0755))
+	other.newHome(t)
+	l.script(t, `[]`)
+	manager := l.create(t, l.attach(t, l.install(t)))
+	project, _, _ := strings.Cut(manager, "/members/")
+	check(t, l.request(t, "POST", project+"/resources", "create", api.CreateResource{Name: "files", URL: server.URL, BearerToken: "fixture-bearer"}, nil))
+	machine := l.attach(t, other.install(t))
+	l.crash(t)
+	member := l.addMember(t, strings.TrimPrefix(project, "/projects/"), machine, other.dir)
+
+	const use = ` tools use | grep files
  tools use files | grep 'Copy data'
  printf '\377' | tools --stdin use files copy 'two words' > result 2> diagnostic || test "$?" = 8
  printf '\000\377' | cmp - result
  grep diagnostic diagnostic
- echo copy-passed`
-	denied := `set -eo pipefail
- tools resource get files | grep '"can_use":false'
- if tools use | grep files; then exit 1; fi
+`
+	l.script(t, "["+strings.Join([]string{
+		shell(t, "manager-uses", l.dir, ` tools resource list | grep '"name":"files"'
+ tools resource get files > detail
+ if grep -E 'url|token' detail; then exit 1; fi
+ if tools resource refresh files; then exit 1; fi
+`+use),
+		shell(t, "manager-grants", l.dir, " tools resource grant files "+filepath.Base(member)),
+		shell(t, "member-uses", other.dir, use),
+		shell(t, "manager-revokes", l.dir, " tools resource revoke files "+filepath.Base(member)),
+		shell(t, "member-tries", other.dir, ` if tools use | grep files; then exit 1; fi
  if tools use files copy 2> denied; then exit 1; fi
  if tools use missing copy 2> missing; then exit 1; fi
- cmp missing denied
- echo revoke-passed`
-	scene := func(when, script string) string {
-		raw, err := json.Marshal(script)
-		check(t, err)
-		return fmt.Sprintf(`{"when":%q,"steps":[{"calls":[{"id":"shell","name":"bash","arguments":{"cwd":%q,"command":%s,"timeout":12,"wait":10}}]},{"finish":"Done"}]}`, when, l.dir, raw)
+ cmp missing denied`),
+	}, ",")+"]")
+	l.waitForHost(t)
+	step := func(path, name string) {
+		t.Helper()
+		l.send(t, path, name, name)
+		l.waitFor(t, path, "committed", "passed "+name)
 	}
-	l.script(t, "["+scene("allowed", use)+","+scene("revoked", denied)+"]")
-	path := l.create(t, l.attach(t, l.install(t)))
-	project, _, _ := strings.Cut(path, "/members/")
-	var row api.Resource
-	in := api.CreateResource{Name: "files", URL: server.URL, BearerToken: "fixture-bearer", Manager: &api.ResourceRights{Use: true}}
-	check(t, l.request(t, "POST", project+"/resources", "create", in, &row))
-	l.send(t, path, "first", "allowed")
-	l.waitFor(t, path, "committed", "copy-passed")
-	check(t, l.request(t, "PUT", project+"/resources/"+string(row.ID)+"/manager", "", api.ResourceRights{}, nil))
+	step(manager, "manager-uses")
+	step(manager, "manager-grants")
+	step(member, "member-uses")
+	step(manager, "manager-revokes")
 	eventually(t, func() error {
 		if !revoked.Load() {
 			return errors.New("missing notice")
 		}
 		return nil
 	})
-	l.send(t, path, "second", "revoked")
-	l.waitFor(t, path, "committed", "revoke-passed")
-	if calls.Load() != 1 {
+	step(member, "member-tries")
+	if calls.Load() != 2 {
 		t.Error("wrong call count")
 	}
+}
+
+// shell is a scene in which the agent runs one script.
+func shell(t *testing.T, when, dir, script string) string {
+	t.Helper()
+	raw, err := json.Marshal("set -eo pipefail\n" + script + "\necho passed " + when)
+	check(t, err)
+	return fmt.Sprintf(`{"when":%q,"steps":[{"calls":[{"id":"shell","name":"bash","arguments":{"cwd":%q,"command":%s,"timeout":12,"wait":10}}]},{"finish":"Done"}]}`, when, dir, raw)
 }
 
 // The standalone loopback example and Core share no wire definitions.
@@ -133,7 +150,10 @@ func TestResourceURL(t *testing.T) {
 	})
 	address, err := bufio.NewReader(stdout).ReadString('\n')
 	check(t, err)
-	l.script(t, `[]`)
+	scenes := "[" + shell(t, "try", l.dir, ` tools use sample whoami > who
+ head -c 262144 /dev/urandom > in
+ tools --stdin use sample copy < in | cmp - in`) + "]"
+	l.script(t, scenes)
 	path := l.create(t, l.attach(t, l.install(t)))
 	project, _, _ := strings.Cut(path, "/members/")
 	r := api.CreateResource{Name: "sample", URL: "http://" + strings.TrimSpace(address), BearerToken: token}
@@ -141,23 +161,20 @@ func TestResourceURL(t *testing.T) {
 	check(t, l.request(t, "POST", project+"/resources", "register", r, &row))
 	item := project + "/resources/" + string(row.ID)
 	l.crash(t)
-	l.script(t, `[]`)
+	l.script(t, scenes)
+	l.waitForHost(t)
 	var detail api.ResourceDetail
 	check(t, l.request(t, "GET", item, "", nil, &detail))
-	if len(detail.Tools) != 2 || !detail.Resource.HasBearerToken || detail.Manager != (api.ResourceRights{}) {
+	if len(detail.Tools) != 2 || !detail.Resource.HasBearerToken {
 		t.Fatal("wrong saved registration")
 	}
-	var who api.ResourceResult
-	check(t, l.request(t, "POST", item+"/call", "owner", api.ResourceCall{Tool: "whoami"}, &who))
+	l.send(t, path, "try", "try")
+	l.waitFor(t, path, "committed", "passed try")
+	who, err := os.ReadFile(filepath.Join(l.dir, "who"))
+	check(t, err)
 	var caller map[string]string
-	if who.Stdout == nil || json.Unmarshal([]byte(*who.Stdout), &caller) != nil || caller["role"] != "human" || caller["project_id"] == "" || len(caller) != 2 {
-		t.Fatal("wrong owner identity")
-	}
-	binaryInput := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("\xff\x00\x01\x02", 65536)))
-	var copy api.ResourceResult
-	check(t, l.request(t, "POST", item+"/call", "copy", api.ResourceCall{Tool: "copy", StdinBase64: &binaryInput}, &copy))
-	if copy.ExitCode != 0 || copy.StdoutBase64 != binaryInput {
-		t.Fatal("binary stream changed")
+	if json.Unmarshal(who, &caller) != nil || caller["role"] != "manager" || !strings.HasSuffix(project, caller["project_id"]) || !strings.HasSuffix(path, caller["member_id"]) || caller["agent_id"] == "" {
+		t.Fatalf("wrong caller: %s", who)
 	}
 	check(t, example.Process.Kill())
 	_ = example.Wait()

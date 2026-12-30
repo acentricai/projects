@@ -8,7 +8,6 @@ import (
 
 var machineRoutes = []Route{
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/machine/restart", For: Browser, Key: true, Request: RestartMachine{}, Response: MemberMachine{}},
-	{Method: "POST", Path: "/v1/machines/{machine}/restart", For: Operator, Key: true, Request: RestartMachine{}, Response: MemberMachine{}},
 	{Method: "POST", Path: "/v1/machines", For: Operator, Key: true, Request: AttachMachine{}, Response: AttachedMachine{}},
 }
 
@@ -40,6 +39,8 @@ const (
 	MachineOffline      MachineState = "offline"
 	MachineNotAnswering MachineState = "not_answering"
 	MachineRestarting   MachineState = "restarting"
+	MachineUpdating     MachineState = "updating"
+	MachineUpdateNeeded MachineState = "update_needed"
 )
 
 // RestartMachine must explicitly confirm that running work will be lost.

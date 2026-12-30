@@ -83,7 +83,7 @@ func TestHandshake(t *testing.T) {
 		t.Fatal("wrong authenticated identity")
 	}
 	for _, s := range []*Session{client, server} {
-		if s.Protocol() != Protocol || s.MachineID() != target {
+		if s.MachineID() != target {
 			t.Fatal("wrong protocol or machine")
 		}
 		s.Peer().PublicKey[0] ^= 1

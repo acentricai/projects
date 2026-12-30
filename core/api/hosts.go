@@ -13,7 +13,6 @@ var hostRoutes = []Route{
 	{Method: "POST", Path: "/v1/hosts/{host}/probe", For: Operator},
 	{Method: "DELETE", Path: "/v1/hosts/{host}", For: Operator},
 	{Method: "GET", Path: "/v1/hosts/{host}", For: Operator, Response: HostStatus{}},
-	{Method: "POST", Path: "/v1/hosts/{host}/refresh", For: Operator},
 
 	{Method: "GET", Path: "/v1/personal-machines", For: Browser, Response: []PersonalMachine{}},
 	{Method: "DELETE", Path: "/v1/personal-machines/{machine}", For: Browser},
@@ -58,7 +57,8 @@ type PersonalMachine struct {
 	Arch      string     `json:"arch"`
 	Online    bool       `json:"online"`
 	Available bool       `json:"available"`
-	Outdated  bool       `json:"outdated,omitzero"` // Offline because its Host is too old. Running the install command again helps.
+	Outdated  bool       `json:"outdated,omitzero"` // A compatible older Host can still be online.
+	Reason    string     `json:"reason,omitempty"`  // How to update this personal computer.
 	Project   id.Project `json:"project,omitempty"` // The project using it, if any.
 }
 

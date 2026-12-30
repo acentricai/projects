@@ -525,7 +525,7 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   ] as const) {
     const [read] = await Promise.all([
       p.waitForResponse((r) => r.url().includes(member.id + "/messages")),
-      chat.set(member, { machine: { state, reason, restartable: true, retryable: false } }),
+      chat.set(member, { machine: { state, reason, restartable: true, retryable: false, idle: state === "offline" } }),
     ]);
     await read.finished();
     await p.waitForTimeout(100);
@@ -570,6 +570,10 @@ test("says that the computer is offline, and still sends", async () => {
   const manager = chat.manager();
   chat.set(manager, { machine: { state: "offline", restartable: false, retryable: false } });
   await text.waitFor();
+  const since = new Date(Date.now() - 3 * 86_400_000);
+  chat.set(manager, { machine: { state: "offline", since: since.toISOString(), restartable: false, retryable: false } });
+  await p.getByText(/^The computer has been offline since .*\d:\d\d.*\. You can still send messages\.$/).waitFor();
+  chat.set(manager, { machine: { state: "offline", restartable: false, retryable: false } });
   await field(p).fill("Go on");
   await field(p).press("Enter");
   await said(p, "Manager").waitFor();
@@ -655,13 +659,72 @@ test("says all the time that somebody works, and moves nothing for it", async ()
   const before = await reply.boundingBox();
   chat.set(manager, { busy: true });
   await working(p).waitFor(); // Also after a first reply.
+  const now = p.locator(".chat-now");
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000 - 5000).toISOString();
+  for (const [change, text] of [
+    [{ phase: "inference", phase_since: ago(0) }, "Thinking…"],
+    [{ phase: "tools", phase_since: ago(3) }, "Using tools… 3 min"],
+    [{ machine: { state: "offline", restartable: true, retryable: false } }, "Waiting for the Machine… 3 min"],
+    [{ phase: "compacting", phase_since: ago(0) }, "Summarizing earlier work…"],
+  ] as const) {
+    chat.set(manager, change);
+    await now.filter({ hasText: new RegExp("^" + text + "$") }).waitFor();
+  }
   await shot(p, "manager-working");
   assert.deepEqual(await reply.boundingBox(), before);
+  chat.set(manager, { phase: undefined, phase_since: undefined, machine: { state: "ready", restartable: true, retryable: false } });
+  await working(p).waitFor();
   await conversation(p).evaluate((el) => (el.scrollTop = 0));
   assert.ok((await working(p).boundingBox())!.y > 500);
   chat.set(manager, { busy: true, stop: { reason: "paused", resume: true } });
   await working(p).waitFor({ state: "detached" });
   await p.getByText("Manager paused.").waitFor();
+});
+
+test("continues without a turn that nobody can settle, only after a question", async () => {
+  const { fake, chat } = await two();
+  const member = chat.add("pr-one", "Night shift");
+  chat.set(member, { stuck: [{ turn: "run-own" }, { turn: "run-child", subagent: "Reader" }], stop: { reason: "checking", resume: false } });
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  await p.getByText("It’s unclear how the last turn ended.").waitFor();
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await field(p).fill("Go on");
+  await field(p).press("Enter");
+  await p.getByText(/^The model can’t change yet\./).first().waitFor();
+  assert.equal(await field(p).inputValue(), "Go on");
+
+  const links = button(p, "Continue without it");
+  await links.first().click();
+  await p.getByRole("dialog", { name: "Continue without the last turn?" }).waitFor();
+  await shot(p, "turn-stuck");
+  await button(p, "Cancel").click();
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(chat.abandoned, []);
+
+  // It may still run. Then the answer is lost, and the notice of the change too.
+  fake.silent = true;
+  await links.first().click();
+  await intercept(p, "POST", "**/abandon", (route) => route.fulfill({ status: 409, json: { code: "busy", message: "busy" } }), loseAnswer);
+  await button(p, "Continue").click();
+  await p.getByText("The turn may still be running. Try again in a moment.").first().waitFor();
+  await button(p, "Continue").click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  await button(p, "Continue").click();
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(chat.abandoned, ["run-own", "run-own"]);
+
+  await p.getByText("It’s unclear how the last turn of Reader ended.").waitFor();
+  assert.equal(await links.count(), 1);
+  await links.click();
+  await p.getByRole("dialog", { name: "Continue without the last turn of Reader?" }).waitFor();
+  await button(p, "Continue").click();
+  await links.waitFor({ state: "detached" });
+  assert.deepEqual(chat.abandoned, ["run-own", "run-own", "run-child"]);
+
+  fake.silent = false;
+  await field(p).press("Enter");
+  await said(p, "Member").getByText(/through claude-opus-5-6/).waitFor();
 });
 
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
@@ -717,6 +780,8 @@ test("fits a phone", async () => {
   const { fake } = await two();
   const p = await paired(fake, { viewport: phone });
   await model(p, "GPT-6.3 Astra").waitFor();
+  assert.ok(await p.locator(".prompt-hint").isVisible());
+  assert.ok(!(await p.locator(".prompt-hint kbd").isVisible())); // There is no such key.
   await field(p).fill("Plan the next release");
   await p.getByLabel("Attach files").setInputFiles(notes);
   await button(p, "Send message").click();

@@ -212,11 +212,6 @@ func ports(t *testing.T, d *daemon.Daemon, c m.Machine) {
 	if !visible() {
 		t.Fatal("missing service")
 	}
-	check(t, d.SetPortPolicy(daemon.PortPolicy{Restrict: true}))
-	_, err = c.DialLoopback(ctx, port)
-	expect(t, err, m.ErrDenied)
-	allowed := []uint16{port}
-	check(t, d.SetPortPolicy(daemon.PortPolicy{Restrict: true, Allowed: allowed}))
 	finished := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
@@ -245,7 +240,8 @@ func ports(t *testing.T, d *daemon.Daemon, c m.Machine) {
 		t.Fatal("forwarding mismatch")
 	}
 	check(t, <-finished)
-	check(t, d.SetPortPolicy(daemon.PortPolicy{Restrict: true, Allowed: allowed, Control: allowed}))
+	_, err = d.ReserveControlPort(port)
+	check(t, err)
 	if visible() {
 		t.Fatal("visible control port")
 	}

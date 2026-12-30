@@ -48,7 +48,7 @@ func TestReverseAdmission(t *testing.T) {
 		t.Fatal("reversed application roles")
 	}
 	for _, s := range []*Session{client.session, server.session} {
-		if s.MachineID() != second || s.Protocol() != ReverseProtocol {
+		if s.MachineID() != second {
 			t.Fatal("incorrect reverse binding")
 		}
 		check(t, s.Recheck(ctx))

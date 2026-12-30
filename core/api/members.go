@@ -17,13 +17,12 @@ var memberRoutes = []Route{
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/abandon", For: Browser, Request: AbandonTurn{}, Response: Member{}},
 	// Prepares the Machine again after a failure, see MemberMachine.Retryable.
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/provision", For: Browser, Key: true, Request: RetrySetup{}, Response: MemberMachine{}},
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/pause", For: Operator, Response: Member{}}, // The only way to stop a Manager.
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}", For: Operator, Response: Member{}},
 	{Method: "PATCH", Path: "/v1/projects/{project}/members/{member}", For: Operator, Request: EditMember{}, Response: Member{}},
 	// For good, with the Machine and the conversation. "busy" or "conflict" while
 	// something of the member runs. Deleting it again is fine.
 	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}", For: Operator},
-	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/archive", For: Operator, Response: Member{}},
-	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/unarchive", For: Operator, Response: Member{}},
 	// The latest entries, or with ?after= those behind a position. Zero is the start.
 	// ?agent=, ?kind= and ?limit= are those of the transcript.
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/activity", For: Operator, Response: Activity{}},
@@ -41,6 +40,9 @@ type Member struct {
 	Revision int64      `json:"revision"`      // Of the name and the choice, see EditMember.
 	Busy     bool       `json:"busy"`          // A turn runs, or something waits to start one.
 	Stop     *Stop      `json:"stop,omitzero"` // Left out if nothing keeps it from working.
+	// What it does right now, and since when. Left out if it does nothing.
+	Phase      Phase     `json:"phase,omitempty"`
+	PhaseSince time.Time `json:"phase_since,omitzero"`
 	// Turns that keep the member or a subagent from working until somebody acts.
 	Stuck []StuckTurn `json:"stuck,omitempty"`
 	// How its Machine is. A member can think and answer while it is not ready.
@@ -53,6 +55,18 @@ type MemberRole string
 const (
 	RoleManager MemberRole = "manager"
 	RoleMember  MemberRole = "member"
+)
+
+// Phase is a part of a turn. A new one is announced as a change, at most once a second.
+type Phase string
+
+const (
+	PhaseStarting   Phase = "starting"
+	PhaseInference  Phase = "inference" // The model thinks or writes.
+	PhaseTools      Phase = "tools"
+	PhaseCompacting Phase = "compacting"
+	PhaseSettling   Phase = "settling"   // The model has finished. Its work is being saved.
+	PhaseRecovering Phase = "recovering" // Core finds out how the last turn ended.
 )
 
 // Stop says why a member does not work. Only the reason that matters most is given.

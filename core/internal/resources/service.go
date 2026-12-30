@@ -86,10 +86,8 @@ type Spec struct {
 	Endpoint          Endpoint
 }
 
-type Rights struct{ Use, Delegate bool }
 type Policy struct {
 	ManagedBy team.Role
-	Manager   Rights
 	Members   []id.Member
 	Pending   int
 }
@@ -100,7 +98,6 @@ type Resource struct {
 	HasBearerToken bool
 	Tools          []Tool
 	ToolCount      int
-	CanUse         bool
 	Policy         *Policy
 }
 
@@ -123,7 +120,7 @@ func missing(err error) error {
 }
 
 // List never loads credentials or catalogs. A member filter does not change
-// whose use and delegation rights are shown.
+// whose view of the resources this is.
 func (a Access) List(ctx context.Context, member id.Member) (page Page, err error) {
 	err = a.s.db.Read(ctx, func(tx *store.Tx) error {
 		who, err := a.resolve(tx)
@@ -194,14 +191,13 @@ func views(tx *store.Tx, who team.Subject, member id.Member, rid id.Resource, na
 	}
 	full := rid != "" || name != ""
 	admin := who.Role == team.Human || who.Role == team.Manager
-	q := `SELECT r.id,r.revision,r.name,r.description,r.endpoint,r.bearer<>'',r.managed_by,r.delegate,
- EXISTS(SELECT 1 FROM resource_grants WHERE resource=r.id AND member=?),coalesce(g.grant_id,''),json_array_length(r.tools),
+	q := `SELECT r.id,r.revision,r.name,r.description,r.endpoint,r.bearer<>'',r.managed_by,coalesce(g.grant_id,''),json_array_length(r.tools),
  CASE WHEN ? THEN r.tools END,(SELECT count(*) FROM revocations WHERE resource=r.id)
  FROM resources r LEFT JOIN resource_grants g ON g.resource=r.id AND g.member=?
  WHERE r.project=? AND (? OR g.grant_id IS NOT NULL)
  AND (?='' OR r.id=?) AND (?='' OR r.name=?)
  AND (?='' OR EXISTS(SELECT 1 FROM resource_grants WHERE resource=r.id AND member=?)) ORDER BY r.name`
-	rows, err := tx.Query(q, mgr.Member, full, who.Member, who.Project, admin, rid, rid, name, name, member, member)
+	rows, err := tx.Query(q, full, who.Member, who.Project, admin, rid, rid, name, name, member, member)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +208,7 @@ func views(tx *store.Tx, who team.Subject, member id.Member, rid id.Resource, na
 		var p Policy
 		var data []byte
 		r.ProjectID, r.agent = who.Project, who.Agent
-		if err := rows.Scan(&r.ID, &r.Revision, &r.Name, &r.Description, &r.Endpoint.URL, &r.HasBearerToken, &p.ManagedBy, &p.Manager.Delegate, &p.Manager.Use, &r.grant, &r.ToolCount, &data, &p.Pending); err != nil {
+		if err := rows.Scan(&r.ID, &r.Revision, &r.Name, &r.Description, &r.Endpoint.URL, &r.HasBearerToken, &p.ManagedBy, &r.grant, &r.ToolCount, &data, &p.Pending); err != nil {
 			return nil, err
 		}
 		if full && json.Unmarshal(data, &r.Tools) != nil {
@@ -225,7 +221,6 @@ func views(tx *store.Tx, who team.Subject, member id.Member, rid id.Resource, na
 		if admin {
 			r.Policy = &p
 		}
-		r.CanUse = who.Role == team.Human || r.grant != ""
 		out = append(out, r)
 	}
 	if err = rows.Err(); err != nil {

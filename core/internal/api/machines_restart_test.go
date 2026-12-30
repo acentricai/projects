@@ -48,13 +48,13 @@ func TestRestartAuthority(t *testing.T) {
 	}
 	server, err := build(routes, handlers)
 	check(t, err)
-	client, operator := start(t, server)
-	request := func(c *http.Client, path, key, body string, want int) string {
+	client, _ := start(t, server)
+	request := func(path, key, body string, want int) string {
 		t.Helper()
 		r, err := http.NewRequestWithContext(t.Context(), "POST", "http://core/v1/"+path, strings.NewReader(body))
 		check(t, err)
 		r.Header.Set(api.KeyHeader, key)
-		res, err := c.Do(r)
+		res, err := client.Do(r)
 		check(t, err)
 		defer res.Body.Close()
 		data, err := io.ReadAll(res.Body)
@@ -65,14 +65,11 @@ func TestRestartAuthority(t *testing.T) {
 		return string(data)
 	}
 	route := "projects/" + string(owner.Project) + "/members/" + string(owner.Member) + "/machine/restart"
-	op := "machines/" + string(owner.Machine) + "/restart"
 	const yes = `{"confirm":true}`
-	request(client, op, "k", yes, 404)
-	request(operator, op, "k", yes, 400)
-	request(client, route, "", yes, 400)
-	request(client, route, "k", "{}", 400)
-	request(client, strings.Replace(route, string(owner.Project), string(id.New[id.Project]()), 1), "k", yes, 404)
-	if !strings.Contains(request(client, route, "k", yes, 400), "Boat") {
+	request(route, "", yes, 400)
+	request(route, "k", "{}", 400)
+	request(strings.Replace(route, string(owner.Project), string(id.New[id.Project]()), 1), "k", yes, 404)
+	if !strings.Contains(request(route, "k", yes, 400), "Boat") {
 		t.Fatal("wrong reason for personal Manager")
 	}
 }

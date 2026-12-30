@@ -26,7 +26,7 @@ type RunCheckpoint struct {
 	EffectiveSettings *EffectiveSettings `json:",omitempty"`
 	ConfigRevision    uint64             `json:",omitempty"`
 	Settings          Settings           `json:",omitzero"`
-	Steers            []SteerReceipt     `json:",omitempty"`
+	Steers            []SteerReceipt     `json:",omitempty"` // Every one that was sent, recorded or rejected. The loop relies on that.
 	History           HistoryAnchor      `json:",omitzero"`
 	Adopted           bool               `json:",omitempty"` // The application acknowledged a recovered completion.
 	RunID             string

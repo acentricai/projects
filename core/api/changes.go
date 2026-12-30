@@ -21,6 +21,9 @@ type ChangesStart struct {
 // Change says that an object is new, different or gone. The client reads the
 // object to find out which. Numbers only grow. If an object changes several
 // times, a client that was away gets only the last change.
+//
+// What is not stored, such as the phase of a member, changes without a new number: the
+// last one is repeated. A client that was away does not get these changes later.
 type Change struct {
 	Number int64      `json:"number"`
 	Kind   ObjectKind `json:"kind"`

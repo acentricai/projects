@@ -76,16 +76,16 @@ func OpenWithStore(ctx context.Context, store Store) (*Identity, error) {
 func decode(data []byte) (*installation, error) {
 	var r installation
 	// Avoid echoing malformed private data in diagnostics.
-	if json.Unmarshal(data, &r) != nil || (r.Version != 1 && r.Version != 2) || len(r.Seed) != ed25519.SeedSize || r.Clients == nil || r.Machines == nil {
+	if json.Unmarshal(data, &r) != nil || r.Version != 1 || len(r.Seed) != ed25519.SeedSize || r.Clients == nil || r.Machines == nil {
 		return nil, fmt.Errorf("%w: invalid identity record", machines.ErrInvalid)
 	}
 	for id, t := range r.Clients {
-		if (r.Version == 1 && !t.ExpiresAt.IsZero()) || id != t.Peer.ID || t.Peer.Validate() != nil || t.TrustedAt.IsZero() {
+		if id != t.Peer.ID || t.Peer.Validate() != nil || t.TrustedAt.IsZero() {
 			return nil, fmt.Errorf("%w: invalid trusted client", machines.ErrInvalid)
 		}
 	}
 	for id, t := range r.Machines {
-		if !t.ExpiresAt.IsZero() || id.Validate() != nil || t.Peer.Validate() != nil || t.TrustedAt.IsZero() {
+		if id.Validate() != nil || t.Peer.Validate() != nil || t.TrustedAt.IsZero() {
 			return nil, fmt.Errorf("%w: invalid trusted machine", machines.ErrInvalid)
 		}
 	}
