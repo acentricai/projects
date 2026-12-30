@@ -58,6 +58,7 @@ type Service struct {
 	mu       sync.Mutex
 	waiters  map[id.Command]chan struct{}
 	sending  map[id.Command]context.CancelFunc
+	watching map[id.Command]context.CancelFunc
 }
 
 func New(db *store.DB, ms *machines.Service) *Service {
@@ -66,6 +67,7 @@ func New(db *store.DB, ms *machines.Service) *Service {
 		ready: make(chan struct{}), stopped: make(chan struct{}),
 		launches: make(chan launch), wake: make(chan struct{}, 1),
 		waiters: make(map[id.Command]chan struct{}), sending: make(map[id.Command]context.CancelFunc),
+		watching: make(map[id.Command]context.CancelFunc),
 	}
 }
 
@@ -343,8 +345,16 @@ func (s *Service) Stop(ctx context.Context, c id.Command) error {
 	if err != nil || st.Done() {
 		return err
 	}
-	if m, err := s.machines.CommandHost(ctx, st.Machine); err == nil {
-		requestStop(ctx, m, st.Command.ID)
+	if m, err := s.machines.CommandHost(ctx, st.Machine); err == nil && requestStop(ctx, m, st.Command.ID) == nil {
+		return nil
+	}
+	// Wake an observer that read the command before the stop committed.
+	// Do not cancel dispatch: it might already have reached the Host.
+	s.mu.Lock()
+	wake := s.watching[c]
+	s.mu.Unlock()
+	if wake != nil {
+		wake()
 	}
 	return nil
 }
