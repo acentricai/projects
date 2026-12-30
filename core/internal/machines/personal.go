@@ -29,10 +29,10 @@ type Personal struct {
 	Busy    bool
 }
 
-// Only attached Machines exist at this stage. List them even if offline or
-// held by an operation; their live connectivity is known by hosts.
+// Include offline and assigned personal computers, never Boat environments.
+// A manual network membership also rules out assignment to a project.
 func (s *Service) PersonalComputers(tx *store.Tx) ([]Personal, error) {
-	rows, err := tx.Query(`SELECT id,host,command_holds>0 FROM machines ORDER BY id`)
+	rows, err := tx.Query(`SELECT id,host,project,command_holds>0 OR network!='' FROM machines WHERE token IS NULL AND state='attached' ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -40,21 +40,30 @@ func (s *Service) PersonalComputers(tx *store.Tx) ([]Personal, error) {
 	var all []Personal
 	for rows.Next() {
 		var p Personal
-		if err := rows.Scan(&p.ID, &p.Host, &p.Busy); err != nil {
+		if err := rows.Scan(&p.ID, &p.Host, &p.Project, &p.Busy); err != nil {
 			return nil, err
 		}
-		s.mu.Lock()
-		p.Busy = p.Busy || s.leases[p.ID] > 0
-		s.mu.Unlock()
+		p.Busy = p.Busy || s.busy(p.ID)
 		all = append(all, p)
 	}
 	return all, rows.Err()
 }
 
+// RemovePersonal and hosts.Disconnect commit together. There is no remote
+// compute to destroy and no gap in which a reinstall could see the old row.
 func (s *Service) RemovePersonal(tx *store.Tx, m id.Machine) (id.Host, error) {
-	h, err := s.Host(tx, m)
+	r, err := load(tx, m)
 	if err != nil {
 		return "", err
 	}
-	return h, s.Remove(tx, m)
+	if r.token != "" || r.State != Attached {
+		return "", problem.NotFound
+	}
+	if r.Project != "" || r.holds > 0 || s.busy(m) {
+		return "", problem.Conflict.Errorf("Machine is in use")
+	}
+	if _, err := tx.Exec(`DELETE FROM machines WHERE id=?`, m); err != nil {
+		return "", err
+	}
+	return r.Host, s.log.Touch(tx, events.Machine, string(m))
 }
