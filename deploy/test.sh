@@ -5,8 +5,21 @@ root=/opt/projects
 [[ $EUID = 0 && ! -e $root && ! -e /var/lib/projects-core && ! -e /var/lib/projects-gateway ]]
 fail() { echo "$*" >&2; exit 1; }
 
+# Only the first installation needs a copy of the large runtime archives.
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$1" "$work/projects.run"
+mkdir "$work/providers"
+echo damaged > "$work/providers/agy.tar.gz"
+if bash "$work/projects.run"; then fail 'Installed a corrupted runtime'; fi
+[[ ! -e $root/current ]]
 bash "$1"
+bash "$work/projects.run"
 release=$(readlink "$root/current")
+(
+    cd "$release/providers/claude"
+    ../node/bin/node --input-type=module -e 'await import("@modelcontextprotocol/sdk/server/index.js"); await import("@anthropic-ai/claude-agent-sdk")'
+)
 assert_running() {
     [[ $(readlink "$root/current") = "$release" ]]
     [[ $(readlink "$root/accepted") = "$release" ]]
