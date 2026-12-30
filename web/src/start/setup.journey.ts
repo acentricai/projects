@@ -58,18 +58,11 @@ test("leads a new installation from the accounts to the first project", async ()
 
   await heading(p, "Connect Boat");
   await shot(p, "setup-boat");
-  const other = await paired(fake);
-  await heading(other, "Connect your accounts");
-  await button(other, "Continue").click();
-  await heading(other, "Connect Boat");
   await p.getByLabel("Boat API key").fill("wrong");
   await button(p, "Connect").click();
   await p.getByText(/Boat didn’t accept/).first().waitFor();
   await p.getByLabel("Boat API key").fill("boat_testonly");
   await button(p, "Connect").click();
-
-  await other.getByRole("heading", { name: "Connect Boat" }).waitFor({ state: "detached" });
-  await other.close();
 
   // GitHub asks for a code by itself, but not again after Cancel.
   await p.getByText("HUB-CODE").waitFor();
@@ -109,6 +102,17 @@ test("leads a new installation from the accounts to the first project", async ()
   await button(p, "Project, Second").waitFor();
   assert.equal(core.created.length, 2);
   assert.match(core.created[1]!.key, /^[0-9a-f-]{36}$/);
+});
+
+test("a key for Boat from another tab leads on here as well", async () => {
+  const { fake } = withAccounts(await start());
+  fake.setup = { accounts: true, boat: false, github: false, owner: false };
+  const p = await paired(fake);
+  await button(p, "Continue").click();
+  await heading(p, "Connect Boat");
+  fake.setup.boat = true;
+  fake.changed("machine", "boat");
+  await heading(p, "Connect GitHub");
 });
 
 test("two tabs that finish setup create one project", async () => {
