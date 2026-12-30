@@ -295,10 +295,9 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		if at.phase != "" && at.phase != Recovering && at.phase != Checking {
 			st.Activity, st.Phase, st.Since = Working, at.phase, at.since
 		}
-		until := due
 		switch {
 		case state == "uncertain" && st.Phase == "" && st.Problem == "":
-			st.Problem, st.Waiting, due, until = ReconciliationRequired, Recovery, repair, repair
+			st.Problem, st.Waiting, due = ReconciliationRequired, Recovery, repair
 		case st.Problem != "":
 			st.Waiting = ""
 		case due == 0, st.Waiting == Failure && due <= now:
@@ -306,16 +305,16 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		case due < 0:
 			st.Waiting = Ready
 		case st.Waiting == Limit:
-			st.Problem, st.WaitReason, until = LimitReached, kind, reset
+			st.Problem, st.WaitReason = LimitReached, kind
 		}
 		if paused {
 			st.Activity, st.Waiting = Paused, ""
 		}
-		if st.Waiting != "" && until > now {
-			st.Until = moment(until)
-		}
 		if st.Waiting != "" && due > now {
 			st.NextCheck = moment(due)
+			if st.Waiting != Limit || reset > now {
+				st.Until = st.NextCheck
+			}
 		}
 		if !slices.Contains(active, a) {
 			st.Activity = Archived
