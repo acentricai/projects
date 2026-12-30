@@ -17,7 +17,11 @@ import (
 // Keep Host keys and invocation inputs off status and listing responses.
 func commandView(st commands.Status) api.Command {
 	c := st.Command
-	v := api.Command{ID: st.ID, Machine: st.Machine, State: string(c.State), SubmittedAt: st.SubmittedAt, StartedAt: c.StartedAt, FinishedAt: st.FinishedAt, StopRequested: st.StopRequested, Setup: st.Kind == commands.Setup, Problem: st.Problem}
+	v := api.Command{
+		ID: st.ID, Machine: st.Machine, State: string(c.State),
+		SubmittedAt: st.SubmittedAt, StartedAt: c.StartedAt, FinishedAt: st.FinishedAt,
+		StopRequested: st.StopRequested, Setup: st.Kind == commands.Setup, Problem: st.Problem,
+	}
 	if r := c.Result; r != nil {
 		v.Result = &api.CommandResult{ExitCode: r.ExitCode, StoppedBy: string(r.StoppedBy), DurationMS: r.Duration.Milliseconds(), Bytes: r.Bytes, Lines: r.Lines, Tail: r.Tail}
 		for _, f := range r.Files {
@@ -45,7 +49,11 @@ func Commands(s *commands.Service) Handlers {
 				fail(w, r, problem.Invalid.Errorf("invalid wait_ms or timeout_ms"))
 				return
 			}
-			q := commands.Spec{Kind: commands.Owner, Key: r.Header.Get(api.KeyHeader), Machine: id.Machine(r.PathValue("machine")), Script: body.Bash, Program: body.Program, Args: body.Args, Cwd: body.Cwd, Env: body.Env, Stdin: body.Stdin, Timeout: timeout}
+			q := commands.Spec{
+				Kind: commands.Owner, Key: r.Header.Get(api.KeyHeader), Machine: id.Machine(r.PathValue("machine")),
+				Script: body.Bash, Program: body.Program, Args: body.Args, Cwd: body.Cwd,
+				Env: body.Env, Stdin: body.Stdin, Timeout: timeout,
+			}
 			st, err := s.Start(r.Context(), q, nil)
 			if err == nil && !st.Done() && wait > 0 {
 				st, err = s.Wait(r.Context(), st.ID, wait)

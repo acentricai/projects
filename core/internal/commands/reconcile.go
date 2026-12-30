@@ -19,6 +19,7 @@ import (
 func (s *Service) Run(ctx context.Context, h Handlers) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var tasks sync.WaitGroup
+	defer close(s.stopped)
 	defer tasks.Wait()
 	defer cancel()
 	s.ctx, s.handlers = ctx, h
@@ -193,7 +194,9 @@ func (s *Service) monitor(c id.Command) {
 			return
 		}
 		m, err := s.machines.CommandHost(s.ctx, st.Machine)
-		if err == nil {
+		if err != nil {
+			missing = time.Time{}
+		} else {
 			cmdID := st.Command.ID
 			if st.StopRequested {
 				requestStop(s.ctx, m, cmdID)
@@ -218,7 +221,7 @@ func (s *Service) monitor(c id.Command) {
 				}
 				continue
 			}
-			if errors.Is(err, link.ErrNotFound) {
+			if errors.Is(err, link.ErrNotFound) && m.Info().Online {
 				if missing.IsZero() {
 					missing = time.Now()
 				}

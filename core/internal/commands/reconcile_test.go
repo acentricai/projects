@@ -26,6 +26,7 @@ func TestCrashRecovery(t *testing.T) {
 	}{
 		{"commands/start/before-claim", 0, ""},
 		{"commands/start/after-claim", 0, link.Lost},
+		{"commands/dispatch/before-send", 0, link.Lost},
 		{"commands/dispatch/after-send", 1, link.Exited},
 		{"commands/observe/before-wait", 1, link.Exited},
 		{"commands/observe/after-wait", 1, link.Exited},

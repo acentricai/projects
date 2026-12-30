@@ -40,7 +40,8 @@ type Handlers struct {
 	Environment func(context.Context, id.Machine) (map[string]string, error)
 	// Deliver saves the input in the transaction that acknowledges it. Return
 	// nil for a deleted agent, an error to roll back and retry.
-	Deliver  func(*store.Tx, Status, Notice) error
+	Deliver func(*store.Tx, Status, Notice) error
+	// Activity records a work transition with the agent's dispatch or result.
 	Activity func(*store.Tx, Status) error
 }
 
@@ -48,6 +49,7 @@ type Service struct {
 	db       *store.DB
 	machines *machines.Service
 	ready    chan struct{}
+	stopped  chan struct{}
 	ctx      context.Context // Run lifetime. Published with handlers by closing ready.
 	handlers Handlers
 	launches chan launch
@@ -57,7 +59,12 @@ type Service struct {
 }
 
 func New(db *store.DB, ms *machines.Service) *Service {
-	return &Service{db: db, machines: ms, ready: make(chan struct{}), launches: make(chan launch), wake: make(chan struct{}, 1), waiters: make(map[id.Command]chan struct{})}
+	return &Service{
+		db: db, machines: ms,
+		ready: make(chan struct{}), stopped: make(chan struct{}),
+		launches: make(chan launch), wake: make(chan struct{}, 1),
+		waiters: make(map[id.Command]chan struct{}),
+	}
 }
 
 func (s *Service) activity(tx *store.Tx, st Status) error {
@@ -130,6 +137,8 @@ type launch struct {
 func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error) (Status, error) {
 	select {
 	case <-s.ready:
+	case <-s.stopped:
+		return Status{}, store.ErrClosed
 	case <-ctx.Done():
 		return Status{}, ctx.Err()
 	}
@@ -208,7 +217,10 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 				return err
 			}
 		}
-		st = Status{ID: id.New[id.Command](), Machine: q.Machine, Kind: q.Kind, Agent: q.Agent, SubmittedAt: time.Now().UTC(), Command: link.Command{ID: native, State: Dispatching}}
+		st = Status{
+			ID: id.New[id.Command](), Machine: q.Machine, Kind: q.Kind, Agent: q.Agent,
+			SubmittedAt: time.Now().UTC(), Command: link.Command{ID: native, State: Dispatching},
+		}
 		return s.insert(tx, req, &st)
 	})
 	if err != nil {
@@ -227,7 +239,10 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 		opts.Stdin = []byte(q.Script)
 		q.Script = "exec /bin/bash /dev/fd/3 3<&0 </dev/null"
 	}
-	job := launch{machine: lease.Machine, status: st, script: q.Script, program: q.Program, args: slices.Clone(q.Args), opts: opts, ack: make(chan struct{})}
+	job := launch{
+		machine: lease.Machine, status: st, script: q.Script, program: q.Program,
+		args: slices.Clone(q.Args), opts: opts, ack: make(chan struct{}),
+	}
 	select {
 	case s.launches <- job:
 	case <-s.ctx.Done():
@@ -271,6 +286,8 @@ func (s *Service) Wait(ctx context.Context, c id.Command, d time.Duration) (Stat
 	select {
 	case <-done:
 	case <-timer.C:
+	case <-s.stopped:
+		return st, store.ErrClosed
 	case <-ctx.Done():
 		err = ctx.Err()
 	}

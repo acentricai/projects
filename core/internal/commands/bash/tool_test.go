@@ -21,7 +21,7 @@ func TestArguments(t *testing.T) {
 	if err != nil || q3.Cwd != "/tmp" || q3.Key == q.Key || q3.Timeout.Milliseconds() != 0 {
 		t.Fatal("wrong override or key reuse")
 	}
-	for _, data := range []string{`{"command":"true","notify":false}`, `{"command":"true","notify":true}`, `{"command":"echo"}{}`, `{"command":"echo","wait":1e25}`, `{"command":"echo","agent":"other"}`, `{"command":"echo","timeout":-1}`} {
+	for _, data := range []string{`{"command":" "}`, `{"command":"first","command":"second"}`, `{"command":"true","notify":false}`, `{"command":"true","notify":true}`, `{"command":"echo"}{}`, `{"command":"echo","wait":1e25}`, `{"command":"echo","agent":"other"}`, `{"command":"echo","timeout":-1}`} {
 		if _, _, err := parse(scope, "call", []byte(data)); err == nil {
 			t.Errorf("accepted %s", data)
 		}

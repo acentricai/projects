@@ -3,12 +3,10 @@
 package bash
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/json"
+	"encoding/json/v2"
 	"fmt"
-	"io"
 	"math"
 	"strings"
 	"time"
@@ -70,9 +68,7 @@ func duration(seconds *float64, fallback time.Duration) (time.Duration, bool) {
 func parse(scope Scope, call string, raw []byte) (commands.Spec, time.Duration, error) {
 	var a arguments
 	var q commands.Spec
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if !utf8.Valid(raw) || dec.Decode(&a) != nil || dec.Decode(new(any)) != io.EOF ||
+	if json.Unmarshal(raw, &a, json.RejectUnknownMembers(true)) != nil ||
 		scope.Machine == "" || scope.Agent == "" || call == "" || scope.Run == "" || strings.TrimSpace(a.Command) == "" || !utf8.ValidString(string(scope.Agent)) || !utf8.ValidString(call) {
 		return q, 0, link.ErrInvalid
 	}
@@ -105,7 +101,7 @@ func CommandKey(scope Scope, call string) string {
 
 // Invoke waits only for this caller. Cancel ctx to steer the model. Once
 // dispatch is durable, cancellation releases the wait without issuing Stop.
-func (s *Service) Invoke(ctx context.Context, scope Scope, call string, raw json.RawMessage, claim func(*store.Tx) error) (commands.Receipt, error) {
+func (s *Service) Invoke(ctx context.Context, scope Scope, call string, raw []byte, claim func(*store.Tx) error) (commands.Receipt, error) {
 	q, wait, err := parse(scope, call, raw)
 	if err != nil {
 		return commands.Receipt{}, err
