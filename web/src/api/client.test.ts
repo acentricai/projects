@@ -41,7 +41,7 @@ test("adds the query and leaves out what is undefined", async () => {
 
 test("throws the error of Core", async () => {
   answer(409, `{"code":"conflict","message":"already used","current":{"revision":2}}`);
-  await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "conflict" && e.message === "already used" && (e.current as { revision: number }).revision === 2);
+  await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "conflict" && e.message === "Already used." && (e.current as { revision: number }).revision === 2);
   answer(502, "bad gateway");
   await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "unreachable");
   answer(404, "404 page not found"); // Gateway does not know the route.
