@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -149,4 +150,51 @@ func TestSubagentEditsDuringTurn(t *testing.T) {
 	if got.Cwd != "" || got.Name != "reporter" {
 		t.Fatal(got)
 	}
+}
+
+// A name is not visible until the brief is durable. A competing create must
+// not add its own brief to the winning child's inbox.
+func TestSubagentNameRace(t *testing.T) {
+	d := newDesk(t)
+	del := d.delegate()
+	at, release := faulttest.Block(t, "subagents/create/before-brief")
+	opts := ChildOptions{Name: new("tester")}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	create := func(brief string) <-chan error {
+		done := make(chan error, 1)
+		go func() { _, err := del.CreateChild(ctx, opts, brief); done <- err }()
+		return done
+	}
+	first := create("first")
+	select {
+	case <-at:
+	case err := <-first:
+		t.Fatal("did not reach opening input", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
+		_, err := team.Child(tx, d.member, "tester")
+		want(t, err, problem.NotFound)
+		return nil
+	}))
+	second := create("second")
+	release()
+	check(t, <-first)
+	want(t, <-second, problem.Conflict)
+	check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
+		child, err := team.Child(tx, d.member, "tester")
+		if err != nil {
+			return err
+		}
+		in, err := d.loop.Inputs(tx, child.Agent, 0, 10)
+		if err != nil {
+			return err
+		}
+		if len(in) != 1 || in[0].Text != "first" {
+			t.Fatal("wrong opening input")
+		}
+		return nil
+	}))
 }
