@@ -15,6 +15,7 @@ import (
 
 type registry struct{ m link.Machine }
 
+func (r registry) Ready(id.Host) (int64, bool)           { return 1, true }
 func (r registry) Machine(id.Host) (link.Machine, error) { return r.m, nil }
 
 func TestRemoval(t *testing.T) {
@@ -57,5 +58,39 @@ func TestRemoval(t *testing.T) {
 	}
 	if err := db.Write(ctx, lease.HoldCommand); !errors.Is(err, problem.Conflict) {
 		t.Fatal(err)
+	}
+}
+
+type startingHost struct {
+	registry
+	ready bool
+}
+
+func (h *startingHost) Ready(id.Host) (int64, bool) { return 1, h.ready }
+
+func TestOnlineBeforeToolsReady(t *testing.T) {
+	db := storetest.Open(t, events.Schema, Schema)
+	host := &startingHost{registry: registry{&linktest.Machine{}}}
+	s := New(db, events.New(), host)
+	ctx := t.Context()
+	var m id.Machine
+	if err := db.Write(ctx, func(tx *store.Tx) error { var err error; m, err = s.Attach(tx, "h"); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Acquire(ctx, m); !errors.Is(err, link.ErrOffline) {
+		t.Fatalf("granted lease without tools: %v", err)
+	}
+	host.ready = true
+	l, err := s.Acquire(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host.ready = false
+	if l.Ready() {
+		t.Fatal("kept stale readiness across reconnect")
+	}
+	l.Release()
+	if err := db.Write(ctx, func(tx *store.Tx) error { return s.Remove(tx, m) }); err != nil {
+		t.Fatal("failed acquisition leaked a lease", err)
 	}
 }
