@@ -142,6 +142,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
 	workers := []func() error{
+		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
 		func() error { return jobs.Run(ctx, commands.Handlers{}) },
 		func() error { return server.Serve(ctx, client, operator) },
 	}
