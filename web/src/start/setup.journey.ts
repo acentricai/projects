@@ -58,11 +58,18 @@ test("leads a new installation from the accounts to the first project", async ()
 
   await heading(p, "Connect Boat");
   await shot(p, "setup-boat");
+  const other = await paired(fake);
+  await heading(other, "Connect your accounts");
+  await button(other, "Continue").click();
+  await heading(other, "Connect Boat");
   await p.getByLabel("Boat API key").fill("wrong");
   await button(p, "Connect").click();
   await p.getByText(/Boat didn’t accept/).first().waitFor();
   await p.getByLabel("Boat API key").fill("boat_testonly");
   await button(p, "Connect").click();
+
+  await other.getByRole("heading", { name: "Connect Boat" }).waitFor({ state: "detached" });
+  await other.close();
 
   // GitHub asks for a code by itself, but not again after Cancel.
   await p.getByText("HUB-CODE").waitFor();

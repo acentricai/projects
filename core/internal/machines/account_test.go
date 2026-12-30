@@ -7,6 +7,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link"
 )
@@ -22,7 +23,7 @@ func (p *accountProvider) SetKey(key string)                                    
 
 func TestBoatSettings(t *testing.T) {
 	ctx := t.Context()
-	db := storetest.Open(t, Schema)
+	db := storetest.Open(t, events.Schema, Schema)
 	p := &accountProvider{verify: func(key string) (string, error) { return key, nil }}
 	s := New(db, events.New(), nil)
 	s.boat = p
@@ -40,6 +41,12 @@ func TestBoatSettings(t *testing.T) {
 	}
 	connected, err := s.ConnectBoat(ctx, a.Revision, " first ")
 	must(err)
+	must(db.Read(ctx, func(tx *store.Tx) error {
+		if n, err := s.log.Head(tx); err != nil || n != 1 {
+			t.Error("other tabs do not learn of it", n, err)
+		}
+		return nil
+	}))
 	if connected.State != "connected" || p.live != "first" || connected.Revision == a.Revision {
 		t.Fatal("failed first connection")
 	}
@@ -82,7 +89,7 @@ func TestBoatSettings(t *testing.T) {
 
 func TestServerManagedBoat(t *testing.T) {
 	ctx := t.Context()
-	db := storetest.Open(t, Schema)
+	db := storetest.Open(t, events.Schema, Schema)
 	p := &accountProvider{verify: func(string) (string, error) { return "same", nil }}
 	s := New(db, events.New(), nil)
 	s.boat = p
@@ -107,7 +114,7 @@ func TestServerManagedBoat(t *testing.T) {
 
 func TestConcurrentBoatConnection(t *testing.T) {
 	ctx := t.Context()
-	db := storetest.Open(t, Schema)
+	db := storetest.Open(t, events.Schema, Schema)
 	entered := make(chan struct{}, 2)
 	release := make(chan struct{})
 	p := &accountProvider{verify: func(string) (string, error) { entered <- struct{}{}; <-release; return "user", nil }}

@@ -205,6 +205,7 @@ export function withAccounts(fake: Fake) {
     if (revision !== core.boat.revision || key === "boat_other") throw new Failure("conflict");
     if (core.boat.managed || !["boat_testonly", "boat_replacement"].includes(key)) throw new Failure("denied");
     fake.setup.boat = true;
+    fake.changed("machine", "boat");
     core.boat = { name: "boat@example.test", state: "connected", managed: false, revision: revision + "+" };
     return core.boat;
   });
