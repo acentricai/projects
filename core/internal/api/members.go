@@ -257,7 +257,7 @@ func (v views) machine(tx *store.Tx, m id.Machine) (api.MemberMachine, error) {
 	if err != nil {
 		return api.MemberMachine{}, err
 	}
-	out := api.MemberMachine{State: api.MachineState(h.State), Reason: h.Reason, Restartable: h.Restartable}
+	out := memberMachine(h)
 	if _, err := v.machines.Ready(tx, m); errors.Is(err, problem.Unavailable) && out.State == api.MachineStarting {
 		out.Reason, out.Retryable = "The Machine could not be set up.", true
 	}
