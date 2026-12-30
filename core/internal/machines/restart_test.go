@@ -67,7 +67,7 @@ func TestRestartRecovery(t *testing.T) {
 				if _, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES(?,'host','token','bx')`, m); err != nil {
 					return err
 				}
-				if err := s.Restart(tx, m); err != nil {
+				if err := s.Restart(tx, m, "same"); err != nil {
 					return err
 				}
 				view, err := s.Health(tx, m)
@@ -95,6 +95,8 @@ func TestRestartRecovery(t *testing.T) {
 			}
 			defer closeCore(s)
 			check(t, s.WaitReady(ctx, m))
+			// A retry after recovering the reply must not start another cycle.
+			check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.Restart(tx, m, "same") }))
 			check(t, s.db.Read(ctx, func(tx *store.Tx) error {
 				view, err := s.Health(tx, m)
 				if view.State != "ready" || !view.Restartable || strings.Contains(view.Reason, "Nothing was forced") != b.fail {
@@ -138,7 +140,7 @@ func TestRestartDrainsWake(t *testing.T) {
 	p.expect(t, true)
 	at, release := faulttest.Block(t, "machines/restart/draining")
 	defer release()
-	check(t, db.Write(ctx, func(tx *store.Tx) error { return s.Restart(tx, m) }))
+	check(t, db.Write(ctx, func(tx *store.Tx) error { return s.Restart(tx, m, "same") }))
 	select {
 	case <-at:
 	case <-ctx.Done():

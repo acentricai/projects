@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"time"
 
@@ -15,7 +16,13 @@ import (
 
 // Restart records the owner's intent and fences old leases in the same
 // transaction that settles running commands. Provider work is asynchronous.
-func (s *Service) Restart(tx *store.Tx, m id.Machine) error {
+func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
+	// Both owner routes identify the same action. Changing the binding
+	// cannot turn a replay into a restart of a different Machine.
+	req := store.Request{Actor: "owner", Operation: "machines.restart", Key: key, Digest: sha256.Sum256([]byte(m))}
+	if _, found, err := store.Replay(tx, req); found || err != nil {
+		return err
+	}
 	r, err := load(tx, m)
 	if err != nil {
 		return err
@@ -40,6 +47,9 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine) error {
 	}
 	if n, _ := result.RowsAffected(); n != 1 {
 		return problem.Conflict
+	}
+	if err := store.Save(tx, req, string(m)); err != nil {
+		return err
 	}
 	tx.AfterCommit(s.signal)
 	return s.log.Touch(tx, events.Machine, string(m))

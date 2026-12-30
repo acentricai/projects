@@ -16,7 +16,7 @@ import (
 func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool, error) {
 	sample := events.MachineSample{Machine: m}
 	var h id.Host
-	err := tx.QueryRow(`SELECT host,token IS NULL,problem,state='restarting',restart_issue FROM machines WHERE id=? AND state IN ('attached','restarting')`, m).Scan(&h, &sample.Existing, &sample.Problem, &sample.Restarting, &sample.RestartIssue)
+	err := tx.QueryRow(`SELECT host,token IS NULL,problem,state='restarting',restart_issue,CASE WHEN token IS NULL THEN 0 ELSE generation END FROM machines WHERE id=? AND state IN ('attached','restarting')`, m).Scan(&h, &sample.Existing, &sample.Problem, &sample.Restarting, &sample.RestartIssue, &sample.RestartGeneration)
 	if errors.Is(err, sql.ErrNoRows) {
 		return events.MachineSample{}, false, nil
 	}

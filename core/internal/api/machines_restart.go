@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/sha256"
 	"net/http"
 
 	"github.com/acentricai/projects/core/api"
@@ -23,13 +22,8 @@ func MachineRestart(db *store.DB, ms *machines.Service) Handlers {
 			fail(w, r, problem.Invalid.Errorf("Confirm that running work will be interrupted"))
 			return
 		}
-		req := store.Request{Actor: "owner", Operation: "machines.restart", Key: r.Header.Get(api.KeyHeader), Digest: sha256.Sum256([]byte(r.URL.EscapedPath()))}
 		var state machines.Health
 		err := db.Write(r.Context(), func(tx *store.Tx) error {
-			previous, found, err := store.Replay(tx, req)
-			if err != nil {
-				return err
-			}
 			m := id.Machine(r.PathValue("machine"))
 			if m == "" {
 				p := id.Project(r.PathValue("project"))
@@ -49,18 +43,10 @@ func MachineRestart(db *store.DB, ms *machines.Service) Handlers {
 					return problem.NotFound
 				}
 			}
-			if found {
-				if previous != string(m) {
-					return problem.Conflict
-				}
-			} else {
-				if err := ms.Restart(tx, m); err != nil {
-					return err
-				}
-				if err := store.Save(tx, req, string(m)); err != nil {
-					return err
-				}
+			if err := ms.Restart(tx, m, r.Header.Get(api.KeyHeader)); err != nil {
+				return err
 			}
+			var err error
 			state, err = ms.Health(tx, m)
 			return err
 		})
