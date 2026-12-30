@@ -52,14 +52,7 @@ type NewSubagent struct {
 
 // CreateProject creates a project with its Manager.
 func (s *Service) CreateProject(tx *store.Tx, n NewProject) (Subject, error) {
-	if n.Timezone == "" {
-		owner, err := GetOwner(tx)
-		if err != nil {
-			return Subject{}, err
-		}
-		n.Timezone = owner.Timezone
-	}
-	zone, err := timezone(n.Timezone)
+	zone, err := projectZone(tx, n.Timezone)
 	if err != nil {
 		return Subject{}, err
 	}
