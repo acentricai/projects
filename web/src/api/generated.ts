@@ -369,6 +369,8 @@ export interface Entry {
   event: unknown;
   /** The inputs that a user or steer message was made of. */
   origins?: unknown;
+  /** After this event the provider summarized what came before. */
+  compaction?: boolean;
 }
 
 /** Error is the body of every response that is not a success. */
@@ -757,6 +759,8 @@ export interface Project {
   timezone: string;
   avatar: Avatar;
   manager: string;
+  /** Includes archived members. Excludes the Manager and subagents. */
+  member_count: number;
   /** Goes up with every edit. */
   revision: number;
   /** Left out once the Manager's Machine is ready. */
@@ -1000,7 +1004,7 @@ export interface Terminal {
 }
 
 /** TerminalEnd says why the connection to a terminal was closed. */
-export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "unavailable" | "invalid";
+export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "busy" | "unavailable" | "invalid";
 
 export interface TerminalMessage {
   type: TerminalMessageType;

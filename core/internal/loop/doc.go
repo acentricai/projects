@@ -1,8 +1,9 @@
 // Package loop runs agents.
 //
 // Does: keeps the inputs of each agent, starts and settles its turns, steers,
-// waits, recovers after a crash and writes the transcript.
-// Owns: loops, inputs, turns, transcript, waits, repairs, boundaries.
+// waits, recovers after a crash, writes the transcript and moves a conversation to
+// another account or model.
+// Owns: loops, inputs, turns, transcript, waits, repairs, boundaries, archives.
 // Not here: what the tools of an agent do. They are given to Run.
 // Conversations between people and agents are in messages.
 //

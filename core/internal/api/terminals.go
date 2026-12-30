@@ -13,6 +13,7 @@ import (
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/internal/link"
 )
 
@@ -154,8 +155,11 @@ func serveTerminal[T any](w http.ResponseWriter, r *http.Request, limit time.Dur
 	if kind == websocket.MessageText && json.Unmarshal(data, &open, json.RejectUnknownMembers(true)) == nil {
 		if end, err = run(c, open); err != nil {
 			end = api.TerminalUnavailable
-			if errors.Is(err, errReassigned) {
+			switch {
+			case errors.Is(err, errReassigned):
 				end = api.TerminalReassigned
+			case errors.Is(err, problem.Busy):
+				end = api.TerminalBusy
 			}
 		}
 	}

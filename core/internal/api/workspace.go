@@ -1,9 +1,11 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/acentricai/projects/core/api"
@@ -12,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/internal/link"
 )
 
 // machineLimit covers waking the Machine. The web client waits 90 seconds.
@@ -95,9 +98,41 @@ func (ws *workspace) use(r *http.Request, want id.Machine, f func(access) error)
 	if err == nil {
 		defer lease.Release()
 		err = f(access{Lease: lease, ID: machine, Cwd: cwd, Context: ctx})
+	} else {
+		err = ws.why(r.Context(), machine, err)
 	}
 	if err != nil && errors.Is(context.Cause(ctx), errReassigned) {
 		return errReassigned
+	}
+	return err
+}
+
+// why says what keeps the Machine from being used: "busy" if it helps to wait, and
+// "offline" otherwise. "unavailable" is left for what does not work on the Machine.
+func (ws *workspace) why(ctx context.Context, m id.Machine, err error) error {
+	var st machines.Status
+	var health machines.Health
+	if e := ws.db.Read(ctx, func(tx *store.Tx) (err error) {
+		if st, err = machines.ProvisionStatus(tx, m); err == nil {
+			health, err = ws.machines.Health(tx, m)
+		}
+		return err
+	}); e != nil {
+		return err // Also if it is being removed.
+	}
+	switch {
+	case st.State == machines.Restarting:
+		return problem.Busy.Errorf("%s", strings.TrimSpace("The Machine is restarting. "+cmp.Or(health.Reason, "Try again shortly.")))
+	case st.State != machines.Attached && st.Problem == "":
+		return problem.Busy.Errorf("The project is still being set up. Try again shortly.")
+	case st.State != machines.Attached && st.Problem == "setup":
+		return problem.Offline.Errorf("The Machine could not be set up, because the project's setup script failed.")
+	case st.State != machines.Attached:
+		return problem.Offline.Errorf("The Machine could not be set up.")
+	case errors.Is(err, problem.Unavailable):
+		return problem.Offline.Errorf("%s", err)
+	case errors.Is(err, link.ErrUnavailable), errors.Is(err, context.DeadlineExceeded):
+		return link.ErrOffline
 	}
 	return err
 }
