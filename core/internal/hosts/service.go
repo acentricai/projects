@@ -205,6 +205,10 @@ type Status struct {
 	Version, Problem string
 }
 
+// Outdated is the Status.Problem of a Host that is too old to connect. It has to be
+// installed again.
+const Outdated = "outdated"
+
 func (s *Service) Status(host id.Host) (Status, error) {
 	b := s.binding(host)
 	if b == nil {
@@ -224,7 +228,7 @@ func (s *Service) Status(host id.Host) (Status, error) {
 	case snap.StorageError != nil:
 		st.Problem = "storage"
 	case !st.Online && errors.As(snap.LastError, &protocol):
-		st.Problem = protocol.Error()
+		st.Problem = Outdated
 	case !st.Online && snap.LastError != nil:
 		st.Problem = "connection"
 	case !st.Online:

@@ -756,6 +756,8 @@ export interface PersonalMachine {
   arch: string;
   online: boolean;
   available: boolean;
+  /** Offline because its Host is too old. Running the install command again helps. */
+  outdated?: boolean;
   /** The project using it, if any. */
   project?: string;
 }

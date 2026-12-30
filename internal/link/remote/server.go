@@ -76,7 +76,7 @@ func (s *server) serveStream(parent context.Context, st transport.Stream) {
 		return
 	}
 	var q request
-	if err := decode(data, &q); err != nil {
+	if err := decodeRequest(data, &q); err != nil {
 		sendError(st, err)
 		return
 	}

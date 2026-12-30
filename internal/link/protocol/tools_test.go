@@ -45,6 +45,10 @@ func TestResult(t *testing.T) {
 	if !result.Valid() {
 		t.Error("refused result at limit")
 	}
+	var got Result
+	if !DecodeResult(strings.NewReader(`{"exit_code":3,"later":true}`), &got) || got.ExitCode != 3 {
+		t.Error("a field of a newer Core was refused")
+	}
 	result.Stderr = append(result.Stderr, 0)
 	if result.Valid() || (Result{ExitCode: -1}).Valid() || (Result{ExitCode: 256}).Valid() {
 		t.Error("accepted excess output or invalid exit code")

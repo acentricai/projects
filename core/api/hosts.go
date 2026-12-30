@@ -58,6 +58,7 @@ type PersonalMachine struct {
 	Arch      string     `json:"arch"`
 	Online    bool       `json:"online"`
 	Available bool       `json:"available"`
+	Outdated  bool       `json:"outdated,omitzero"` // Offline because its Host is too old. Running the install command again helps.
 	Project   id.Project `json:"project,omitempty"` // The project using it, if any.
 }
 

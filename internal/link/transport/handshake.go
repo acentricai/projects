@@ -131,7 +131,7 @@ func (e *endpoint) handshake(ctx context.Context, raw net.Conn, cfg settings) (*
 		if _, err := io.ReadFull(conn, v[:]); err != nil {
 			return nil, err
 		}
-		if v[0] != HostProtocol {
+		if v[0] < oldestHostProtocol {
 			return nil, &UnsupportedProtocol{Host: e.peer.MachineID(), Version: v[0]}
 		}
 	}
@@ -200,16 +200,31 @@ func refuse(conn *tls.Conn) {
 	_, _ = io.Copy(io.Discard, conn)
 }
 
-// HostProtocol is advertised inside TLS, before either admission exchange.
-// Keep the ALPN and this preamble stable so Core can diagnose an old Host.
+// HostProtocol is what a Host built from this source speaks. The Host sends it
+// inside TLS, before either admission exchange. Keep the ALPN and this byte as they
+// are, so that Core can always tell how old a Host is.
+//
+// Hosts are older than Core until they are updated, and newer after Core has gone back
+// to its previous release. So neither side may need the other to be of its own version:
+//
+//   - A Host refuses a request with a field or an operation it does not know. Core
+//     ignores what it does not know in a reply. Adding a field to either is fine.
+//   - Raise the number together with a request that Core must not send to an older Host,
+//     and let Core look at the number first.
+//   - A Host goes on serving the requests of the previous release of Core.
 const HostProtocol byte = 1
 
-// UnsupportedProtocol may only be attributed to the authenticated Host key.
+// oldestHostProtocol goes up only when Core stops supporting older Hosts. Personal
+// Machines with one are offline then until their owner installs the Host again.
+const oldestHostProtocol byte = 1
+
+// UnsupportedProtocol means that the Host is too old. It may only be attributed to the
+// authenticated Host key.
 type UnsupportedProtocol struct {
 	Host    machines.MachineID
 	Version byte
 }
 
 func (e *UnsupportedProtocol) Error() string {
-	return fmt.Sprintf("unsupported Host protocol %d (need %d)", e.Version, HostProtocol)
+	return fmt.Sprintf("unsupported Host protocol %d (need %d)", e.Version, oldestHostProtocol)
 }
