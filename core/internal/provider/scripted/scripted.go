@@ -24,12 +24,22 @@ type Provider struct {
 	running  sync.WaitGroup
 	active   int
 	closed   bool
+	account  string
 }
 
 // New returns a provider that calls play in a goroutine of its own for every
 // turn. A test usually passes the turn on through a channel.
 func New(play func(*Turn)) *Provider {
-	return &Provider{play: play, sessions: map[string]*session{}}
+	return &Provider{play: play, sessions: map[string]*session{}, account: "scripted"}
+}
+
+// Open makes it the runtime of an account, as accounts.Factory expects. The
+// sessions stay when it is closed, so it can be opened again.
+func (p *Provider) Open(_ context.Context, profile provider.Profile) (provider.Provider, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.account, p.closed = profile.AccountID, false
+	return p, nil
 }
 
 func (p *Provider) CreateSession(_ context.Context, c provider.SessionConfig) (provider.Session, error) {
@@ -41,7 +51,7 @@ func (p *Provider) CreateSession(_ context.Context, c provider.SessionConfig) (p
 	case p.sessions[c.ID] != nil:
 		return nil, provider.ErrSessionExists
 	}
-	c.Revision = 1
+	c.Revision, c.Settings = 1, cleared(c.Settings)
 	s := &session{p: p, config: c, status: provider.SessionStatus{SessionID: c.ID, State: provider.SessionIdle, Model: c.Model}}
 	p.sessions[c.ID] = s
 	return s, nil
@@ -56,8 +66,10 @@ func (p *Provider) OpenSession(_ context.Context, id string) (provider.Session, 
 	return nil, provider.ErrSessionNotFound
 }
 
-func (*Provider) Account(context.Context) (provider.Account, error) {
-	return provider.Account{ID: "scripted", Provider: "scripted"}, nil
+func (p *Provider) Account(context.Context) (provider.Account, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return provider.Account{ID: p.account, Provider: "scripted"}, nil
 }
 
 func (*Provider) Models(context.Context) (provider.Catalog, error) {
@@ -158,9 +170,21 @@ func (s *session) update(change func(*provider.SessionConfig)) error {
 	if err := next.Settings.Validate(); err != nil {
 		return err
 	}
+	next.Settings = cleared(next.Settings)
 	next.Revision++
 	s.config = next
 	return nil
+}
+
+// cleared stores a default as the absence of a choice, like the real adapters.
+func cleared(x provider.Settings) provider.Settings {
+	if x.Reasoning == provider.ReasoningDefault {
+		x.Reasoning = ""
+	}
+	if x.Verbosity == provider.VerbosityDefault {
+		x.Verbosity = ""
+	}
+	return x
 }
 
 func (s *session) UpdateInstructions(_ context.Context, text string) error {
@@ -290,7 +314,7 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 		s.status.RunID, s.status.RunRef, s.status.StartedAt = "", nil, time.Time{}
 		if err == nil {
 			s.status.State = provider.SessionIdle
-			s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: config.Revision, Settings: config.Settings, Steers: p.report.Steers, RunID: r.RunID, FinalSequence: p.sequence, CompletedAt: time.Now()}
+			s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: config.Revision, Settings: config.Settings, Steers: p.report.Steers, RunID: r.RunID, FinalSequence: p.sequence, CompletedAt: time.Now(), Usage: t.Usage}
 			return
 		}
 		s.status.State = provider.SessionRecoveryRequired
@@ -307,7 +331,7 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 				return provider.Result{}, errors.Join(err, provider.ErrSessionLost)
 			}
 			if p.done {
-				return provider.Result{ConfigRevision: config.Revision, Settings: config.Settings, RunID: r.RunID, FinalSequence: p.sequence, Text: p.text}, nil
+				return provider.Result{ConfigRevision: config.Revision, Settings: config.Settings, RunID: r.RunID, FinalSequence: p.sequence, Text: p.text, Usage: t.Usage}, nil
 			}
 		}
 	}
@@ -319,6 +343,7 @@ type Turn struct {
 	Request provider.RunRequest
 	Config  provider.SessionConfig
 	Steers  chan provider.SteerRequest // Accepted, not yet recorded.
+	Usage   *provider.Usage            // Reported when the turn commits. Set it before Finish.
 
 	ctx   context.Context
 	steps chan func(*play) error
