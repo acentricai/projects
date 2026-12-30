@@ -18,6 +18,7 @@ import { ModelPicker } from "./ModelPicker.tsx";
 import { allows, sameChoice, useModels } from "./models.ts";
 import type { ChatRoute } from "./Sidebar.tsx";
 import { useDraft, useMailbox } from "./state.tsx";
+import { Working } from "./Working.tsx";
 
 type Props = {
   project: Project;
@@ -279,19 +280,10 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
           )}
         </div>
       )}
-      {/* Its room is always there, so nothing moves when the work starts or ends. */}
+      {/* Its room is always there, so nothing moves. It changes too often to be read out each time. */}
       {!isNew && (
-        <div className="chat-now" role="status">
-          {member?.busy && !status && !offline && (
-            <>
-              <span className="chat-dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </span>
-              Working…
-            </>
-          )}
+        <div className="chat-now" role="status" aria-live="off">
+          {member && (member.busy || member.phase) && !status && !offline && <Working member={member} />}
         </div>
       )}
       {(offline || status) && (

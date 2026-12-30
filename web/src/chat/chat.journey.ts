@@ -525,7 +525,7 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   ] as const) {
     const [read] = await Promise.all([
       p.waitForResponse((r) => r.url().includes(member.id + "/messages")),
-      chat.set(member, { machine: { state, reason, restartable: true, retryable: false } }),
+      chat.set(member, { machine: { state, reason, restartable: true, retryable: false, idle: state === "offline" } }),
     ]);
     await read.finished();
     await p.waitForTimeout(100);
@@ -570,6 +570,10 @@ test("says that the computer is offline, and still sends", async () => {
   const manager = chat.manager();
   chat.set(manager, { machine: { state: "offline", restartable: false, retryable: false } });
   await text.waitFor();
+  const since = new Date(Date.now() - 3 * 86_400_000);
+  chat.set(manager, { machine: { state: "offline", since: since.toISOString(), restartable: false, retryable: false } });
+  await p.getByText(/^The computer has been offline since .*\d:\d\d.*\. You can still send messages\.$/).waitFor();
+  chat.set(manager, { machine: { state: "offline", restartable: false, retryable: false } });
   await field(p).fill("Go on");
   await field(p).press("Enter");
   await said(p, "Manager").waitFor();
@@ -655,8 +659,21 @@ test("says all the time that somebody works, and moves nothing for it", async ()
   const before = await reply.boundingBox();
   chat.set(manager, { busy: true });
   await working(p).waitFor(); // Also after a first reply.
+  const now = p.locator(".chat-now");
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000 - 5000).toISOString();
+  for (const [change, text] of [
+    [{ phase: "inference", phase_since: ago(0) }, "Thinking…"],
+    [{ phase: "tools", phase_since: ago(3) }, "Using tools… 3 min"],
+    [{ machine: { state: "offline", restartable: true, retryable: false } }, "Waiting for the Machine… 3 min"],
+    [{ phase: "compacting", phase_since: ago(0) }, "Summarizing earlier work…"],
+  ] as const) {
+    chat.set(manager, change);
+    await now.filter({ hasText: new RegExp("^" + text + "$") }).waitFor();
+  }
   await shot(p, "manager-working");
   assert.deepEqual(await reply.boundingBox(), before);
+  chat.set(manager, { phase: undefined, phase_since: undefined, machine: { state: "ready", restartable: true, retryable: false } });
+  await working(p).waitFor();
   await conversation(p).evaluate((el) => (el.scrollTop = 0));
   assert.ok((await working(p).boundingBox())!.y > 500);
   chat.set(manager, { busy: true, stop: { reason: "paused", resume: true } });
