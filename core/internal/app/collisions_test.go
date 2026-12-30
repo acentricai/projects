@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/automations"
 	"github.com/acentricai/projects/core/internal/commands"
 	"github.com/acentricai/projects/core/internal/commands/bash"
 	"github.com/acentricai/projects/core/internal/events"
@@ -62,7 +63,7 @@ func check(t *testing.T, err error) {
 func openSystem(t *testing.T, dir, profile string, play func(*scripted.Turn)) *system {
 	t.Helper()
 	ctx := t.Context()
-	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema)
+	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	check(t, err)
 	t.Cleanup(func() { db.Close() })
 	log := events.New()
@@ -327,8 +328,7 @@ func TestProjectDeletionDuringExport(t *testing.T) {
 	// transcript, could still be active.
 	engine, err := loop.New(t.Context(), s.db, s.log, s.ac)
 	check(t, err)
-	service := workflows.Provisioning{Log: s.log, Machines: s.ms, Loop: engine}
-	remove := func(tx *store.Tx) error { return service.DeleteProject(tx, s.group, who.Project, "test") }
+	remove := func() error { return s.members(engine).DeleteProject(t.Context(), who.Project, "test") }
 	reader, writer := io.Pipe()
 	defer reader.Close()
 	go func() {
@@ -336,10 +336,82 @@ func TestProjectDeletionDuringExport(t *testing.T) {
 	}()
 	_, err = io.ReadFull(reader, make([]byte, 1))
 	check(t, err)
-	if err := s.db.Write(t.Context(), remove); !errors.Is(err, problem.Conflict) {
+	if err := remove(); !errors.Is(err, problem.Conflict) {
 		t.Fatalf("deletion during export: %v", err)
 	}
 	_, err = io.Copy(io.Discard, reader)
 	check(t, err)
-	check(t, s.db.Write(t.Context(), remove))
+	check(t, remove())
+}
+
+func (s *system) members(engine *loop.Service) workflows.Members {
+	mail := s.native.Mail
+	mail.Loop = engine
+	mail.Automations = automations.New(s.db, s.log, mail.Messages, s.native.Jobs, s.ms.Ready)
+	return workflows.Members{Mail: mail, Machines: s.ms}
+}
+
+// A message reopens the Manager after everyone is archived. The next check
+// must stop it again, and must include the newly hired member as well.
+func TestDeleteWhileRunning(t *testing.T) {
+	ctx := t.Context()
+	started := make(chan struct{}, 8)
+	s := openSystem(t, storetest.Dir(t), storetest.Dir(t), func(x *scripted.Turn) { started <- struct{}{}; <-x.Done() })
+	manager := s.queue(t)
+	service := s.members(s.engine)
+	hire := func(tx *store.Tx, name string) (team.Subject, error) {
+		m, err := s.ms.Reserve(tx, machines.Spec{Project: manager.Project})
+		if err != nil {
+			return team.Subject{}, err
+		}
+		return s.group.CreateMember(tx, team.Subject{Role: team.Human, Project: manager.Project}, team.NewMember{Name: name, Machine: m, Choice: accounts.Choice{Account: s.account, Model: scripted.Model}})
+	}
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		member, err := hire(tx, "Member")
+		if err != nil {
+			return err
+		}
+		sub, err := s.group.CreateSubagent(tx, member, team.NewSubagent{Name: "helper"})
+		if err != nil {
+			return err
+		}
+		for _, a := range []team.Subject{member, sub} {
+			if err := s.engine.Enqueue(tx, a.Agent, loop.Input{Key: "start", Kind: loop.KindSystem, Delivery: team.Direct, Text: "start"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	at, release := faulttest.Block(t, "workflows/delete/after-archive")
+	s.start(t)
+	defer release()
+	for range 3 {
+		wait(t, started)
+	}
+	removed := make(chan error, 1)
+	go func() { removed <- service.DeleteProject(ctx, manager.Project, "test") }()
+	wait(t, at)
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		all, err := team.Members(tx, manager.Project)
+		if err != nil {
+			return err
+		}
+		if len(all) != 2 || !all[0].Archived || !all[1].Archived {
+			return errors.New("partial archive")
+		}
+		_, err = hire(tx, "Late")
+		return err
+	}))
+	_, err := service.SendOwner(ctx, workflows.OwnerMessage{Project: manager.Project, To: manager.Member, Key: "late", Content: "again"})
+	check(t, err)
+	wait(t, started)
+	release()
+	check(t, <-removed)
+	check(t, s.db.Read(ctx, func(tx *store.Tx) error {
+		all, err := team.Members(tx, manager.Project)
+		if len(all) != 0 {
+			return errors.New("a member survived deletion")
+		}
+		return err
+	}))
 }
