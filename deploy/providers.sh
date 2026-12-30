@@ -7,7 +7,7 @@ work=$(realpath "$1")
 out=$work/release
 cli=$work/cli
 bridge=$out/providers/claude
-mkdir -p "$work/providers" "$bridge" "$cli"/{node,codex,agy}
+mkdir -p "$work/providers" "$bridge" "$cli"/{node,codex,agy,claude}
 
 version() {
     awk -v key="$1" '$1 == key { gsub(/"/, "", $3); print $3 }' core/internal/provider/versions.go
@@ -39,9 +39,9 @@ mv "$cli/agy/antigravity" "$cli/agy/agy"
 
 cp core/internal/provider/claude/{*.mjs,package.json,package-lock.json} "$bridge/"
 npm ci --prefix "$bridge" --include=optional --ignore-scripts --omit=dev --no-audit --no-fund
-mv "$bridge/node_modules" "$cli/claude"
-[[ -x $cli/claude/@anthropic-ai/claude-agent-sdk-linux-x64/claude ]]
-package_version() { "$cli/node/bin/node" -p 'require(process.argv[1]).version' "$cli/claude/$1/package.json"; }
+mv "$bridge/node_modules" "$cli/claude/"
+[[ -x $cli/claude/node_modules/@anthropic-ai/claude-agent-sdk-linux-x64/claude ]]
+package_version() { "$cli/node/bin/node" -p 'require(process.argv[1]).version' "$cli/claude/node_modules/$1/package.json"; }
 [[ $(package_version @anthropic-ai/claude-agent-sdk) = "$(version ClaudeVersion)" ]]
 [[ $(package_version @modelcontextprotocol/sdk) = "$(version ClaudeMCPVersion)" ]]
 

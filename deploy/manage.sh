@@ -145,7 +145,7 @@ mkdir -p "$root/runtimes"
 while read -r digest file; do
     runtime=$root/runtimes/$digest
     if [[ ! -d $runtime ]]; then
-        [[ -f providers/$file ]] || { echo "Copy providers/$file next to projects.run" >&2; exit 1; }
+        [[ -f providers/$file ]] || fail "Copy providers/$file next to projects.run"
         cp "providers/$file" "$stage/archive"
         echo "$digest  $stage/archive" | sha256sum --check --quiet
         mkdir "$stage/runtime"
@@ -154,7 +154,11 @@ while read -r digest file; do
         mv "$stage/runtime" "$runtime"
     fi
     target=${file%.tar.gz}
-    if [[ $target == claude ]]; then target=claude/node_modules; fi
+    if [[ $target == claude ]]; then
+        # Node resolves transitive imports from the physical node_modules.
+        target=claude/node_modules
+        runtime+=/node_modules
+    fi
     ln -sfn "$runtime" "$stage/providers/$target"
 done < "$stage/providers.sha256"
 if grep -q '^PROJECTS_ORIGIN=https:' "$stage/site.env"; then
