@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { button, journeys, phone, shot } from "../../journeys/browser.ts";
-import { fakeProject } from "../../journeys/fake.ts";
+import { Failure, fakeProject } from "../../journeys/fake.ts";
 import type { EditProject } from "../api/generated.ts";
 
 const { fake, paired } = journeys();
@@ -66,16 +66,36 @@ test("deletion checks the exact name, refreshes on failure and selects the next 
   await dialog.getByRole("textbox").fill("Orbit");
   first.name = "Design";
   first.member_count = 1;
-  await confirm.click(); // Missing handler → 404; the list must be read again.
+  server.routes.set("DELETE /v1/projects/pr-orbit", () => { throw new Failure("invalid"); });
+  await confirm.click(); // The list must be read again.
   await dialog.getByRole("alert").waitFor();
   await dialog.getByText("Design", { exact: true }).waitFor();
   await dialog.getByText(/Manager and 1 member\./).waitFor();
   assert.ok(await confirm.isDisabled());
+  const reason = "A template build is still running. Wait for it to finish and try again.";
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  server.routes.set("DELETE /v1/projects/pr-orbit", async () => {
+    await held;
+    throw Object.assign(new Failure("conflict"), { message: reason });
+  });
+  await dialog.getByRole("textbox").fill("Design");
+  await confirm.click();
+  try {
+    await dialog.getByText("Deleting…").waitFor();
+    assert.ok(await button(p, "Cancel").isDisabled());
+    assert.ok(!(await dialog.getByRole("textbox").isEditable()));
+    await shot(p, "deleting");
+  } finally {
+    release();
+  }
+  await dialog.getByText(reason, { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("textbox").inputValue(), "Design");
+  await shot(p, "delete-retry");
   server.routes.set("DELETE /v1/projects/pr-orbit", ({ body }) => {
     assert.deepEqual(body, { name: "Design" });
     server.projects.shift();
   });
-  await dialog.getByRole("textbox").fill("Design");
   await confirm.click();
   await p.waitForURL(server.origin + "/");
   await button(p, "Project, Studio").waitFor();

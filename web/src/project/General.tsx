@@ -56,7 +56,10 @@ function DeleteProject({ project, last, settled }: GeneralProps & {
     setProblem("");
     try {
       await settled();
-      await call("DELETE /v1/projects/{project}", { params: { project: project.id }, body: { name } });
+      // Core can spend 30 seconds stopping work before the project is deleted.
+      await call("DELETE /v1/projects/{project}", {
+        params: { project: project.id }, body: { name }, timeout: 45_000,
+      });
       // Chat also watches this list to drop its drafts.
       live.edit(projectList, (list) => list?.filter((p) => p.id !== project.id));
       rememberProject(live.snapshot(projectList).value?.[0]?.id ?? "");
@@ -137,7 +140,7 @@ function DeleteProject({ project, last, settled }: GeneralProps & {
                   disabled={name !== project.name}
                   busy={busy}
                 >
-                  Delete project
+                  <span aria-live="polite">{busy ? "Deleting…" : "Delete project"}</span>
                 </Button>
               </footer>
             </form>
