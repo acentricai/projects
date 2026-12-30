@@ -94,9 +94,7 @@ func freeAddress(t *testing.T) string {
 	return ln.Addr().String()
 }
 
-// TestSmoke is the one system test that every pull request with Go changes runs.
-// It is to become: send a message, run a command, get the reply.
-func TestSmoke(t *testing.T) {
+func TestPrograms(t *testing.T) {
 	dir, err := os.MkdirTemp("", "smoke")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })

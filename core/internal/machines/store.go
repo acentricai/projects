@@ -1,0 +1,200 @@
+package machines
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/hosts"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
+)
+
+type State string
+
+const (
+	Reserved     State = "reserved"
+	Provisioning State = "provisioning"
+	SettingUp    State = "setting_up"
+	Attached     State = "attached"
+	Removing     State = "removing"
+)
+
+// Spec selects an enrolled Host or, with Host empty, a new Boat sandbox.
+// Local and SSH installs enroll via hosts before reaching this point.
+type Spec struct {
+	Host           id.Host
+	Project        id.Project
+	Size           string
+	SetupScript    string
+	SetupTimeoutMS int64
+}
+
+type SetupStatus struct {
+	Attempt  int
+	State    string
+	Command  id.Command
+	Reason   string
+	ExitCode *int
+}
+
+type Status struct {
+	ID                          id.Machine
+	Host                        id.Host
+	Project                     id.Project
+	State                       State
+	Problem                     string
+	Created                     time.Time
+	Size, Version, Environment  string
+	Setup                       SetupStatus
+	Active                      int
+	PowerProblem, Online, Ready bool
+	Networked                   bool
+}
+
+// The endpoint, token and setup inputs must never enter Status.
+type record struct {
+	Status
+	generation                        int64
+	token, snapshot, script, setupKey string
+	timeoutMS, started                int64
+	preexisting                       bool
+	holds                             int
+}
+
+// Reserve snapshots the setup and options. No network or provider work.
+func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
+	if err := validateSetup(q.SetupScript, q.SetupTimeoutMS); err != nil {
+		return "", err
+	}
+	var token string
+	if q.Host != "" {
+		if q.Size != "" {
+			return "", problem.Invalid.Errorf("choose a Host or a sandbox")
+		}
+		ok, err := hosts.Registered(tx, q.Host)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", problem.NotFound.Errorf("no such Host")
+		}
+	} else {
+		if !boat.ValidSize(q.Size) {
+			return "", problem.Invalid.Errorf("unknown sandbox size")
+		}
+		q.Size = cmp.Or(q.Size, "small")
+		token = rand.Text()
+	}
+	m := id.New[id.Machine]()
+	var hostname string
+	if q.Project != "" {
+		hostname = newHostname()
+	}
+	r, err := tx.Exec(`INSERT INTO machines(id,host,state,project,network,hostname,token,size,preexisting,script,timeout_ms)
+ VALUES(?,nullif(?,''),'reserved',?,?,nullif(?,''),nullif(?,''),?,?,?,?) ON CONFLICT DO NOTHING`, m, q.Host, q.Project, q.Project, hostname, token, q.Size, q.Host != "", q.SetupScript, q.SetupTimeoutMS)
+	if err != nil {
+		return "", err
+	}
+	if n, _ := r.RowsAffected(); n != 1 {
+		return "", problem.Conflict.Errorf("Machine binding already in use")
+	}
+	return m, s.log.Touch(tx, events.Machine, string(m))
+}
+
+func load(tx *store.Tx, m id.Machine) (record, error) {
+	r := record{Status: Status{ID: m}}
+	var created int64
+	err := tx.QueryRow(`SELECT coalesce(host,''),state,problem,project,created,size,version,coalesce(environment,''),generation,coalesce(token,''),snapshot,script,timeout_ms,started,preexisting,command_holds,
+ attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,network!='' FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.Networked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return record{}, problem.NotFound.Errorf("no such Machine")
+	}
+	r.Created = time.Unix(created, 0).UTC()
+	return r, err
+}
+
+// Only the lifecycle worker saves a record. Network edits, assignments,
+// command IDs and power holds have independent writers and are never replaced.
+func (s *Service) save(tx *store.Tx, r record) error {
+	result, err := tx.Exec(`UPDATE machines SET host=nullif(?,''),state=?,problem=?,version=?,environment=nullif(?,''),snapshot=?,script=?,started=?,preexisting=?,
+ setup_state=?,reason=?,exit_code=? WHERE id=? AND generation=?`, r.Host, r.State, r.Problem, r.Version, r.Environment, r.snapshot, r.script, r.started, r.preexisting, r.Setup.State, r.Setup.Reason, r.Setup.ExitCode, r.ID, r.generation)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n != 1 {
+		return problem.Conflict.Errorf("stale Machine operation")
+	}
+	return s.log.Touch(tx, events.Machine, string(r.ID))
+}
+
+func (s *Service) read(ctx context.Context, m id.Machine) (r record, err error) {
+	err = s.db.Read(ctx, func(tx *store.Tx) error { var err error; r, err = load(tx, m); return err })
+	return r, err
+}
+
+// Status never wakes a sandbox or performs a remote inspection.
+func (s *Service) Status(ctx context.Context, m id.Machine) (Status, error) {
+	r, err := s.read(ctx, m)
+	if err != nil {
+		return Status{}, err
+	}
+	st := r.Status
+	s.mu.Lock()
+	st.Active = s.leases[m]
+	st.PowerProblem = s.powerProblems[m]
+	s.mu.Unlock()
+	if r.token == "" {
+		st.Active += r.holds
+	}
+	if st.Host != "" {
+		if machine, err := s.hosts.Machine(st.Host); err == nil {
+			st.Online = machine.Info().Online
+			_, ready := s.hosts.Ready(st.Host)
+			st.Ready = st.State == Attached && st.Online && ready
+		} else if st.State == Attached {
+			st.Problem = "registration"
+		}
+	}
+	return st, nil
+}
+
+func (s *Service) List(ctx context.Context) ([]Status, error) {
+	var ids []id.Machine
+	err := s.db.Read(ctx, func(tx *store.Tx) error {
+		rows, err := tx.Query(`SELECT id FROM machines ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var m id.Machine
+			if err := rows.Scan(&m); err != nil {
+				return err
+			}
+			ids = append(ids, m)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []Status
+	for _, m := range ids {
+		st, err := s.Status(ctx, m)
+		if errors.Is(err, problem.NotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, nil
+}

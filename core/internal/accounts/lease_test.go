@@ -437,3 +437,22 @@ func TestReconciliationComparesReasoning(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsApplyCompaction(t *testing.T) {
+	s, p, _, c, g := scriptedAccount(t)
+	other := provider.CompactionSettings{ClaudeAutoCompactWindow: 150_000}
+	old, err := p.CreateSession(t.Context(), provider.SessionConfig{ID: "old", Model: c.Model, Compaction: other})
+	check(t, err)
+	check(t, s.WithSelection(t.Context(), owner, c, g, func(ctx context.Context, l Sessions) error {
+		_, err := l.Open(ctx, "old")
+		check(t, err)
+		created, err := l.Create(ctx, provider.SessionConfig{ID: "new", Compaction: other})
+		check(t, err)
+		for _, session := range []provider.Session{old, created} {
+			if x, err := session.Config(ctx); err != nil || x.Compaction != (provider.CompactionSettings{}) {
+				t.Error("a session does not follow the policy of its account", x.ID, x.Compaction, err)
+			}
+		}
+		return nil
+	}))
+}

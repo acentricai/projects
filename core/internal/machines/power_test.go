@@ -1,0 +1,178 @@
+package machines
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
+	rm "github.com/acentricai/projects/internal/link"
+)
+
+type controlledPower struct {
+	provider
+	calls  chan bool
+	finish chan error
+}
+
+func (*controlledPower) Inspect(context.Context, string, string) (boat.PowerStatus, error) {
+	return boat.PowerStatus{State: "awake"}, nil
+}
+
+func (p *controlledPower) Maintain(ctx context.Context, env, token string, active bool, idle int) error {
+	if env != "bx_owned" || token == "" || idle != 900 {
+		return rm.ErrInvalid
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case p.calls <- active:
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case err := <-p.finish:
+		return err
+	}
+}
+
+func (p *controlledPower) expect(t *testing.T, active bool) {
+	t.Helper()
+	select {
+	case a := <-p.calls:
+		if a != active {
+			t.Fatalf("got active=%v, wanted %v", a, active)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no power transition")
+	}
+}
+
+func TestMachinePowerHolds(t *testing.T) {
+	p := &controlledPower{calls: make(chan bool, 2), finish: make(chan error, 1)}
+	db := storetest.Open(t, events.Schema, Schema)
+	s := New(db, events.New(), nil)
+	s.boat = p
+	s.renewAfter = 25 * time.Millisecond
+	check(t, s.Start(t.Context(), Handlers{}))
+	defer s.Close()
+	var id id.Machine
+	check(t, db.Write(t.Context(), func(tx *store.Tx) error { var err error; id, err = s.Reserve(tx, Spec{}); return err }))
+	r, err := s.read(t.Context(), id)
+	check(t, err)
+	hold := func() func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.holdLocked(id, r.token, "bx_owned")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	first, second := hold(), hold()
+	p.expect(t, true)
+	if err := db.Write(ctx, func(tx *store.Tx) error { return s.Remove(tx, id) }); !errors.Is(err, problem.Conflict) {
+		t.Fatal("removed active Machine")
+	}
+	// A canceled caller must not cancel another caller's wake.
+	impatient, stop := context.WithCancel(ctx)
+	stop()
+	if err := s.waitForPower(impatient, id); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	first()
+	first()
+	p.finish <- nil
+	check(t, s.waitForPower(ctx, id))
+	p.expect(t, true) // renewal while the second hold remains
+	second()
+	p.finish <- nil
+	p.expect(t, false)
+	// New work arrives during the idle call, so it must wait for
+	// the next active call before it can start.
+	third := hold()
+	s.mu.RLock()
+	ready := s.cycles[id].ready
+	s.mu.RUnlock()
+	select {
+	case <-ready:
+		t.Fatal("stale wake admitted new work")
+	case <-p.calls:
+		t.Fatal("concurrent idle and wake")
+	case <-time.After(15 * time.Millisecond):
+	}
+	p.finish <- nil
+	p.expect(t, true)
+	p.finish <- nil
+	check(t, s.waitForPower(ctx, id))
+	third()
+	p.expect(t, false)
+	p.finish <- nil
+	for {
+		s.mu.RLock()
+		idle := s.leases[id] == 0 && s.cycles[id] == nil
+		s.mu.RUnlock()
+		if idle {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("idle member did not exit")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	last := hold()
+	p.expect(t, true)
+	p.finish <- rm.ErrUnavailable
+	if err := s.waitForPower(ctx, id); !errors.Is(err, rm.ErrUnavailable) {
+		t.Fatal("dispatched through failed wake")
+	}
+	st, err := s.Status(ctx, id)
+	check(t, err)
+	if !st.PowerProblem || st.Active != 1 {
+		t.Fatal("missing power diagnostics")
+	}
+	p.expect(t, true)
+	p.finish <- nil
+	p.expect(t, true)
+	st, err = s.Status(ctx, id)
+	check(t, err)
+	if st.PowerProblem {
+		t.Fatal("renewal error did not clear")
+	}
+	s.Close()
+	last()
+	select {
+	case <-p.calls:
+		t.Fatal("shutdown reset the timer on running work")
+	default:
+	}
+}
+
+func TestRestorePowerBeforeReconciliation(t *testing.T) {
+	db := storetest.Open(t, events.Schema, Schema)
+	ctx := t.Context()
+	p := &controlledPower{calls: make(chan bool, 2), finish: make(chan error, 1)}
+	s := New(db, events.New(), nil)
+	s.boat = p
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,command_holds) VALUES('m','h','token','bx_owned',2)`)
+		return err
+	}))
+	check(t, s.Start(ctx, Handlers{}))
+	defer s.Close()
+	p.expect(t, true)
+	p.finish <- nil
+	check(t, s.waitForPower(ctx, "m"))
+	release := func(tx *store.Tx) error { return s.ReleaseCommand(tx, "m") }
+	check(t, db.Write(ctx, release))
+	if !s.busy("m") {
+		t.Fatal("first completion released both leases")
+	}
+	check(t, db.Write(ctx, release))
+	p.expect(t, false)
+	p.finish <- nil
+}
