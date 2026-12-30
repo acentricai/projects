@@ -22,6 +22,9 @@ import (
 
 func Projects(db *store.DB, log *events.Log, ac *accounts.Service, ms *machines.Service, group *team.Service) Handlers {
 	return Handlers{
+		"PATCH /v1/projects/{project}":          editProject(db, group),
+		"GET /v1/projects/{project}/machines":   machineDefaults(db),
+		"PATCH /v1/projects/{project}/machines": editMachineDefaults(db, group),
 		"GET /v1/projects": func(w http.ResponseWriter, r *http.Request) {
 			var list []api.Project
 			var head int64

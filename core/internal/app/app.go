@@ -126,6 +126,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterProjects(registry, callers, group); err != nil {
+		return err
+	}
 	catalog := resources.New(db, log, func(tx *store.Tx, p id.Project) (bool, error) {
 		m, _, err := team.ManagerMachine(tx, p)
 		if err != nil {
