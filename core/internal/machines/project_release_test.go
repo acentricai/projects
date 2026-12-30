@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
@@ -58,5 +59,84 @@ func TestRemoveProjectSandbox(t *testing.T) {
 	stale := Lease{id: "sandbox", generation: r.generation - 1}
 	if err := db.Write(ctx, stale.HoldCommand); !errors.Is(err, problem.Conflict) {
 		t.Fatal("stale lease started a command", err)
+	}
+}
+
+// A lost allocation response still leases the snapshot. Project deletion
+// can commit both cleanup intents, but Boat must not lose the snapshot until
+// every allocation is accounted for, even on a restart between the two.
+func TestRemoveProjectWithLeasedTemplate(t *testing.T) {
+	dir := storetest.Dir(t)
+	ctx := t.Context()
+	b := new(templateProvider)
+	open := func() *Service {
+		db, err := store.Open(ctx, dir, events.Schema, Schema)
+		check(t, err)
+		s := templateService(db, b)
+		s.life = ctx
+		s.handlers.Installer = &sandbox{t: t}
+		s.handlers.Template = activeTemplate
+		return s
+	}
+	s := open()
+	v := editDraft(t, s, 1, "update", "echo draft", "edit", nil)
+	editDraft(t, s, v.Revision, "build", "", "build", nil)
+	check(t, s.runTemplate(ctx, sampleProject))
+	name := b.snap.Name
+	var m id.Machine
+	check(t, s.db.Write(ctx, func(tx *store.Tx) (err error) {
+		m, err = s.Reserve(tx, Spec{Project: sampleProject})
+		if err != nil {
+			return err
+		}
+		return s.Provision(tx, m)
+	}))
+	from := make(chan string, 1)
+	s.boat = watchAllocation{b, from}
+	s.resume(m) // fails after persisting the allocation attempt
+	r, err := s.read(ctx, m)
+	check(t, err)
+	if name == "" || r.snapshot != name || r.Problem != "allocation" || len(from) == 0 || <-from != name {
+		t.Fatal("allocation did not retain the lease")
+	}
+	if err := s.db.Write(ctx, func(tx *store.Tx) error { return s.DeleteTemplate(tx, sampleProject) }); !errors.Is(err, problem.Conflict) {
+		t.Fatal("clearing allowed before retirement", err)
+	}
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		if err := s.RemoveSandbox(tx, m, sampleProject); err != nil {
+			return err
+		}
+		return s.DeleteTemplate(tx, sampleProject)
+	}))
+	blocked := func() {
+		t.Helper()
+		if err := s.runTemplate(ctx, sampleProject); !errors.Is(err, problem.Conflict) || b.snap.Name != name {
+			t.Fatalf("cleared a leased snapshot: %v", err)
+		}
+	}
+	b.failCleanup = true
+	s.resume(m)
+	blocked()
+	b.failCleanup = false
+	// Kill this Core after Boat answers, before the Machine checkpoint.
+	at, release := faulttest.Block(t, "machines/remove/after-delete")
+	defer release()
+	done := make(chan struct{})
+	go func() { defer close(done); s.resume(m) }()
+	select {
+	case <-at:
+	case <-done:
+		t.Fatal("missing remote cleanup")
+	}
+	check(t, s.db.Close())
+	release()
+	<-done
+	s = open()
+	defer s.db.Close()
+	blocked()
+	s.resume(m)
+	check(t, s.runTemplate(ctx, sampleProject))
+	if b.snap.Name != "" {
+		t.Fatal("cleanup never released the template")
 	}
 }

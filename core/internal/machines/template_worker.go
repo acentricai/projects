@@ -78,7 +78,15 @@ func (s *Service) checkpointTemplate(ctx context.Context, p id.Project, t *templ
 
 func (s *Service) runTemplate(ctx context.Context, p id.Project) error {
 	var t templateRecord
-	err := s.db.Read(ctx, func(tx *store.Tx) error { var err error; t, err = loadTemplate(tx, p); return err })
+	err := s.db.Read(ctx, func(tx *store.Tx) (err error) {
+		t, err = loadTemplate(tx, p)
+		if err != nil || t.State != "clearing" {
+			return err
+		}
+		// Clearing prevents new leases. An allocation whose outcome was
+		// lost keeps the old lease until cleanup confirms its Machine gone.
+		return checkTemplateLease(tx, p, false)
+	})
 	if err != nil || !t.Busy {
 		return err
 	}

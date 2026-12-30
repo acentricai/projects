@@ -70,9 +70,10 @@ func (s Members) deleteStep(tx *store.Tx, key id.Project, name string) (bool, er
 	var changed bool
 	var agents []id.Agent
 	for _, member := range all {
-		agents = append(agents, member.Agents()...)
+		group := member.Agents()
+		agents = append(agents, group...)
 		if !member.Archived {
-			if err := s.archive(tx, member.Subject, member.Agents()); err != nil {
+			if err := s.archive(tx, member.Subject, group); err != nil {
 				return false, err
 			}
 			changed = true
@@ -104,9 +105,6 @@ func (s Members) retireProject(tx *store.Tx, p team.Project, all []team.Family) 
 	if err != nil {
 		return err
 	}
-	if err := s.Machines.DeleteTemplate(tx, p.ID); err != nil {
-		return err
-	}
 	if borrowed {
 		err = s.Machines.Unassign(tx, p.Machine, p.ID)
 		if errors.Is(err, problem.Busy) {
@@ -116,6 +114,9 @@ func (s Members) retireProject(tx *store.Tx, p team.Project, all []team.Family) 
 		err = s.Machines.RemoveSandbox(tx, p.Machine, p.ID)
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.Machines.DeleteTemplate(tx, p.ID); err != nil {
 		return err
 	}
 	if err := network.Release(tx, p.Machine); err != nil {
