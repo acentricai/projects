@@ -1,0 +1,12 @@
+/* Boat's own colors: white on dark and its blue on light. */
+.boat-mark {
+  flex: none;
+  color: #fefefe;
+}
+:root[data-theme="light"] .boat-mark {
+  color: #263fa9;
+}
+/* Hides a key without offering to save it as a password. */
+.secret-input:not(:placeholder-shown) {
+  -webkit-text-security: disc;
+}

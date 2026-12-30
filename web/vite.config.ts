@@ -6,5 +6,5 @@ const gateway = "http://127.0.0.1:8788";
 
 export default defineConfig({
   plugins: [react()],
-  server: { host: "127.0.0.1", port: 5191, strictPort: true, proxy: { "/v1": gateway } },
+  server: { host: "127.0.0.1", port: 5191, strictPort: true, proxy: { "/api": gateway, "/v1": gateway } },
 });

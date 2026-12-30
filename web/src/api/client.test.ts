@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { call, CallError } from "./client.ts";
+import { call, CallError, explain, onSignedOut, request } from "./client.ts";
 
 const real = globalThis.fetch;
 afterEach(() => {
@@ -36,5 +36,45 @@ test("throws the error of Core", async () => {
   answer(409, `{"code":"conflict","message":"already used"}`);
   await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "conflict" && e.message === "already used");
   answer(502, "bad gateway");
-  await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "internal");
+  await assert.rejects(call("GET /v1/status", {}), (e) => e instanceof CallError && e.code === "unreachable");
+});
+
+test("sends the cookie to this origin only and follows no redirect", async () => {
+  const seen = answer(200, "{}");
+  await call("GET /v1/status", {});
+  assert.equal(seen[0]?.init.credentials, "same-origin");
+  assert.equal(seen[0]?.init.redirect, "error");
+});
+
+test("gives up after the deadline, and tells that from a cancelled call", async () => {
+  globalThis.fetch = (_, init) =>
+    new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason)));
+  // The deadline alone does not keep Node running.
+  const alive = setInterval(() => {}, 1000);
+  try {
+    await assert.rejects(request("GET", "/x", { timeout: 5 }), (e) => e instanceof CallError && e.code === "timeout");
+    const cancel = new AbortController();
+    const cancelled = request("GET", "/x", { signal: cancel.signal });
+    cancel.abort();
+    await assert.rejects(cancelled, (e) => !(e instanceof CallError));
+  } finally {
+    clearInterval(alive);
+  }
+});
+
+test("announces that the browser was signed out", async () => {
+  answer(401, `{"code":"signed_out"}`);
+  let times = 0;
+  const forget = onSignedOut(() => times++);
+  await assert.rejects(call("GET /v1/status", {}), { message: "This device was signed out." });
+  forget();
+  await assert.rejects(call("GET /v1/status", {}));
+  assert.equal(times, 1);
+});
+
+test("lets a screen use its own words", () => {
+  const conflict = new CallError("conflict", "already used");
+  assert.equal(explain(conflict), "already used");
+  assert.equal(explain(conflict, { conflict: "This name is taken." }), "This name is taken.");
+  assert.equal(explain(new TypeError("x")), "Can’t reach your core. Try again.");
 });

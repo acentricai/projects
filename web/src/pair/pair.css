@@ -1,0 +1,41 @@
+.welcome-form:has(> .pairing-key) {
+  position: relative;
+}
+.welcome-form > .pairing-key:not(:placeholder-shown) {
+  padding-right: 46px;
+}
+.welcome-form > .ade-btn.key-visibility {
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 40px;
+  margin: 0;
+}
+@media (width < 768px) {
+  .welcome-form > .pairing-key {
+    font-size: 16px;
+  }
+}
+.device-name {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  margin-top: 20px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.device-name input {
+  /* As wide as the name, so it reads as part of the sentence. */
+  field-sizing: content;
+  min-width: 24px;
+  max-width: 260px;
+  outline: none;
+  color: var(--secondary);
+  text-decoration: underline var(--ring) 1px;
+  text-underline-offset: 0.25em;
+  transition: color var(--ui);
+}
+.device-name input:is(:hover, :focus) {
+  color: var(--ink);
+}

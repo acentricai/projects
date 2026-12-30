@@ -1,0 +1,140 @@
+import { CallError } from "./client.ts";
+
+/** Something that may be different now. An empty id means any object of the kind. */
+export type Signal<Kind extends string = string> = { kind: Kind; id: string };
+
+/** Something shown on screen and how to read it. The same key means the same data. */
+export type Query<T> = {
+  key: string;
+  load: (signal: AbortSignal) => Promise<T>;
+  /** Whether a signal can make what was read out of date. */
+  changedBy: (signal: Signal) => boolean;
+};
+
+/** An error with a value means that the value may be old. */
+export type Snapshot<T> = { value?: T; error?: CallError };
+
+type Entry = {
+  query: Query<unknown>;
+  snapshot: Snapshot<unknown>;
+  listeners: Set<() => void>;
+  stale: boolean;
+  reading: boolean;
+  edits: number;
+  retry?: ReturnType<typeof setTimeout>;
+};
+
+const retryAfter = 3000;
+const refreshEvery = 60_000;
+/** Trying again soon does not help against these. */
+const lasting = new Set<string>(["not_found", "denied", "invalid", "signed_out"]);
+
+/**
+ * Keeps what is on screen equal to what Core has. Nothing here relies on one
+ * signal arriving: a signal only makes a read happen sooner. Everything on
+ * screen is also read again when a stream connects, when the page comes back
+ * into view, and every minute.
+ */
+export class Live {
+  #entries = new Map<string, Entry>();
+  #closing = new AbortController();
+  #visible: () => boolean;
+  #timer: ReturnType<typeof setInterval>;
+
+  constructor(visible: () => boolean = () => true) {
+    this.#visible = visible;
+    this.#timer = setInterval(() => this.refreshAll(), refreshEvery);
+  }
+
+  snapshot<T>(query: Query<T>): Snapshot<T> {
+    return this.#entry(query).snapshot as Snapshot<T>;
+  }
+
+  /** Keeps the query up to date until the returned function is called. */
+  subscribe<T>(query: Query<T>, listener: () => void) {
+    const entry = this.#entry(query);
+    entry.query = query as Query<unknown>;
+    entry.listeners.add(listener);
+    if (entry.stale) this.#read(entry);
+    return () => {
+      entry.listeners.delete(listener);
+      if (entry.listeners.size) return;
+      clearTimeout(entry.retry);
+    };
+  }
+
+  /** Reads again, also if a read that began earlier is still running. */
+  refresh<T>(query: Query<T>) {
+    this.#invalidate(this.#entry(query));
+  }
+
+  /** Shows the result of a change at once. Reads that began earlier are ignored. */
+  edit<T>(query: Query<T>, change: (value: T | undefined) => T | undefined) {
+    const entry = this.#entry(query);
+    entry.edits++;
+    this.#show(entry, { value: change(entry.snapshot.value as T | undefined) });
+    this.#invalidate(entry);
+  }
+
+  signal(signal: Signal) {
+    for (const entry of this.#entries.values()) if (entry.query.changedBy(signal)) this.#invalidate(entry);
+  }
+
+  /** Reads everything on screen again. certain: something was missed, so a running read is not enough. */
+  refreshAll({ certain = false } = {}) {
+    for (const entry of this.#entries.values()) {
+      if (certain || !entry.reading) this.#invalidate(entry);
+    }
+  }
+
+  close() {
+    clearInterval(this.#timer);
+    for (const entry of this.#entries.values()) clearTimeout(entry.retry);
+    this.#closing.abort();
+  }
+
+  #entry<T>(query: Query<T>): Entry {
+    let entry = this.#entries.get(query.key);
+    if (!entry) {
+      entry = { query: query as Query<unknown>, snapshot: {}, listeners: new Set(), stale: true, reading: false, edits: 0 };
+      this.#entries.set(query.key, entry);
+    }
+    return entry;
+  }
+
+  #invalidate(entry: Entry) {
+    entry.stale = true;
+    this.#read(entry);
+  }
+
+  #show(entry: Entry, snapshot: Snapshot<unknown>) {
+    entry.snapshot = snapshot;
+    for (const listener of entry.listeners) listener();
+  }
+
+  // One read at a time per query. If something changes meanwhile, one more follows.
+  async #read(entry: Entry) {
+    if (entry.reading || !entry.listeners.size || !this.#visible() || this.#closing.signal.aborted) return;
+    clearTimeout(entry.retry);
+    entry.stale = false;
+    entry.reading = true;
+    const edits = entry.edits;
+    let next: Snapshot<unknown>;
+    let again = false;
+    try {
+      next = { value: await entry.query.load(this.#closing.signal) };
+    } catch (reason) {
+      const error = reason instanceof CallError ? reason : new CallError("internal", "This couldn’t be shown. Try again.");
+      // An object that is gone must not stay on screen.
+      next = error.code === "not_found" ? { error } : { value: entry.snapshot.value, error };
+      again = !lasting.has(error.code);
+    }
+    entry.reading = false;
+    if (this.#closing.signal.aborted) return;
+    if (edits === entry.edits) this.#show(entry, next);
+    if (entry.stale) return void this.#read(entry);
+    if (!again) return;
+    entry.stale = true;
+    if (entry.listeners.size) entry.retry = setTimeout(() => this.#read(entry), retryAfter);
+  }
+}

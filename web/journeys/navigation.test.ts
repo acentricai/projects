@@ -1,0 +1,196 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Page } from "playwright-core";
+import { button, heading, journeys, phone, shot } from "./browser.ts";
+import type { Fake } from "./fake.ts";
+
+const { fake: start, paired } = journeys();
+
+async function two() {
+  const fake = await start();
+  fake.projects = [
+    { id: "pr-one", name: "Default" },
+    { id: "pr-two", name: "Second" },
+  ];
+  return fake;
+}
+const at = (p: Page, fake: Fake, path: string) => p.waitForURL(fake.origin + path);
+
+async function closed(p: Page) {
+  await button(p, "Open sidebar").waitFor();
+  await p.locator("aside").waitFor({ state: "hidden" });
+  assert.equal(await button(p, "Open sidebar").getAttribute("aria-expanded"), "false");
+}
+
+test("moves between the Manager, settings and Create project", async () => {
+  const fake = await two();
+  const p = await paired(fake);
+  await button(p, "Project, Default").waitFor();
+  assert.equal(await button(p, "Manager").getAttribute("aria-current"), "page");
+  assert.deepEqual(await p.locator("aside button").allTextContents(), ["Default", "Manager", "Test User"]);
+  await shot(p, "home");
+
+  await button(p, "Close sidebar").click();
+  await closed(p);
+  await shot(p, "home-closed");
+  await button(p, "Open sidebar").click();
+  await button(p, "Project, Default").click();
+  await p.getByRole("menuitemradio", { name: "Default", checked: true }).waitFor();
+  assert.equal(await p.getByRole("menuitemradio").count(), 2);
+  assert.deepEqual(await p.getByRole("menuitem").allTextContents(), ["Project Settings", "New project"]);
+  await shot(p, "projects");
+
+  await p.getByRole("menuitem", { name: "Project Settings" }).click();
+  await at(p, fake, "/settings");
+  await heading(p, "Project settings");
+  assert.deepEqual(await p.locator("aside button").allTextContents(), [
+    "Default",
+    "Back to dashboard",
+    "General",
+    "Accounts & Models",
+    "Machines",
+    "Resources",
+    "Test User",
+  ]);
+  await shot(p, "settings");
+  for (const [name, path] of [
+    ["Accounts & Models", "/settings/accounts"],
+    ["Machines", "/settings/machines"],
+    ["Resources", "/settings/resources"],
+  ] as const) {
+    await button(p, name).click();
+    await at(p, fake, path);
+    await heading(p, name);
+    assert.equal(await button(p, name).getAttribute("aria-current"), "page");
+  }
+  await p.goBack();
+  await at(p, fake, "/settings/machines");
+  await heading(p, "Machines");
+  await p.reload();
+  await heading(p, "Machines");
+
+  await button(p, "Project, Default").click();
+  await p.getByRole("menuitem", { name: "New project" }).click();
+  await at(p, fake, "/new");
+  await heading(p, "Create project");
+  await button(p, "Cancel").click();
+  await at(p, fake, "/settings/machines");
+  await button(p, "Back to dashboard").click();
+  await at(p, fake, "/");
+});
+
+test("remembers the project, and the address of a member wins", async () => {
+  const fake = await two();
+  const p = await paired(fake);
+  await button(p, "Project, Default").click();
+  await p.getByRole("menuitemradio", { name: "Second" }).click();
+  await button(p, "Project, Second").waitFor();
+  await p.reload();
+  await button(p, "Project, Second").waitFor();
+
+  await p.goto(fake.origin + "/projects/pr-one/members/mb-a");
+  await button(p, "Project, Default").click();
+  await p.getByRole("menuitemradio", { name: "Second" }).click();
+  await at(p, fake, "/");
+  await button(p, "Project, Second").waitFor();
+
+  await p.goto(fake.origin + "/projects/pr-gone/members/mb-a");
+  await at(p, fake, "/");
+  await button(p, "Project, Second").waitFor();
+});
+
+test("shows changes from elsewhere, also when an event or the connection is lost", async () => {
+  const fake = await two();
+  const p = await paired(fake);
+  await button(p, "Project, Default").waitFor();
+  const rename = (name: string) => {
+    fake.projects[0]!.name = name;
+    fake.changed("project", "pr-one");
+  };
+  rename("Announced");
+  await button(p, "Project, Announced").waitFor();
+
+  fake.offline = true;
+  fake.cut();
+  rename("While away");
+  fake.offline = false;
+  await button(p, "Project, While away").waitFor();
+
+  fake.silent = true;
+  rename("Lost event");
+  await p.evaluate(() => dispatchEvent(new Event("focus")));
+  await button(p, "Project, Lost event").waitFor();
+
+  rename("Lost again");
+  await button(p, "Project, Lost event").click(); // Opening the picker reads the list.
+  await p.getByRole("menuitemradio", { name: "Lost again" }).waitFor();
+  await p.keyboard.press("Escape");
+
+  // The project on screen is deleted elsewhere.
+  fake.projects.shift();
+  fake.silent = false;
+  fake.changed("project", "pr-one");
+  await button(p, "Project, Second").waitFor();
+});
+
+test("offers a new project when there is none", async () => {
+  const fake = await start();
+  const p = await paired(fake);
+  await button(p, "New project").waitFor();
+  await shot(p, "no-projects");
+  fake.projects = [{ id: "pr-one", name: "Default" }];
+  fake.changed("project", "pr-one");
+  await button(p, "Project, Default").waitFor();
+});
+
+test("uses a drawer on a phone", async () => {
+  const fake = await two();
+  const p = await paired(fake, { viewport: phone });
+  await closed(p);
+  await shot(p, "phone");
+  await button(p, "Open sidebar").click();
+  await button(p, "Manager").waitFor();
+  await shot(p, "phone-drawer");
+  await p.keyboard.press("Escape");
+  await closed(p);
+  await button(p, "Open sidebar").click();
+  await p.locator(".sidebar-shade").click({ position: { x: 24, y: 160 } });
+  await closed(p);
+  await button(p, "Open sidebar").click();
+  await button(p, "Project, Default").click();
+  await p.keyboard.press("Escape");
+  await p.getByRole("menu").waitFor({ state: "hidden" });
+  await button(p, "Manager").waitFor(); // Escape closed the menu only.
+  await button(p, "Project, Default").click();
+  await p.getByRole("menuitem", { name: "Project Settings" }).click();
+  await closed(p);
+  await heading(p, "Project settings");
+  await p.setViewportSize({ width: 1000, height: 800 });
+  await button(p, "Close sidebar").waitFor();
+});
+
+test("returns the focus to the profile after the account settings", async () => {
+  const fake = await two();
+  const p = await paired(fake);
+  await button(p, "Profile, Test User").click();
+  assert.deepEqual(await p.getByRole("menuitem").allTextContents(), ["Settings", "Logout"]);
+  await p.getByRole("menuitem", { name: "Settings" }).click();
+  await p.getByRole("dialog", { name: "Account settings" }).waitFor();
+  await p.keyboard.press("Escape");
+  await p.getByRole("dialog").waitFor({ state: "hidden" });
+  assert.ok(await button(p, "Profile, Test User").evaluate((el) => el === document.activeElement));
+});
+
+test("follows the chosen theme", async () => {
+  const fake = await two();
+  const p = await paired(fake);
+  assert.equal(await p.locator("html").getAttribute("data-theme"), "dark");
+  await p.evaluate(() => localStorage.setItem("projects-theme", "system"));
+  await p.emulateMedia({ colorScheme: "light" });
+  await p.reload();
+  await p.locator('html[data-theme="light"]').waitFor();
+  await button(p, "Project, Default").waitFor();
+  await shot(p, "home-light");
+  await p.emulateMedia({ colorScheme: "dark" });
+  await p.locator('html[data-theme="dark"]').waitFor();
+});
