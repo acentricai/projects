@@ -16,12 +16,15 @@ import (
 func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool, error) {
 	sample := events.MachineSample{Machine: m}
 	var h id.Host
-	err := tx.QueryRow(`SELECT host,token IS NULL,problem FROM machines WHERE id=? AND state='attached'`, m).Scan(&h, &sample.Existing, &sample.Problem)
+	err := tx.QueryRow(`SELECT host,token IS NULL,problem,state='restarting',restart_issue FROM machines WHERE id=? AND state IN ('attached','restarting')`, m).Scan(&h, &sample.Existing, &sample.Problem, &sample.Restarting, &sample.RestartIssue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return events.MachineSample{}, false, nil
 	}
 	if err != nil {
 		return events.MachineSample{}, false, err
+	}
+	if sample.Restarting {
+		return sample, true, nil
 	}
 	s.mu.RLock()
 	sample.PowerProblem = s.powerProblems[m]
@@ -59,11 +62,17 @@ func (s *Service) Health(tx *store.Tx, m id.Machine) (Health, error) {
 		}
 		return Health{State: "starting"}, nil
 	}
+	if sample.Restarting {
+		return Health{State: "restarting", Reason: restartReason(sample.RestartIssue)}, nil
+	}
 	result := Health{State: "offline", Restartable: !sample.Existing}
 	if reason := explain(sample.Problem); reason != "" {
 		result.State, result.Reason = "not_answering", reason
 	} else if sample.Ready {
 		result.State = "ready"
+	}
+	if reason := restartReason(sample.RestartIssue); reason != "" {
+		result.Reason = reason
 	}
 	return result, nil
 }

@@ -51,6 +51,8 @@ type MachineSample struct {
 	Machine                       id.Machine
 	Existing, Ready, PowerProblem bool
 	Problem                       string
+	Restarting                    bool
+	RestartIssue                  string
 }
 
 // A managed Machine sleeping, or a setup failure, does not count as a
