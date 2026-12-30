@@ -6,6 +6,7 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 |---|---|
 | `npm run check`, `npm test` | Types and unit tests, part of `make check` |
 | `npm run journeys` | Browser tests against a fake Gateway and Core. They need Chrome, or its path in `CHROME_BIN`. `SCREENSHOTS=/tmp/shots` saves pictures. They run after every merge. |
+| `npm run system` | The first hour of a new user with the real Core, Gateway and Host, on Linux. Only provider sign-in, models, GitHub and Boat are stand-ins (`core-dev -stand-ins`). It needs Go and Chrome, takes about 20 seconds, and also runs after every merge. |
 | `npm run fake` and `npx vite` | The client without the Go programs. Open the pairing link that the first command prints. |
 
 ## Where code goes
@@ -28,6 +29,7 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 - A piece imports only `api/`, `data/`, `ui/`, `app/route.ts` and `app/selection.ts`. `start/` may also use `account/` (sign-in), `project/` (access to models) and `chat/` (model picker), because creating a project shows the same controls. `src/pieces.test.ts` checks this.
 - Styles that only one piece uses go into its own directory, with class names that say so.
 - Browser tests of a piece are `*.journey.ts` files in its directory. They add what they need from Core with `fake.routes`, in a file of its own beside `journeys/fake.ts`. `journeys/chat.ts` has members and models. `withAccounts` in `journeys/accounts.ts` adds accounts with their models, GitHub, Boat, own computers and the creation of projects. The devices and pairing keys of Gateway are in `journeys/fake.ts`. Other pieces can use all of them.
+- A `*.system.ts` file tests what a fake cannot show. `startReal` in `journeys/real.ts` starts the real programs with a script for the models. Prefer a journey, because it is faster.
 - The libraries of the old client are all in `package.json` already, such as xterm, cmdk and react-markdown.
 
 ## Showing data

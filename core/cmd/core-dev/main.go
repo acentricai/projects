@@ -1,11 +1,13 @@
 // Command core-dev is Core for development and system tests. It can stop itself
-// at a named crash point, and offers the scripted provider.
+// at a named crash point, offers the scripted provider, and can stand in for
+// everything outside, so that setup needs no real account.
 package main
 
 import (
 	"context"
 	"flag"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -23,14 +25,21 @@ func main() {
 	flag.StringVar(&c.HostReleases, "host-releases", "", "directory of verified Host releases")
 	stopAt := flag.String("stop-at", "", "kill Core when it reaches this crash point")
 	path := flag.String("script", "", "JSON scenes to play as the scripted provider")
+	standIns := flag.Bool("stand-ins", false, "start without accounts, and stand in for provider sign-in, GitHub and Boat")
 	flag.Parse()
+	var play script
 	if *path != "" {
-		script, err := readScript(*path)
-		if err != nil {
+		var err error
+		if play, err = readScript(*path); err != nil {
 			slog.Error("cannot read script", "error", err)
 			os.Exit(1)
 		}
-		c.OpenAccounts = script.open
+		c.OpenAccounts = play.open
+	}
+	if *standIns {
+		// GitHub and Boat use the default transport.
+		http.DefaultTransport = outside{}
+		c.OpenAccounts = play.openStandIns
 	}
 	faulttest.StopAt(*stopAt)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

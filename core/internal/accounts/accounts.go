@@ -50,7 +50,7 @@ type Service struct {
 	providers map[string]Factory
 	dir       string   // Holds a private directory for each account, with its native login and sessions.
 	homes     sync.Map // Those from Register, by account.
-	auth      map[string]authenticator
+	auth      map[string]Authenticator
 	life      context.Context
 	stop      context.CancelFunc
 	close     func()

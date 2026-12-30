@@ -19,21 +19,12 @@ import (
 	"github.com/acentricai/projects/core/internal/store"
 )
 
-type authenticator func(provider.Profile, provider.SignInFlow) (provider.Authenticator, error)
+// Authenticator opens the native sign-in of one profile.
+type Authenticator func(provider.Profile, provider.SignInFlow) (provider.Authenticator, error)
 
 // Open runs under Core's exclusive state lock. It starts no providers. An
 // empty providers directory argument uses the adapter's development defaults.
 func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers string) (*Service, error) {
-	dir, err := filepath.Abs(filepath.Join(state, "accounts"))
-	if err != nil || !private(state) {
-		return nil, errProfile
-	}
-	if err = os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, err
-	}
-	if !private(dir) {
-		return nil, errProfile
-	}
 	var opts claude.Options
 	var agy, codexCLI string
 	if providers != "" {
@@ -42,7 +33,7 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 		opts.SDKDir = filepath.Join(providers, "claude")
 		opts.NodePath = filepath.Join(providers, "node", "bin", "node")
 	}
-	s := New(db, log, map[string]Factory{
+	return OpenWith(ctx, db, log, state, map[string]Factory{
 		"codex": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 			return codex.New(ctx, codex.Options{Profile: p, BinaryPath: codexCLI})
 		},
@@ -54,9 +45,7 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 			o.Profile = p
 			return claude.New(ctx, o)
 		},
-	})
-	s.dir = dir
-	s.auth = map[string]authenticator{
+	}, map[string]Authenticator{
 		"codex": func(p provider.Profile, flow provider.SignInFlow) (provider.Authenticator, error) {
 			// The authenticator itself defers opening the CLI until the first
 			// request. Distinguish a missing installation from a failed login.
@@ -74,7 +63,24 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 			o.Profile = p
 			return claude.NewAuthenticator(o)
 		},
+	})
+}
+
+// OpenWith is Open with other providers and sign-ins. Besides Open, only
+// core-dev calls it, for stand-ins that need no real account.
+func OpenWith(ctx context.Context, db *store.DB, log *events.Log, state string, providers map[string]Factory, sign map[string]Authenticator) (*Service, error) {
+	dir, err := filepath.Abs(filepath.Join(state, "accounts"))
+	if err != nil || !private(state) {
+		return nil, errProfile
 	}
+	if err = os.Mkdir(dir, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	if !private(dir) {
+		return nil, errProfile
+	}
+	s := New(db, log, providers)
+	s.dir, s.auth = dir, sign
 	if err := s.recoverProfiles(ctx); err != nil {
 		s.Close()
 		return nil, err
