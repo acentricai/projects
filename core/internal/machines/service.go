@@ -26,6 +26,10 @@ type Hosts interface {
 }
 
 type provider interface {
+	RunBuild(context.Context, string, string, string, map[string]string, func(string) error) error
+	SaveSnapshot(context.Context, string, string, string) error
+	Snapshot(context.Context, string) (boat.SavedSnapshot, error)
+	DeleteSnapshot(context.Context, string) error
 	Verify(context.Context, string) (string, error)
 	SetKey(string)
 	Allocate(context.Context, string, boat.Options, time.Time) (string, error)
@@ -47,6 +51,7 @@ type Service struct {
 	workers       sync.WaitGroup
 	handlers      Handlers
 	wake          chan struct{}
+	templateWake  chan struct{}
 	renewAfter    time.Duration
 	cycles        map[id.Machine]*cycle
 	powerProblems map[id.Machine]bool
@@ -60,7 +65,7 @@ func New(db *store.DB, log *events.Log, hosts Hosts) *Service {
 	return &Service{
 		db: db, log: log, hosts: hosts, boat: boat.New(""),
 		leases: make(map[id.Machine]int), cycles: make(map[id.Machine]*cycle),
-		powerProblems: make(map[id.Machine]bool), renewAfter: 30 * time.Second, wake: make(chan struct{}, 1),
+		powerProblems: make(map[id.Machine]bool), renewAfter: 30 * time.Second, wake: make(chan struct{}, 1), templateWake: make(chan struct{}, 1),
 	}
 }
 
