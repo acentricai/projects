@@ -10,13 +10,6 @@ import (
 // can use them. Whoever adds a handler removes the line here. Core does not start
 // with both. The list must be empty before the first real installation.
 var planned = []string{
-	"GET /v1/hosts/{host}",
-	"POST /v1/hosts/{host}/refresh",
-	"GET /v1/personal-machines",
-	"DELETE /v1/personal-machines/{machine}",
-	"GET /v1/machine-links",
-	"POST /v1/machine-links",
-	"DELETE /v1/machine-links/{link}",
 	"GET /v1/boat",
 	"PUT /v1/boat",
 	"GET /v1/machines",

@@ -20,13 +20,15 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/tools"
+	"github.com/acentricai/projects/core/internal/workflows"
 )
 
 // Config is what differs between installations.
 type Config struct {
-	Inbound string // Optional loopback IP:port behind Caddy.
-	State   string // Private directory with the database and operator.sock.
-	Client  string // Path of client.sock. Its directory decides who can reach it.
+	MachineOrigin, HostReleases string
+	Inbound                     string // Optional loopback IP:port behind Caddy.
+	State                       string // Private directory with the database and operator.sock.
+	Client                      string // Path of client.sock. Its directory decides who can reach it.
 }
 
 // Run starts Core and returns after ctx ends and everything has stopped.
@@ -47,12 +49,21 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 
 	ms := machines.New(db, log, links)
+	if c.MachineOrigin != "" && (c.Inbound == "" || c.HostReleases == "") {
+		return errors.New("machine origin requires inbound and Host releases")
+	}
+	invitations, err := hosts.NewLinks(links, c.MachineOrigin, c.HostReleases)
+	if err != nil {
+		return err
+	}
+	personal := workflows.Personal{DB: db, Hosts: links, Machines: ms, Links: invitations}
 	jobs := commands.New(db, ms)
 	registry := tools.New()
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
-		handlers.Clients(),
+		handlers.Clients(invitations.DropClient),
+		handlers.Personal(personal),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.Commands(jobs),
@@ -96,7 +107,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		func() error { return server.Serve(ctx, client, operator) },
 	}
 	if inbound != nil {
-		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, links) })
+		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal) })
 	}
 	return runTogether(cancel, workers)
 }

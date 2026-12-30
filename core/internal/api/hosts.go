@@ -12,6 +12,7 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/workflows"
 )
 
 func Hosts(s *hosts.Service) Handlers {
@@ -43,6 +44,22 @@ func Hosts(s *hosts.Service) Handlers {
 			}
 			reply(w, r, list, nil)
 		},
+		"GET /v1/hosts/{host}": func(w http.ResponseWriter, r *http.Request) {
+			h, err := id.Parse[id.Host](r.PathValue("host"))
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			st, err := s.Status(h)
+			reply(w, r, api.HostStatus(st), err)
+		},
+		"POST /v1/hosts/{host}/refresh": func(w http.ResponseWriter, r *http.Request) {
+			h, err := id.Parse[id.Host](r.PathValue("host"))
+			if err == nil {
+				err = s.Refresh(h)
+			}
+			reply(w, r, nil, err)
+		},
 		"POST /v1/hosts/{host}/probe": func(w http.ResponseWriter, r *http.Request) {
 			host, err := id.Parse[id.Host](r.PathValue("host"))
 			if err == nil {
@@ -62,8 +79,9 @@ func Hosts(s *hosts.Service) Handlers {
 
 // ServeInbound is separate from the owner sockets. Every inbound handler
 // must authenticate its own caller.
-func ServeInbound(ctx context.Context, ln net.Listener, s *hosts.Service) error {
+func ServeInbound(ctx context.Context, ln net.Listener, p workflows.Personal) error {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /machine/connect", s.ReverseWebSocket)
+	mux.HandleFunc("GET /machine/connect", p.Hosts.ReverseWebSocket)
+	installerRoutes(mux, p)
 	return serve(ctx, ln, mux)
 }
