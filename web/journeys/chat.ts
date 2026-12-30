@@ -1,7 +1,7 @@
 // Members, conversations and models, as Core answers. Every member replies to
 // every message, unless a test takes over with `auto = false`.
 import { randomUUID } from "node:crypto";
-import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, SendMessage, Stop } from "../src/api/generated.ts";
+import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, RestartMachine, RetrySetup, SendMessage, Stop } from "../src/api/generated.ts";
 import { Failure, Raw, type Call, type Fake } from "./fake.ts";
 
 const astra: Choice = { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" };
@@ -55,6 +55,14 @@ export function fakeChat(fake: Fake) {
     sent: [] as { key?: string; body: SendMessage | CreateMember }[],
     reads: [] as { member: string; number: number }[],
     uploads: 0,
+    /** The keys of the restarts that people asked for. */
+    restarts: [] as string[],
+    /** The retries of a failed setup, one for each key. */
+    retries: new Map<string, { member: string; body: unknown }>(),
+    /** Whether a setup script ran, or the failure came before it. */
+    scriptRan: true,
+    /** A retry fails before anybody sees that it runs. */
+    failsAgain: false,
 
     manager: (project = fake.projects[0]!.id) => list(project)[0]!,
     add(project: string, name: string, more: Partial<Member> = {}) {
@@ -131,6 +139,16 @@ export function fakeChat(fake: Fake) {
     return message;
   }
 
+  function retry(member: Member, { key, body }: Call) {
+    if (!key || ((body as RetrySetup).use_project_setup && !chat.scriptRan)) throw new Failure("invalid");
+    const before = chat.retries.get(key);
+    if (before && JSON.stringify(before.body) !== JSON.stringify(body)) throw new Failure("conflict");
+    if (before) return member.machine;
+    chat.retries.set(key, { member: member.id, body });
+    chat.set(member, { machine: chat.failsAgain ? { ...member.machine } : { state: "starting", restartable: false, retryable: false } });
+    return member.machine;
+  }
+
   /** The same key gives the same answer and has no second effect. */
   function once<T>({ key, body }: Call, effect: () => T): T {
     chat.sent.push({ key, body: body as SendMessage });
@@ -175,6 +193,19 @@ export function fakeChat(fake: Fake) {
       const member = find(call);
       chat.set(member, { stop: undefined });
       return member;
+    },
+    "POST /v1/projects/{project}/members/{member}/machine/restart": ({ key, ...rest }) => {
+      const member = find(rest);
+      if (!key || !(rest.body as RestartMachine).confirm) throw new Failure("invalid");
+      if (!chat.restarts.includes(key)) chat.restarts.push(key);
+      const machine: MemberMachine = { state: "restarting", restartable: true, retryable: false };
+      chat.set(member, { machine });
+      return machine;
+    },
+    "POST /v1/projects/{project}/members/{member}/provision": (call) => retry(find(call), call),
+    "POST /v1/projects/{project}/provision": (call) => {
+      retry(chat.manager(call.params.project), call);
+      return fake.projects.find(({ id }) => id === call.params.project);
     },
     "POST /v1/projects/{project}/attachments": ({ query, body }) => {
       const content = String(body);
