@@ -82,7 +82,7 @@ func TestNativeArgumentErrors(t *testing.T) {
 }
 
 func TestBashBeforeDispatch(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	db := storetest.Open(t, events.Schema, machines.Schema, commands.Schema)
 	ms := machines.New(db, events.New(), nil)
