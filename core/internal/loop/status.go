@@ -4,10 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
@@ -48,42 +50,48 @@ func problemOf(err error) Problem {
 	return ProviderUnavailable
 }
 
-// halt stops an agent with a problem. A resume, a direct input or a commit ends it.
+// halt stops an agent with a problem, and tells its parent or the journal. A resume,
+// a direct input or a commit ends it.
 func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem) error {
+	var last Problem
+	if err := tx.QueryRow(`SELECT coalesce(max(problem), '') FROM loops WHERE agent=?`, who.Agent).Scan(&last); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`INSERT INTO loops(agent, problem) VALUES(?, ?) ON CONFLICT(agent) DO UPDATE SET problem=excluded.problem`, who.Agent, p); err != nil {
 		return err
+	}
+	if who.Role == team.Subagent {
+		if err := s.tellParent(tx, who, p); err != nil {
+			return err
+		}
+	} else if p != last {
+		data, err := json.Marshal(map[string]Problem{"reason": p})
+		if err != nil {
+			return err
+		}
+		if err := s.log.Record(tx, events.Event{Project: who.Project, Member: who.Member, Type: events.MemberFailed, Data: data}); err != nil {
+			return err
+		}
 	}
 	return s.touch(tx, who.Member)
 }
 
-// Reason is why an agent waits before its next turn.
-type Reason string
-
-const (
-	Failure  Reason = "failure"  // Something failed that may work soon.
-	Limit    Reason = "limit"    // The account has reached a limit.
-	Recovery Reason = "recovery" // The last turn is being looked at.
-)
-
-// hold keeps an agent from starting turns: after a failure for a while that gets
-// longer, at a limit until somebody continues it. It does nothing if the next turn
-// uses another choice, because the failure says nothing about that one.
-func (s *Service) hold(tx *store.Tx, a id.Agent, saved accounts.Choice, reason Reason) error {
-	now, _, _, err := team.Assignment(tx, a)
-	if err != nil || now != saved {
+// tellParent says that a subagent has stopped. An uncertain turn can lead to the
+// same problem again and again, for example after each restart. That is one notice.
+func (s *Service) tellParent(tx *store.Tx, who team.Subject, p Problem) error {
+	parent, err := team.Find(tx, who.Parent)
+	if err != nil {
 		return err
 	}
-	var attempts int
-	if err := tx.QueryRow(`SELECT coalesce(max(attempts), 0) FROM waits WHERE agent=? AND reason=?`, a, reason).Scan(&attempts); err != nil {
+	run := id.New[id.Run]()
+	err = tx.QueryRow(`SELECT run FROM turns WHERE agent=? AND state IN ('active', 'uncertain')`, who.Agent).Scan(&run)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	due := int64(-1)
-	if reason == Failure {
-		due = time.Now().Add(backoff(attempts)).UnixNano()
-	}
-	_, err = tx.Exec(`INSERT OR REPLACE INTO waits(agent, reason, due, attempts) VALUES(?, ?, ?, ?)`, a, reason, due, attempts+1)
-	tx.AfterCommit(s.signal)
-	return err
+	return s.Enqueue(tx, parent.Agent, Input{
+		Key: fmt.Sprintf("problem:%s:%s:%s", who.Agent, run, p), Kind: KindSystem, Delivery: team.Notice,
+		Text: fmt.Sprintf("Subagent %s (%s) stopped with %s. Check its status before retrying.", who.Name, who.Agent, p),
+	})
 }
 
 func isPaused(tx *store.Tx, a id.Agent) (paused bool, err error) {
@@ -220,6 +228,7 @@ const (
 	Compacting   Phase = "compacting"
 	Settling     Phase = "settling"
 	Recovering   Phase = "recovering"
+	Checking     Phase = "checking" // Whether a limit is over.
 )
 
 func (s *Service) setPhase(slot *slot, p Phase) {
@@ -239,8 +248,8 @@ type Status struct {
 	Run      id.Run          // The turn that is running or uncertain.
 	Choice   accounts.Choice // Of that turn.
 	Problem  Problem
-	Waiting  Reason
-	Until    time.Time // Zero if it waits for a person.
+	Waiting  Reason    // It continues by itself, unless this is Ready.
+	Until    time.Time // Zero if that is not known.
 	Inputs   int       // Waiting for a turn.
 }
 
@@ -251,6 +260,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 	if err != nil {
 		return nil, err
 	}
+	now := time.Now().UnixNano()
 	for _, a := range ids {
 		if _, err := team.Find(tx, a); errors.Is(err, problem.NotFound) {
 			continue
@@ -260,25 +270,26 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		st := Status{Activity: Idle}
 		var paused bool
 		var state string
-		var due, repair int64
-		err := tx.QueryRow(`SELECT coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0),
+		var due, reset, repair int64
+		err := tx.QueryRow(`SELECT coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.reset, 0),
  coalesce(t.run, ''), coalesce(t.state, ''), coalesce(t.account, ''), coalesce(t.model, ''), coalesce(t.reasoning, ''), coalesce(t.persistent, 0), coalesce(r.due, 0),
  (SELECT count(*) FROM inputs i WHERE i.agent=a.value AND i.run IS NULL)
  FROM (SELECT ? AS value) a LEFT JOIN loops l ON l.agent=a.value LEFT JOIN waits w ON w.agent=a.value
  LEFT JOIN turns t ON t.agent=a.value AND t.state IN ('active', 'uncertain') LEFT JOIN repairs r ON r.run=t.run`, a).
-			Scan(&paused, &st.Problem, &st.Waiting, &due, &st.Run, &state, &st.Choice.Account, &st.Choice.Model, &st.Choice.Reasoning, &st.Choice.Persistent, &repair, &st.Inputs)
+			Scan(&paused, &st.Problem, &st.Waiting, &due, &reset, &st.Run, &state, &st.Choice.Account, &st.Choice.Model, &st.Choice.Reasoning, &st.Choice.Persistent, &repair, &st.Inputs)
 		if err != nil {
 			return nil, err
 		}
 		s.mu.Lock()
 		now := s.ended[a]
-		if slot := s.slots[a]; slot != nil {
-			now.phase, now.since = slot.phase, slot.since
-		} else if now.run != st.Run {
+		if now.run == "" || now.run != st.Run {
 			now = ended{}
+			if slot := s.slots[a]; slot != nil {
+				now.phase, now.since = slot.phase, slot.since
+			}
 		}
 		s.mu.Unlock()
-		if now.phase != "" && now.phase != Recovering {
+		if now.phase != "" && now.phase != Recovering && now.phase != Checking {
 			st.Activity, st.Phase, st.Since = Working, now.phase, now.since
 		}
 		switch {
@@ -286,13 +297,15 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 			st.Problem, st.Waiting, due = ReconciliationRequired, Recovery, repair
 		case st.Problem != "":
 			st.Waiting, due = "", 0
-		case st.Waiting == Limit:
-			st.Problem = LimitReached
-		case st.Waiting == Failure && due <= time.Now().UnixNano():
+		case due == 0, st.Waiting == Failure && due <= now:
 			st.Waiting = "" // It may start again. The row only counts the attempts.
+		case due < 0:
+			st.Waiting = Ready
+		case st.Waiting == Limit:
+			st.Problem, due = LimitReached, reset
 		}
-		if due > 0 && st.Waiting != "" {
-			st.Until = time.Unix(0, due).UTC()
+		if due > now && st.Waiting != "" {
+			st.Until = moment(due)
 		}
 		if paused {
 			st.Activity = Paused

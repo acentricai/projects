@@ -340,26 +340,6 @@ func TestChoiceDuringTurn(t *testing.T) {
 	}
 }
 
-func TestLimit(t *testing.T) {
-	w := newWorld(t, nil)
-	a := w.member()
-	w.refusal.Store(&provider.LimitError{Kind: provider.UsageLimit})
-	w.start()
-	w.send(a, "one", team.Direct)
-	w.stopped(a, LimitReached)
-	w.send(a, "notice", team.Notice)
-	quiet(t, "a notice ignored the limit", w.turns)
-	w.restart()
-	quiet(t, "a restart ignored the limit", w.turns)
-	w.send(a, "two", team.Direct)
-	x := receive(t, w.turns)
-	if n := strings.Count(x.Request.Input, "input "); n != 3 {
-		t.Fatal("lost an input", x.Request.Input)
-	}
-	x.Finish("done")
-	w.settled(a)
-}
-
 // A failure is tried again after a delay that grows and survives a restart. A
 // message does not shorten it, but a person can.
 func TestFailureDelay(t *testing.T) {
@@ -391,7 +371,7 @@ func TestFailureDelay(t *testing.T) {
 func TestBackoff(t *testing.T) {
 	var got []time.Duration
 	for _, n := range []int{0, 1, 5, 9, 1000} {
-		got = append(got, backoff(n))
+		got = append(got, backoff(failureDelay, n))
 	}
 	equal(t, "delays", got, 2*time.Second, 4*time.Second, 64*time.Second, 15*time.Minute, 15*time.Minute)
 }

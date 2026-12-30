@@ -50,6 +50,9 @@ func (s *Service) drive(ctx context.Context, a admission, p plan, slot *slot) er
 	err := errors.Join(<-result, steerErr)
 	fault.Point("loop/run/returned")
 	s.setPhase(slot, Settling)
+	if stopped.Err() == nil {
+		err = s.explain(stopped, a, err)
+	}
 	return s.settle(ctx, p.turn, a.choice, p.session, err, stopped.Err() != nil, d.returned)
 }
 

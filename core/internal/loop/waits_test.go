@@ -1,0 +1,489 @@
+package loop
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+// register adds an account that the project may use.
+func (w *world) register(name string) id.Account {
+	w.t.Helper()
+	a, err := w.accounts.Register(w.t.Context(), name, name, storetest.Dir(w.t))
+	check(w.t, err)
+	w.grants[a.ID] = map[string]*accounts.ModelGrant{scripted.Model: {}}
+	w.write(func(tx *store.Tx) error { return w.team.SetGrants(tx, w.manager.Project, w.grants) })
+	return a.ID
+}
+
+// use saves another account for a member. Told is false for a caller that forgets
+// to say so.
+func (w *world) use(a team.Subject, account id.Account, told bool) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE members SET account=? WHERE id=?`, account, a.Member)
+		if err == nil {
+			_, err = tx.Exec(`UPDATE agents SET revision=revision+1 WHERE id=?`, a.Agent)
+		}
+		if told {
+			err = errors.Join(err, w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}))
+		}
+		return err
+	})
+}
+
+func (w *world) helper(a team.Subject) (b team.Subject) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) (err error) {
+		b, err = w.team.CreateSubagent(tx, a, team.NewSubagent{Name: "helper"})
+		return err
+	})
+	return b
+}
+
+func (w *world) fail(err error) { w.failure.Store(&err) }
+
+func (w *world) waiting(a team.Subject) (x wait) {
+	w.t.Helper()
+	w.read(func(tx *store.Tx) (err error) { x, err = readWait(tx, a.Agent); return err })
+	return x
+}
+
+// expire makes a wait due now.
+func (w *world) expire(a team.Subject) {
+	w.t.Helper()
+	w.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE waits SET due=1 WHERE agent=?`, a.Agent)
+		tx.AfterCommit(w.loop.signal)
+		return err
+	})
+}
+
+// journal returns what the events of one type say, oldest first.
+func (w *world) journal(kind events.Type) (all []map[string]string) {
+	w.t.Helper()
+	w.read(func(tx *store.Tx) error {
+		list, err := events.New().Journal(tx, w.manager.Project, 0, 100)
+		for _, e := range list {
+			if e.Type == kind {
+				data := map[string]string{}
+				check(w.t, json.Unmarshal(e.Data, &data))
+				all = append(all, data)
+			}
+		}
+		return err
+	})
+	return all
+}
+
+// limits is a fresh look at an account.
+func limits(a id.Account, windows ...accounts.LimitWindow) accounts.Limits {
+	return accounts.Limits{Account: a, CheckedAt: time.Now(), Windows: windows}
+}
+
+func soon(d time.Duration) time.Time { return time.Now().Add(d).UTC() }
+
+// limited brings an agent to a limit.
+func limited(w *world, reset time.Time) team.Subject {
+	w.t.Helper()
+	a := w.member()
+	w.fail(&provider.LimitError{Kind: provider.UsageLimit, WindowID: "week", ResetsAt: reset})
+	w.start()
+	w.send(a, "one", team.Direct)
+	w.stopped(a, LimitReached)
+	return a
+}
+
+// Nothing goes to an account at its limit, until the limit renews and the provider
+// confirms it. This also holds for a direct message, and after a crash.
+func TestLimit(t *testing.T) {
+	w := newWorld(t, nil)
+	reset := soon(time.Second)
+	a := limited(w, reset)
+	if st := w.status(a); st.Waiting != Limit || !st.Until.Equal(reset) || st.Activity != Idle || st.Inputs != 1 {
+		t.Fatal(st)
+	}
+	w.send(a, "two", team.Notice)
+	w.send(a, "three", team.Direct)
+	quiet(t, "asked before the limit renews", w.probes)
+	w.restart()
+	p := receive(t, w.probes)
+	if time.Now().Before(reset) || p.account != w.account || p.model != scripted.Model {
+		t.Fatal(p)
+	}
+	if st := w.status(a); st.Activity != Idle || st.Problem != LimitReached || !st.Until.IsZero() {
+		t.Fatal(st)
+	}
+	reset = soon(200 * time.Millisecond)
+	p.limits <- limits(w.account, accounts.LimitWindow{ID: "week", Exhausted: true, ResetsAt: reset})
+	w.wait(a, "waiting for the new time", func(st Status) bool { return st.Until.Equal(reset) })
+	p = receive(t, w.probes)
+	quiet(t, "started without an answer", w.turns)
+	p.limits <- limits(w.account, accounts.LimitWindow{ID: "week"})
+	x := receive(t, w.turns)
+	if n := strings.Count(x.Request.Input, "input "); n != 3 {
+		t.Fatal("lost an input", x.Request.Input)
+	}
+	x.Finish("done")
+	w.settled(a)
+	if log := w.journal(events.MemberLimitReached); len(log) != 1 || log[0]["account"] != string(w.account) || log[0]["model"] != scripted.Model || log[0]["reason"] != "usage" || log[0]["resets_at"] == "" {
+		t.Fatal(log)
+	}
+	if w.waiting(a) != (wait{}) || len(w.journal(events.MemberFailed)) != 0 {
+		t.Fatal("the limit left something behind")
+	}
+}
+
+// An answer that comes late says nothing about an agent that was switched, paused or
+// resumed meanwhile.
+func TestLateLimitAnswer(t *testing.T) {
+	full := func(w *world) accounts.Limits {
+		return limits(w.account, accounts.LimitWindow{ID: "week", Exhausted: true, ResetsAt: soon(time.Hour)})
+	}
+	start := func(t *testing.T) (*world, team.Subject, id.Account, probe) {
+		w := newWorld(t, nil)
+		other := w.register("scripted")
+		a := limited(w, soon(50*time.Millisecond))
+		return w, a, other, receive(t, w.probes)
+	}
+	finish := func(w *world, a team.Subject, account id.Account) {
+		w.t.Helper()
+		receive(w.t, w.turns).Finish("done")
+		w.settled(a)
+		if log := w.transcript(a); log[len(log)-1].Choice.Account != account {
+			w.t.Fatal(log)
+		}
+		quiet(w.t, "asked again", w.probes)
+	}
+	t.Run("switched", func(t *testing.T) {
+		w, a, other, p := start(t)
+		w.use(a, other, true)
+		if st := w.status(a); st.Waiting != Ready || st.Problem != "" || !st.Until.IsZero() {
+			t.Fatal(st)
+		}
+		p.limits <- full(w)
+		w.send(a, "notice", team.Notice)
+		quiet(t, "a new choice alone continued the agent", w.turns)
+		if st := w.status(a); st.Waiting != Ready {
+			t.Fatal(st)
+		}
+		w.send(a, "two", team.Direct)
+		finish(w, a, other)
+	})
+	t.Run("switched and resumed", func(t *testing.T) {
+		w, a, other, p := start(t)
+		w.use(a, other, true)
+		w.resume(a)
+		receive(t, p.gone) // The turn does not wait for the answer.
+		finish(w, a, other)
+	})
+	t.Run("switched without a word", func(t *testing.T) {
+		w, a, other, p := start(t)
+		w.use(a, other, false)
+		p.limits <- full(w)
+		finish(w, a, other)
+	})
+	t.Run("resumed", func(t *testing.T) {
+		w, a, _, _ := start(t)
+		w.resume(a)
+		finish(w, a, w.account)
+	})
+	t.Run("paused", func(t *testing.T) {
+		w, a, _, p := start(t)
+		before := w.waiting(a)
+		w.pause(a)
+		p.limits <- full(w)
+		quiet(t, "asked for a paused agent", w.probes)
+		if w.waiting(a) != before {
+			t.Fatal("changed a paused agent")
+		}
+		w.send(a, "two", team.Direct)
+		p = receive(t, w.probes)
+		quiet(t, "a message ignored the limit", w.turns)
+		p.limits <- limits(w.account)
+		finish(w, a, w.account)
+	})
+}
+
+// If nobody knows when a limit renews, the agent asks at growing intervals. Not
+// getting an answer does not mean that it is over.
+func TestLimitWithoutTime(t *testing.T) {
+	w := newWorld(t, nil)
+	a := limited(w, time.Time{})
+	delayed := func(attempts int, d time.Duration) {
+		t.Helper()
+		w.wait(a, "waiting", func(Status) bool { return w.waiting(a).attempts == attempts })
+		if left := time.Until(moment(w.waiting(a).due)); left > d || left < d-5*time.Second {
+			t.Fatal(left)
+		}
+		if st := w.status(a); st.Problem != LimitReached || !st.Until.IsZero() {
+			t.Fatal("made up a time", st)
+		}
+	}
+	delayed(1, 30*time.Second)
+	w.expire(a)
+	receive(t, w.probes).err <- provider.ErrLimitsUnavailable
+	delayed(2, time.Minute)
+	w.expire(a)
+	receive(t, w.probes).limits <- accounts.Limits{Account: w.account, CheckedAt: time.Now(), Unavailable: provider.LimitsUnsupported}
+	delayed(3, 2*time.Minute)
+	reset := soon(time.Hour)
+	w.expire(a)
+	receive(t, w.probes).limits <- limits(w.account, accounts.LimitWindow{ID: "week", Exhausted: true, ResetsAt: reset})
+	w.wait(a, "waiting for the time", func(st Status) bool { return st.Until.Equal(reset) })
+	// The next turn has to report this, because somebody must sign in.
+	w.expire(a)
+	receive(t, w.probes).err <- provider.ErrNotSignedIn
+	receive(t, w.turns).Finish("done")
+	w.settled(a)
+}
+
+func TestAfterLimit(t *testing.T) {
+	yes, no := new(true), new(false)
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	const over, retry = "over", "retry"
+	window := func(x accounts.LimitWindow) func(*accounts.Limits) {
+		return func(l *accounts.Limits) { l.Windows = append(l.Windows, x) }
+	}
+	pool := func(x accounts.LimitPool) func(*accounts.Limits) {
+		return func(l *accounts.Limits) { l.Pools = append(l.Pools, x) }
+	}
+	usage := wait{reason: Limit, account: "a", model: "m", kind: provider.UsageLimit, window: "week", attempts: 2}
+	with := func(change func(*wait)) wait { w := usage; change(&w); return w }
+	past := with(func(w *wait) { w.reset = now.Add(-time.Minute).UnixNano() })
+	rate := with(func(w *wait) { w.kind, w.window = provider.RateLimit, "" })
+	spend := with(func(w *wait) { w.kind, w.window = provider.SpendLimitReached, "" })
+	for _, x := range []struct {
+		name string
+		w    wait
+		see  func(*accounts.Limits)
+		want string
+	}{
+		{"nothing is used up", usage, window(accounts.LimitWindow{ID: "week"}), over},
+		{"another window", usage, window(accounts.LimitWindow{ID: "day", Exhausted: true, ResetsAt: reset}), over},
+		{"another model", usage, window(accounts.LimitWindow{ID: "week", Models: []string{"x"}, Exhausted: true}), over},
+		{"this model", usage, window(accounts.LimitWindow{ID: "week", Models: []string{"x", "m"}, Exhausted: true}), retry},
+		{"used up for longer", usage, window(accounts.LimitWindow{ID: "week", Exhausted: true, ResetsAt: reset}), "until"},
+		{"used up without a time", usage, window(accounts.LimitWindow{ID: "week", Exhausted: true}), retry},
+		{"numbers from before the reset", usage, window(accounts.LimitWindow{ID: "week", NeedsRefresh: true}), retry},
+		{"any window, if none was named", rate, window(accounts.LimitWindow{ID: "day", Exhausted: true, ResetsAt: reset}), "until"},
+		{"another account", usage, func(l *accounts.Limits) { l.Account = "b" }, retry},
+		{"looked at before the reset", past, func(l *accounts.Limits) { l.CheckedAt = now.Add(-time.Hour) }, retry},
+		{"never looked at", usage, func(l *accounts.Limits) { l.CheckedAt = time.Time{} }, retry},
+		{"unknown", usage, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, retry},
+		{"unknown after the reset", past, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, over},
+		{"unknown rate limit", rate, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, over},
+		{"no money left", spend, pool(accounts.LimitPool{ID: "p", SpendControlReached: yes, IndividualLimit: &provider.SpendLimit{ResetsAt: reset}}), "until"},
+		{"no money left without a time", spend, pool(accounts.LimitPool{ID: "p", SpendControlReached: yes}), retry},
+		{"money left", spend, pool(accounts.LimitPool{ID: "p", SpendControlReached: no}), over},
+		{"money is not what was refused", usage, pool(accounts.LimitPool{ID: "p", SpendControlReached: yes}), over},
+		{"money of another pool", with(func(w *wait) { w.kind, w.window = provider.SpendLimitReached, "q" }), pool(accounts.LimitPool{ID: "p", SpendControlReached: yes}), over},
+		{"nothing is allowed", usage, func(l *accounts.Limits) { l.OrdinaryUsageAllowed = no }, retry},
+		{"only extra usage is allowed", usage, func(l *accounts.Limits) { l.OrdinaryUsageAllowed, l.ExtraUsageEnabled = no, yes }, over},
+	} {
+		l := accounts.Limits{Account: "a", CheckedAt: now}
+		x.see(&l)
+		got := x.w.after(l, now)
+		expected := x.w
+		switch x.want {
+		case over:
+			expected.due = 0
+		case retry:
+			expected.due, expected.attempts = now.Add(2*time.Minute).UnixNano(), 3
+		default:
+			expected.due, expected.reset, expected.attempts = reset.UnixNano(), reset.UnixNano(), 3
+		}
+		if got != expected {
+			t.Errorf("%s: got %+v, want %+v", x.name, got, expected)
+		}
+	}
+}
+
+// Antigravity fails without saying that a limit is the reason. Only its own numbers
+// for this model prove it.
+func TestLimitEvidence(t *testing.T) {
+	w := newWorld(t, nil)
+	account := w.register("antigravity")
+	choice := accounts.Choice{Account: account, Model: scripted.Model}
+	failure := errors.New("usage limit exceeded")
+	mine := accounts.LimitWindow{ID: "mine", Models: []string{scripted.Model}, Exhausted: true, ResetsAt: soon(time.Hour)}
+	explain := func(failure error, x accounts.LimitWindow) *provider.LimitError {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		defer func() { cancel(); <-done }()
+		go func() {
+			defer close(done)
+			select {
+			case p := <-w.probes:
+				p.limits <- limits(account, x)
+			case <-ctx.Done():
+			}
+		}()
+		err := w.loop.explain(ctx, admission{choice: choice, grants: w.grants}, failure)
+		if !errors.Is(err, failure) {
+			t.Fatal("lost the failure", err)
+		}
+		limit, _ := errors.AsType[*provider.LimitError](err)
+		return limit
+	}
+	other, stale, left, vague := mine, mine, mine, mine
+	other.Models, stale.NeedsRefresh, left.Exhausted, vague.Models = []string{"other"}, true, false, nil
+	for _, x := range []accounts.LimitWindow{other, stale, left, vague} {
+		if limit := explain(failure, x); limit != nil {
+			t.Error("guessed a limit from", x)
+		}
+	}
+	for _, err := range []error{provider.ErrNotSignedIn, context.Canceled} {
+		if explain(err, mine) != nil {
+			t.Error("took this for a limit:", err)
+		}
+	}
+	if limit := explain(failure, mine); limit == nil || limit.WindowID != "mine" || !limit.ResetsAt.Equal(mine.ResetsAt) {
+		t.Fatal(limit)
+	}
+
+	a, b := w.member(), w.member()
+	w.use(a, account, true)
+	w.fail(failure)
+	w.start()
+	w.send(a, "one", team.Direct)
+	receive(t, w.probes).limits <- limits(account, mine)
+	w.wait(a, "at the limit", func(st Status) bool { return st.Problem == LimitReached && st.Until.Equal(mine.ResetsAt) })
+	w.fail(failure)
+	w.send(b, "one", team.Direct)
+	w.stopped(b, ProviderUnavailable)
+	quiet(t, "asked about the limits of another provider", w.probes)
+}
+
+// A limit that ends a turn in the middle is kept while the turn is settled, and is
+// not replaced by the delay of a failure.
+func TestLimitDuringTurn(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.send(a, "one", team.Direct)
+	x, _, err := w.begin(a, "run")
+	check(t, err)
+	reset := soon(time.Hour)
+	w.write(func(tx *store.Tx) error {
+		return errors.Join(w.loop.hold(tx, a, w.choice(), &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: reset}), w.loop.uncertain(tx, x))
+	})
+	_, grants, revision := w.choice(), w.grants, int64(0)
+	w.read(func(tx *store.Tx) (err error) { _, _, revision, err = team.Assignment(tx, a.Agent); return err })
+	failure := errors.Join(ErrUnsettled, &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: reset}, provider.ErrWorkerLost)
+	check(t, w.loop.failed(t.Context(), admission{Subject: a, choice: w.choice(), grants: grants, revision: revision}, failure))
+	if x := w.waiting(a); x.reason != Limit || x.attempts != 1 || !moment(x.due).Equal(reset) {
+		t.Fatal(x)
+	}
+	if st := w.status(a); st.Waiting != Recovery {
+		t.Fatal(st)
+	}
+	w.rollback(x)
+	if st := w.status(a); st.Waiting != Limit || !st.Until.Equal(reset) {
+		t.Fatal(st)
+	}
+}
+
+// The parent learns once that a subagent cannot continue. It hears nothing of a
+// failure that is tried again, or of a limit.
+func TestSubagentStops(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	b := w.helper(a)
+	w.busy.Store(3)
+	w.start()
+	w.send(b, "one", team.Direct)
+	w.wait(b, "delayed", func(st Status) bool { return st.Waiting == Failure })
+	w.fail(&provider.LimitError{Kind: provider.RateLimit})
+	w.stopped(b, LimitReached)
+	quiet(t, "woke the parent", w.turns)
+	if n := len(w.inputs(a)); n != 0 {
+		t.Fatal(n)
+	}
+	w.fail(provider.ErrNotSignedIn)
+	w.resume(b)
+	x := receive(t, w.turns)
+	for _, part := range []string{"helper", string(b.Agent), string(AuthenticationRequired)} {
+		if !strings.Contains(x.Request.Input, part) {
+			t.Fatal(x.Request.Input)
+		}
+	}
+	x.Finish("done")
+	w.settled(a)
+	w.stopped(b, AuthenticationRequired)
+	if all := w.inputs(a); len(all) != 1 || all[0].Kind != KindSystem || all[0].Delivery != team.Notice {
+		t.Fatal(all)
+	}
+	if len(w.journal(events.MemberFailed))+len(w.journal(events.MemberLimitReached)) != 0 {
+		t.Fatal("a subagent is not the member")
+	}
+}
+
+// The same uncertain turn can stop an agent again after each restart.
+func TestRepeatedProblem(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	b := w.helper(a)
+	halt := func(x team.Subject, p Problem) {
+		t.Helper()
+		w.write(func(tx *store.Tx) error { return w.loop.halt(tx, x, p) })
+	}
+	w.send(b, "one", team.Direct)
+	_, _, err := w.begin(b, "run")
+	check(t, err)
+	halt(b, ReconciliationRequired)
+	w.resume(b)
+	halt(b, ReconciliationRequired)
+	if n := len(w.inputs(a)); n != 1 {
+		t.Fatal("notices", n)
+	}
+	halt(b, AuthenticationRequired)
+	if n := len(w.inputs(a)); n != 2 {
+		t.Fatal("notices", n)
+	}
+	halt(a, ProviderUnavailable)
+	halt(a, ProviderUnavailable)
+	halt(a, ModelUnavailable)
+	w.resume(a)
+	halt(a, ModelUnavailable)
+	var got []string
+	for _, data := range w.journal(events.MemberFailed) {
+		got = append(got, data["reason"])
+	}
+	equal(t, "reasons", got, "provider_unavailable", "model_unavailable", "model_unavailable")
+}
+
+// A new choice ends what the old one caused, and nothing else.
+func TestChoiceChanged(t *testing.T) {
+	w := newWorld(t, nil)
+	for _, p := range []Problem{SelectionDenied, AuthenticationRequired, ModelUnavailable, ProviderUnavailable, HandoffUnsupported, ReconciliationRequired, ImagesUnavailable} {
+		a, b := w.member(), w.member()
+		w.write(func(tx *store.Tx) error {
+			return errors.Join(w.loop.halt(tx, a, p), w.loop.halt(tx, b, p), w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}))
+		})
+		stays := p == ReconciliationRequired || p == ImagesUnavailable
+		if got := w.status(a).Problem; got == p != stays || w.status(b).Problem != p {
+			t.Error(p, "became", got)
+		}
+	}
+	a, b := w.member(), w.member()
+	w.write(func(tx *store.Tx) error {
+		return errors.Join(w.loop.hold(tx, a, w.choice(), nil), w.loop.hold(tx, b, w.choice(), nil), w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}))
+	})
+	if w.waiting(a) != (wait{}) || w.waiting(b).reason != Failure {
+		t.Fatal(w.waiting(a), w.waiting(b))
+	}
+}
