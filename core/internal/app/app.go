@@ -205,8 +205,11 @@ func Run(ctx context.Context, c Config) (err error) {
 		releases = filepath.Join(filepath.Dir(exe), "hosts")
 	}
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
+	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	if err := ms.Start(ctx, machines.Handlers{
 		Commands: jobs, Installer: machines.Deployment{Deployer: deploy},
+		Finished: provision.Finished, Failed: provision.Failed,
+		Setup: provision.Setup, Prepare: provision.Prepare,
 		Templates: templateHandlers(git, engine),
 	}); err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
