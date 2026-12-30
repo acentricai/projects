@@ -751,9 +751,13 @@ test("says all the time that somebody works, and moves nothing for it", async ()
 test("continues without a turn that nobody can settle, only after a question", async () => {
   const { fake, chat } = await two();
   const member = chat.add("pr-one", "Night shift");
-  chat.set(member, { stuck: [{ turn: "run-own" }, { turn: "run-child", subagent: "Reader" }], stop: { reason: "checking", resume: false } });
+  chat.set(member, { stuck: [{ turn: "run-own" }, { turn: "run-child", subagent: "Reader" }], stop: { reason: "checking", resume: true } });
   const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
   await p.getByText("It’s unclear how the last turn ended.").waitFor();
+  assert.equal(await p.getByText("Checking how the last turn ended.").count(), 0); // Not both.
+  assert.equal(await button(p, "Resume").count(), 0);
+  const [checked] = await Promise.all([p.waitForResponse("**/resume"), button(p, "Check again").click()]);
+  assert.ok(checked.ok());
   await model(p, "GPT-6.3 Astra").click();
   await option(p, "Claude Opus 5.6").click();
   await field(p).fill("Go on");
@@ -780,6 +784,7 @@ test("continues without a turn that nobody can settle, only after a question", a
   await button(p, "Continue").click();
   await p.getByRole("dialog").waitFor({ state: "detached" });
   assert.deepEqual(chat.abandoned, ["run-own", "run-own"]);
+  await p.getByText("Continuing without the last turn. Its messages are sent again.").first().waitFor();
 
   await p.getByText("It’s unclear how the last turn of Reader ended.").waitFor();
   assert.equal(await links.count(), 1);

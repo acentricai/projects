@@ -252,7 +252,9 @@ function RoomFooter({
   const next = accountOf(choice);
   const signedOut = next && signInText(next);
   const refused = member?.stop?.reason === "authentication_required";
-  const status = member?.stop && (refused ? refusedText(accountOf(saved)) : stopText(member, member.stop));
+  // The notice about the stuck turn says it better.
+  const unsettled = member?.stop?.reason === "checking" && !!member.stuck?.some(({ subagent }) => !subagent);
+  const status = member?.stop && !unsettled && (refused ? refusedText(accountOf(saved)) : stopText(member, member.stop));
   const disabled = sending || resuming || offline || (!isNew && !member);
 
   useEffect(() => {
@@ -412,7 +414,15 @@ function RoomFooter({
         </div>
       )}
       {member?.stuck?.map((stuck) => (
-        <StuckNotice key={stuck.turn} project={project.id} member={member.id} stuck={stuck} onChange={show} />
+        <StuckNotice
+          key={stuck.turn}
+          project={project.id}
+          member={member.id}
+          stuck={stuck}
+          onChange={show}
+          disabled={disabled}
+          again={unsettled && !stuck.subagent && member.stop?.resume && !member.archived ? () => void resume() : undefined}
+        />
       ))}
       {member && machine && (
         <MachineNotice
