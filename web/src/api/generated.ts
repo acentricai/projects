@@ -165,6 +165,16 @@ export interface HostStatus {
   problem?: string;
 }
 
+/**
+ * MachineLink reserves the ID of a personal Machine. Treat the command
+ * as a secret. Issuing another link replaces this client's previous one.
+ */
+export interface MachineLink {
+  id: string;
+  command: string;
+  expires_at: string;
+}
+
 /** ModelGrant allows a model, except for some settings. */
 export interface ModelGrant {
   disabled_reasoning?: string[];
@@ -189,6 +199,21 @@ export interface Owner {
   avatar: Avatar;
   /** Goes up with every edit. */
   revision: number;
+}
+
+/**
+ * PersonalMachine includes offline Machines. Only an available one may
+ * be chosen for a new Manager. Removing it never deletes the computer.
+ */
+export interface PersonalMachine {
+  id: string;
+  name: string;
+  os: string;
+  arch: string;
+  online: boolean;
+  available: boolean;
+  /** The project using it, if any. */
+  project?: string;
 }
 
 export interface Project {
@@ -225,9 +250,14 @@ export interface Status {
 /** Every route that a browser may call. */
 export interface Routes {
   "GET /v1/changes": { key: false; events: Change };
+  "DELETE /v1/machine-links/{link}": { key: false };
+  "GET /v1/machine-links": { key: false; response: MachineLink[] };
+  "POST /v1/machine-links": { key: true; response: MachineLink };
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
+  "DELETE /v1/personal-machines/{machine}": { key: false };
+  "GET /v1/personal-machines": { key: false; response: PersonalMachine[] };
   "GET /v1/projects/{project}/avatar/{version}": { key: false };
   "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
