@@ -10,7 +10,7 @@ type Props = { ref: Ref<HTMLButtonElement>; openSettings: () => void; leaving: b
 /** The owner, their settings and Logout, at the bottom of the sidebar. */
 export function ProfileMenu({ ref, openSettings, leaving, leave }: Props) {
   const { value } = useLive(owner);
-  const name = value?.name ?? "Profile";
+  const name = value?.name || "Profile";
 
   return (
     <div className="sidebar-footer">
@@ -18,7 +18,7 @@ export function ProfileMenu({ ref, openSettings, leaving, leave }: Props) {
       <div className="sidebar-bar profile-bar">
         <Menu.Root modal={false}>
           <Menu.Trigger className="sidebar-trigger flex" ref={ref} aria-label={"Profile, " + name} disabled={leaving}>
-            <Avatar {...value} />
+            <Avatar {...value?.avatar} />
             <span className="sidebar-name grow">{name}</span>
             <ChevronsUpDown aria-hidden="true" />
           </Menu.Trigger>

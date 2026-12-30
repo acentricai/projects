@@ -31,6 +31,15 @@ type Handler = (url: URL, body: unknown) => unknown;
 const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const failed = (status: number, code: string, message?: string): Answer => ({ status, body: { code, message } });
 
+export const fakeProject = (id: string, name: string, look = 0): Project => ({
+  id,
+  name,
+  timezone: "Europe/Berlin",
+  avatar: { gradient: look },
+  manager: id.replace("pr-", "mb-manager"),
+  revision: 1,
+});
+
 export async function startFake(port = 0) {
   const keys = new Set<string>();
   const devices = new Map<string, Device & { token: string }>();
@@ -44,7 +53,7 @@ export async function startFake(port = 0) {
   const fake = {
     origin: "",
     projects: [] as Project[],
-    owner: { name: "Test User", gradient: 2 } as Owner,
+    owner: { name: "Test User", avatar: { gradient: 2 }, revision: 1 } as Owner,
     /** What later pieces need: "GET /v1/…" and what it answers. */
     routes: new Map<string, Handler>(),
     /** Nothing answers, as when Gateway is down. */
@@ -190,8 +199,8 @@ export type Fake = Awaited<ReturnType<typeof startFake>>;
 if (import.meta.main) {
   const fake = await startFake(8788);
   fake.projects = [
-    { id: "pr-one", name: "Default" },
-    { id: "pr-two", name: "Second" },
+    fakeProject("pr-one", "Default"),
+    fakeProject("pr-two", "Second", 1),
   ];
   console.log("Open http://127.0.0.1:5191/pair#" + fake.issueKey());
 }
