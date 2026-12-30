@@ -566,14 +566,6 @@ export interface SetCompaction {
   tokens: number;
 }
 
-export interface SpendLimit {
-  unit: string;
-  used: string;
-  limit: string;
-  remaining_percent?: number;
-  resets_at?: string;
-}
-
 /**
  * Setup says what a new installation has so far. It reports what Core knows and
  * contacts nobody. The order of the steps is the client's business.
@@ -592,6 +584,14 @@ export interface Setup {
    * after that project is deleted. Then new projects need a fresh key.
    */
   first_project?: string;
+}
+
+export interface SpendLimit {
+  unit: string;
+  used: string;
+  limit: string;
+  remaining_percent?: number;
+  resets_at?: string;
 }
 
 /**
