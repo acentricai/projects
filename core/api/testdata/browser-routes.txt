@@ -1,0 +1,2 @@
+GET /v1/changes
+GET /v1/status

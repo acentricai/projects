@@ -1,0 +1,434 @@
+// Package scripted is a provider without a model. The test, or the script of
+// core-dev, plays the model: it speaks, calls tools and decides when a turn ends.
+package scripted
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/provider"
+)
+
+// Model is the only model it offers.
+const Model = "scripted"
+
+// Provider keeps its sessions in memory.
+type Provider struct {
+	play     func(*Turn)
+	mu       sync.Mutex
+	sessions map[string]*session
+	running  sync.WaitGroup
+	active   int
+	closed   bool
+}
+
+// New returns a provider that calls play in a goroutine of its own for every
+// turn. A test usually passes the turn on through a channel.
+func New(play func(*Turn)) *Provider {
+	return &Provider{play: play, sessions: map[string]*session{}}
+}
+
+func (p *Provider) CreateSession(_ context.Context, c provider.SessionConfig) (provider.Session, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case c.ID == "" || c.Model != Model || c.Settings.Validate() != nil:
+		return nil, provider.ErrInvalidRequest
+	case p.sessions[c.ID] != nil:
+		return nil, provider.ErrSessionExists
+	}
+	c.Revision = 1
+	s := &session{p: p, config: c, status: provider.SessionStatus{SessionID: c.ID, State: provider.SessionIdle, Model: c.Model}}
+	p.sessions[c.ID] = s
+	return s, nil
+}
+
+func (p *Provider) OpenSession(_ context.Context, id string) (provider.Session, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if s := p.sessions[id]; s != nil {
+		return s, nil
+	}
+	return nil, provider.ErrSessionNotFound
+}
+
+func (*Provider) Account(context.Context) (provider.Account, error) {
+	return provider.Account{ID: "scripted", Provider: "scripted"}, nil
+}
+
+func (*Provider) Models(context.Context) (provider.Catalog, error) {
+	levels := []provider.Reasoning{provider.ReasoningLow, provider.ReasoningHigh}
+	return provider.Catalog{{Provider: "scripted", ID: Model, Name: "Scripted", IsDefault: true, Capabilities: provider.ModelCapabilities{
+		Reasoning: provider.ReasoningCapabilities{Supported: new(true), Levels: levels, Default: provider.ReasoningLow},
+	}}}, nil
+}
+
+func (p *Provider) ValidateSettings(ctx context.Context, model string, x provider.Settings) error {
+	catalog, _ := p.Models(ctx)
+	m, ok := catalog.Find(model)
+	if !ok {
+		return provider.ErrModel
+	}
+	return m.ValidateSettings(x)
+}
+
+func (*Provider) Limits(context.Context) (provider.Limits, error) {
+	return provider.Limits{CheckedAt: time.Now(), Unavailable: provider.LimitsUnsupported}, nil
+}
+
+func (p *Provider) Stats() provider.RuntimeStats {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return provider.RuntimeStats{ActiveRuns: p.active, ShuttingDown: p.closed}
+}
+
+func (p *Provider) enter(by int) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if by > 0 && p.closed {
+		return provider.ErrClosed
+	}
+	p.active += by
+	p.running.Add(by)
+	return nil
+}
+
+func (p *Provider) Shutdown(ctx context.Context) error {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
+	done := make(chan struct{})
+	go func() { p.running.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		p.cancel()
+		return ctx.Err()
+	}
+}
+
+func (p *Provider) Close() error {
+	p.mu.Lock()
+	p.closed = true
+	p.mu.Unlock()
+	p.cancel()
+	p.running.Wait()
+	return nil
+}
+
+func (p *Provider) cancel() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, s := range p.sessions {
+		s.mu.Lock()
+		if s.stop != nil {
+			s.stop()
+		}
+		s.mu.Unlock()
+	}
+}
+
+type session struct {
+	p       *Provider
+	mu      sync.Mutex
+	config  provider.SessionConfig
+	status  provider.SessionStatus
+	turn    *Turn
+	stop    context.CancelFunc
+	report  provider.RecoveryReport // Of the interrupted turn.
+	pending bool                    // A steer waits to be recorded.
+}
+
+func (s *session) Config(context.Context) (provider.SessionConfig, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.config, nil
+}
+
+func (s *session) update(change func(*provider.SessionConfig)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := s.config
+	change(&next)
+	if err := next.Settings.Validate(); err != nil {
+		return err
+	}
+	next.Revision++
+	s.config = next
+	return nil
+}
+
+func (s *session) UpdateInstructions(_ context.Context, text string) error {
+	return s.update(func(c *provider.SessionConfig) { c.Instructions = text })
+}
+
+func (s *session) UpdateCompaction(_ context.Context, x provider.CompactionSettings) error {
+	return s.update(func(c *provider.SessionConfig) { c.Compaction = x })
+}
+
+func (s *session) UpdateSettings(_ context.Context, x provider.SettingsPatch) error {
+	return s.update(func(c *provider.SessionConfig) {
+		if x.Reasoning != "" {
+			c.Settings.Reasoning, c.Settings.Persistent = x.Reasoning, false
+		}
+		if x.Persistent != nil {
+			c.Settings.Persistent = *x.Persistent
+			if *x.Persistent && x.Reasoning == "" {
+				c.Settings.Reasoning = ""
+			}
+		}
+		if x.Verbosity != "" {
+			c.Settings.Verbosity = x.Verbosity
+		}
+	})
+}
+
+func (s *session) Status(context.Context) (provider.SessionStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.status, nil
+}
+
+func (s *session) PrepareHandoff(context.Context, provider.RunRequest, provider.History, provider.HandoffOptions) (*provider.Handoff, error) {
+	return nil, provider.ErrUnsupported
+}
+
+func (s *session) PrepareReturn(context.Context, provider.RunRequest, provider.History, provider.HandoffOptions) (*provider.Handoff, error) {
+	return nil, provider.ErrUnsupported
+}
+
+func (s *session) InspectRecovery(context.Context) (provider.RecoveryReport, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status.Interrupted == nil {
+		return provider.RecoveryReport{}, provider.ErrNoRecoveryRequired
+	}
+	return s.report, nil
+}
+
+func (s *session) Adopt(_ context.Context, a provider.Adoption) (provider.Result, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case s.status.Interrupted == nil:
+		return provider.Result{}, provider.ErrNoRecoveryRequired
+	case !s.report.CanAdopt || !a.Reconciled || a.FinalSequence == 0:
+		return provider.Result{}, provider.ErrCannotAdopt
+	case a.RunID != s.report.RunID || a.EvidenceID != s.report.EvidenceID:
+		return provider.Result{}, provider.ErrRecoveryChanged
+	}
+	s.status.LastCommitted = &provider.RunCheckpoint{RunID: a.RunID, FinalSequence: a.FinalSequence, Adopted: true, Steers: s.report.Steers, CompletedAt: time.Now()}
+	s.settle()
+	return provider.Result{RunID: a.RunID, FinalSequence: a.FinalSequence}, nil
+}
+
+func (s *session) Rollback(context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.status.Interrupted == nil {
+		return provider.ErrNoRecoveryRequired
+	}
+	s.settle()
+	return nil
+}
+
+func (s *session) settle() {
+	s.status.State, s.status.Interrupted, s.report = provider.SessionIdle, nil, provider.RecoveryReport{}
+}
+
+func (s *session) Steer(_ context.Context, r provider.SteerRequest) (provider.SteerReceipt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	receipt := provider.SteerReceipt{MessageID: r.MessageID, AttemptID: r.Run.AttemptID, State: provider.SteerUnsent}
+	if s.status.RunRef == nil || r.Run != *s.status.RunRef {
+		return receipt, provider.ErrStaleRun
+	}
+	if s.pending {
+		return receipt, provider.ErrSteerBusy
+	}
+	s.pending = true
+	s.turn.Steers <- r
+	receipt.State = provider.SteerPending
+	return receipt, nil
+}
+
+func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Handlers) (_ provider.Result, err error) {
+	if err := s.p.enter(1); err != nil {
+		return provider.Result{}, err
+	}
+	defer s.p.enter(-1)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.mu.Lock()
+	switch s.status.State {
+	case provider.SessionRunning:
+		s.mu.Unlock()
+		return provider.Result{}, provider.ErrSessionBusy
+	case provider.SessionRecoveryRequired:
+		s.mu.Unlock()
+		return provider.Result{}, provider.ErrSessionLost
+	}
+	config := s.config
+	ref := provider.RunRef{SessionID: config.ID, RunID: r.RunID, AttemptID: "attempt-" + r.RunID}
+	t := &Turn{Request: r, Config: config, Steers: make(chan provider.SteerRequest, 1), ctx: ctx, steps: make(chan func(*play) error), ended: make(chan struct{})}
+	s.turn, s.stop, s.pending = t, cancel, false
+	s.status.State, s.status.RunID, s.status.RunRef, s.status.StartedAt = provider.SessionRunning, r.RunID, &ref, time.Now()
+	s.mu.Unlock()
+
+	p := &play{session: s, ctx: ctx, handlers: h, run: r.RunID, report: provider.RecoveryReport{RunID: r.RunID, NativeState: provider.NativeRunInterrupted, CanRollback: true}}
+	defer func() {
+		close(t.ended)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		started := s.status.StartedAt
+		s.turn, s.stop = nil, nil
+		s.status.RunID, s.status.RunRef, s.status.StartedAt = "", nil, time.Time{}
+		if err == nil {
+			s.status.State = provider.SessionIdle
+			s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: config.Revision, Settings: config.Settings, Steers: p.report.Steers, RunID: r.RunID, FinalSequence: p.sequence, CompletedAt: time.Now()}
+			return
+		}
+		s.status.State = provider.SessionRecoveryRequired
+		s.status.Interrupted = &provider.InterruptedRun{ConfigRevision: config.Revision, Settings: config.Settings, RunID: r.RunID, StartedAt: started}
+		s.report = p.report
+	}()
+	go s.p.play(t)
+	for {
+		select {
+		case <-ctx.Done():
+			return provider.Result{}, errors.Join(ctx.Err(), provider.ErrSessionLost)
+		case step := <-t.steps:
+			if err := step(p); err != nil {
+				return provider.Result{}, errors.Join(err, provider.ErrSessionLost)
+			}
+			if p.done {
+				return provider.Result{ConfigRevision: config.Revision, Settings: config.Settings, RunID: r.RunID, FinalSequence: p.sequence, Text: p.text}, nil
+			}
+		}
+	}
+}
+
+// Turn is one run, seen from the model. Each method returns when the runtime has
+// handled the step, or does nothing if the run is over.
+type Turn struct {
+	Request provider.RunRequest
+	Config  provider.SessionConfig
+	Steers  chan provider.SteerRequest // Accepted, not yet recorded.
+
+	ctx   context.Context
+	steps chan func(*play) error
+	ended chan struct{}
+}
+
+// Done closes when the run is over, for example because it was cancelled.
+func (t *Turn) Done() <-chan struct{} { return t.ended }
+
+func (t *Turn) step(f func(*play) error) {
+	handled := make(chan struct{})
+	select {
+	case t.steps <- func(p *play) error { defer close(handled); return f(p) }:
+		<-handled
+	case <-t.ended:
+	}
+}
+
+// Say adds a message and continues.
+func (t *Turn) Say(text string) {
+	t.step(func(p *play) error { return p.emit(provider.AssistantMessage{Text: text}) })
+}
+
+// Finish says the last message and commits the turn.
+func (t *Turn) Finish(text string) {
+	t.step(func(p *play) error {
+		if err := p.emit(provider.AssistantMessage{Text: text}); err != nil {
+			return err
+		}
+		p.text, p.done = text, true
+		return nil
+	})
+	<-t.ended
+}
+
+// Lose ends the run with an error. Recovery will report the state. Completed
+// means that the model finished with the text, but the commit was lost.
+func (t *Turn) Lose(state provider.NativeRunState, text string) {
+	t.step(func(p *play) error {
+		p.report.NativeState = state
+		if state == provider.NativeRunCompleted {
+			p.report.Items = append(p.report.Items, provider.AssistantMessage{Text: text})
+			p.report.CanAdopt, p.report.EvidenceID = true, "evidence-"+p.run
+		}
+		return errors.New("scripted: connection lost")
+	})
+	<-t.ended
+}
+
+// Call calls tools that overlap, and returns their results in the same order.
+func (t *Turn) Call(calls ...provider.ToolCall) (results []provider.ToolResult) {
+	t.step(func(p *play) error {
+		for i := range calls {
+			if len(calls[i].Arguments) == 0 {
+				calls[i].Arguments = json.RawMessage("{}")
+			}
+			if err := p.emit(calls[i]); err != nil {
+				return err
+			}
+		}
+		results = make([]provider.ToolResult, len(calls))
+		errs := make([]error, len(calls))
+		var wg sync.WaitGroup
+		for i, c := range calls {
+			wg.Go(func() { results[i], errs[i] = p.handlers.OnToolCall(p.ctx, c) })
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+		for i, c := range calls {
+			r := results[i]
+			finished := provider.ToolFinished{CallID: c.ID, ImageDigest: provider.DigestImages(r.Images), Result: provider.ToolResult{Text: r.Text, IsError: r.IsError}}
+			if err := p.emit(finished); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return results
+}
+
+// Record confirms that a steer became part of the conversation.
+func (t *Turn) Record(r provider.SteerRequest) {
+	t.step(func(p *play) error {
+		p.report.Steers = append(p.report.Steers, provider.SteerReceipt{AttemptID: r.Run.AttemptID, MessageID: r.MessageID, State: provider.SteerRecorded})
+		p.session.mu.Lock()
+		p.session.pending = false
+		p.session.mu.Unlock()
+		return p.emit(provider.SteerMessage{MessageID: r.MessageID, Text: r.Text, ImageDigest: provider.DigestImages(r.Images)})
+	})
+}
+
+// play is the runtime's side of a run. Only the goroutine of Run uses it.
+type play struct {
+	session  *session
+	ctx      context.Context
+	handlers provider.Handlers
+	run      string
+	sequence uint64
+	text     string
+	done     bool
+	report   provider.RecoveryReport
+}
+
+func (p *play) emit(item provider.Item) error {
+	p.report.Items = append(slices.Clip(p.report.Items), item)
+	p.sequence++
+	if p.handlers.OnEvent == nil {
+		return nil
+	}
+	return p.handlers.OnEvent(p.ctx, provider.Event{RunID: p.run, Sequence: p.sequence, Item: item})
+}

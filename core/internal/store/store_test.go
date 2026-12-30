@@ -1,0 +1,402 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"testing/fstest"
+	"testing/synctest"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
+	"github.com/acentricai/projects/core/internal/problem"
+)
+
+func notes(sql string) Schema {
+	return Schema{Module: "notes", Files: fstest.MapFS{"schema/001.sql": {Data: []byte(sql)}}}
+}
+
+var testSchema = notes(`CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL) STRICT`)
+
+func open(t *testing.T, dir string, schemas ...Schema) *DB {
+	t.Helper()
+	d, err := Open(t.Context(), dir, schemas...)
+	check(t, err)
+	t.Cleanup(func() { d.Close() })
+	return d
+}
+
+// privateDir is storetest.Dir, which this package cannot import.
+func privateDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	check(t, os.Chmod(dir, 0700))
+	return dir
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func add(text string) func(*Tx) error {
+	return func(tx *Tx) error {
+		_, err := tx.Exec(`INSERT INTO notes(text) VALUES(?)`, text)
+		return err
+	}
+}
+
+func all(t *testing.T, d *DB) (out []string) {
+	t.Helper()
+	check(t, d.Read(t.Context(), func(tx *Tx) error {
+		rows, err := tx.Query(`SELECT text FROM notes ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var s string
+			check(t, rows.Scan(&s))
+			out = append(out, s)
+		}
+		return rows.Err()
+	}))
+	return out
+}
+
+func TestPrivateFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state with spaces #1")
+	check(t, os.Mkdir(dir, 0700))
+	old := syscall.Umask(0)
+	defer syscall.Umask(old)
+	check(t, open(t, dir).Close())
+	path := filepath.Join(dir, "core.db")
+	if st, err := os.Stat(path); err != nil || st.Mode().Perm() != 0600 {
+		t.Fatal("database is not private", err)
+	}
+	refused := func(why string) {
+		t.Helper()
+		if d, err := Open(t.Context(), dir); err == nil {
+			d.Close()
+			t.Fatal(why)
+		}
+	}
+	check(t, os.Rename(path, path+".original"))
+	check(t, os.Symlink(path+".original", path))
+	refused("followed a symbolic link")
+	check(t, os.Remove(path))
+	check(t, os.Chmod(dir, 0755))
+	refused("used a shared directory")
+}
+
+func TestSettings(t *testing.T) {
+	d := open(t, privateDir(t))
+	for name, want := range map[string]string{"journal_mode": "wal", "synchronous": "2", "foreign_keys": "1", "busy_timeout": "5000"} {
+		for _, db := range []string{"write", "read"} {
+			run := d.Write
+			if db == "read" {
+				run = d.Read
+			}
+			var got string
+			check(t, run(t.Context(), func(tx *Tx) error { return tx.QueryRow("PRAGMA " + name).Scan(&got) }))
+			if got != want {
+				t.Errorf("%s connection: %s is %s", db, name, got)
+			}
+		}
+	}
+}
+
+func TestWritesKeepOrder(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := open(t, privateDir(t), testSchema)
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() { check(t, d.Write(t.Context(), func(*Tx) error { <-release; return nil })) })
+		synctest.Wait()
+		var want []string
+		for i := range 20 {
+			text := string(rune('a' + i))
+			want = append(want, text)
+			wg.Go(func() { check(t, d.Write(t.Context(), add(text))) })
+			synctest.Wait()
+		}
+		close(release)
+		wg.Wait()
+		if got := all(t, d); !slices.Equal(got, want) {
+			t.Fatal(got)
+		}
+	})
+}
+
+func TestRollback(t *testing.T) {
+	d := open(t, privateDir(t), testSchema)
+	var woken []string
+	failed := errors.New("failed")
+	err := d.Write(t.Context(), func(tx *Tx) error {
+		tx.AfterCommit(func() { woken = append(woken, "rolled back") })
+		return errors.Join(add("rolled back")(tx), failed)
+	})
+	if !errors.Is(err, failed) {
+		t.Fatal(err)
+	}
+	func() {
+		defer func() { _ = recover() }()
+		_ = d.Write(t.Context(), func(tx *Tx) error {
+			tx.AfterCommit(func() { woken = append(woken, "panicked") })
+			check(t, add("panicked")(tx))
+			panic("in a write")
+		})
+	}()
+	check(t, d.Write(t.Context(), func(tx *Tx) error {
+		tx.AfterCommit(func() {
+			// The change is visible and another write is possible.
+			if len(all(t, d)) != 1 {
+				t.Error("woken before the commit")
+			}
+			woken = append(woken, "committed")
+		})
+		return add("committed")(tx)
+	}))
+	if got := all(t, d); !slices.Equal(got, []string{"committed"}) || !slices.Equal(woken, got) {
+		t.Fatal(got, woken)
+	}
+}
+
+func TestCancelOnlyStopsWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := open(t, privateDir(t), testSchema)
+		first, cancelFirst := context.WithCancel(t.Context())
+		waiting, cancelWaiting := context.WithCancel(t.Context())
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			check(t, d.Write(first, func(tx *Tx) error { <-release; return add("started")(tx) }))
+		})
+		synctest.Wait()
+		wg.Go(func() {
+			if err := d.Write(waiting, add("waited")); !errors.Is(err, context.Canceled) {
+				t.Error(err)
+			}
+		})
+		synctest.Wait()
+		cancelFirst()
+		cancelWaiting()
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+		if err := d.Write(waiting, add("cancelled before")); !errors.Is(err, context.Canceled) {
+			t.Error(err)
+		}
+		if got := all(t, d); !slices.Equal(got, []string{"started"}) {
+			t.Fatal(got)
+		}
+	})
+}
+
+func TestQueueLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := open(t, privateDir(t), testSchema)
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() { check(t, d.Write(t.Context(), func(*Tx) error { <-release; return nil })) })
+		synctest.Wait()
+		for range maxWaiting {
+			wg.Go(func() { check(t, d.Write(t.Context(), func(*Tx) error { return nil })) })
+		}
+		synctest.Wait()
+		if err := d.Write(t.Context(), add("one too many")); !errors.Is(err, problem.Busy) {
+			t.Error(err)
+		}
+		close(release)
+		wg.Wait()
+		check(t, d.Write(t.Context(), add("later")))
+	})
+}
+
+func TestReadIsOneSnapshot(t *testing.T) {
+	d := open(t, privateDir(t), testSchema)
+	check(t, d.Write(t.Context(), add("before")))
+	count := func(tx *Tx) (n int) {
+		check(t, tx.QueryRow(`SELECT count(*) FROM notes`).Scan(&n))
+		return n
+	}
+	check(t, d.Read(t.Context(), func(tx *Tx) error {
+		first := count(tx)
+		check(t, d.Write(t.Context(), add("during")))
+		if again := count(tx); first != 1 || again != 1 {
+			t.Error("a read saw two states", first, again)
+		}
+		if err := add("in a read")(tx); err == nil {
+			t.Error("wrote in a read")
+		}
+		return nil
+	}))
+}
+
+func TestClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := open(t, privateDir(t), testSchema)
+		release := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() { check(t, d.Write(t.Context(), func(tx *Tx) error { <-release; return add("running")(tx) })) })
+		synctest.Wait()
+		wg.Go(func() {
+			if err := d.Write(t.Context(), add("waiting")); !errors.Is(err, ErrClosed) {
+				t.Error(err)
+			}
+		})
+		synctest.Wait()
+		wg.Go(func() { check(t, d.Close()) })
+		synctest.Wait()
+		close(release)
+		wg.Wait()
+		check(t, d.Close())
+		if err := d.Read(t.Context(), func(*Tx) error { return nil }); !errors.Is(err, ErrClosed) {
+			t.Error(err)
+		}
+	})
+}
+
+func TestReceipts(t *testing.T) {
+	d := open(t, privateDir(t))
+	r := Request{Scope: "pr-1", Actor: "owner", Operation: "create member", Key: "k", Digest: [32]byte{1}}
+	replay := func(r Request) (result string, found bool, err error) {
+		err = d.Write(t.Context(), func(tx *Tx) (err error) {
+			result, found, err = Replay(tx, r)
+			return err
+		})
+		return
+	}
+	if _, found, err := replay(r); found || err != nil {
+		t.Fatal(found, err)
+	}
+	check(t, d.Write(t.Context(), func(tx *Tx) error { return Save(tx, r, "mb-1") }))
+	if got, found, err := replay(r); got != "mb-1" || !found || err != nil {
+		t.Fatal(got, found, err)
+	}
+	other := r
+	other.Digest = [32]byte{2}
+	if _, _, err := replay(other); !errors.Is(err, ErrConflict) || !errors.Is(err, problem.Conflict) {
+		t.Fatal(err)
+	}
+	for _, change := range []func(*Request){
+		func(r *Request) { r.Scope = "pr-2" }, func(r *Request) { r.Actor = "ag-1" }, func(r *Request) { r.Operation = "send" }, func(r *Request) { r.Key = "k2" },
+	} {
+		other := r
+		change(&other)
+		if _, found, err := replay(other); found || err != nil {
+			t.Error("another request matched", other)
+		}
+	}
+	r.Key = ""
+	if _, _, err := replay(r); !errors.Is(err, problem.Invalid) {
+		t.Fatal(err)
+	}
+}
+
+func TestSchemaFiles(t *testing.T) {
+	dir := privateDir(t)
+	check(t, open(t, dir, testSchema).Close())
+	check(t, open(t, dir, testSchema).Close())
+	if _, err := Open(t.Context(), dir, notes(`CREATE TABLE notes (id INTEGER PRIMARY KEY) STRICT`)); err == nil {
+		t.Fatal("accepted an edited schema file")
+	}
+	more := Schema{Module: "notes", Files: fstest.MapFS{
+		"schema/001.sql": testSchema.Files.(fstest.MapFS)["schema/001.sql"],
+		"schema/002.sql": {Data: []byte(`ALTER TABLE notes ADD COLUMN at INTEGER`)},
+	}}
+	d := open(t, dir, more)
+	check(t, d.Write(t.Context(), func(tx *Tx) error { _, err := tx.Exec(`INSERT INTO notes(text, at) VALUES('x', 1)`); return err }))
+	check(t, d.Close())
+	gap := Schema{Module: "gap", Files: fstest.MapFS{"schema/002.sql": {Data: []byte(`SELECT 1`)}}}
+	if _, err := Open(t.Context(), dir, more, gap); err == nil {
+		t.Fatal("accepted a gap in the numbers")
+	}
+}
+
+func TestSlowWriteIsLogged(t *testing.T) {
+	var log bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(old)
+	d := open(t, privateDir(t))
+	check(t, d.Write(t.Context(), func(*Tx) error { time.Sleep(slowWrite + 10*time.Millisecond); return nil }))
+	if !strings.Contains(log.String(), "slow database write") || !strings.Contains(log.String(), "store_test.go") {
+		t.Fatal(log.String())
+	}
+}
+
+// The cases that need a process of their own. TestProcess runs them.
+var processes = map[string]func(*testing.T, *DB, string){
+	"stop": func(t *testing.T, d *DB, point string) {
+		faulttest.StopAt(point)
+		check(t, d.Write(t.Context(), func(tx *Tx) error {
+			return errors.Join(add("one")(tx), Save(tx, Request{Key: "k"}, "one"))
+		}))
+	},
+	"nested": func(t *testing.T, d *DB, _ string) {
+		_ = d.Write(t.Context(), func(*Tx) error { return d.Write(t.Context(), add("nested")) })
+	},
+}
+
+func TestProcess(t *testing.T) {
+	name, arg, _ := strings.Cut(os.Getenv("STORE_TEST"), ",")
+	if run := processes[name]; run != nil {
+		run(t, open(t, os.Getenv("STORE_TEST_DIR"), testSchema), arg)
+	}
+}
+
+func process(t *testing.T, dir, name string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestProcess$", "-test.timeout=20s")
+	cmd.Env = append(os.Environ(), "STORE_TEST="+name, "STORE_TEST_DIR="+dir)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestStopAtEachPoint(t *testing.T) {
+	for point, want := range map[string]int{"store/write/before-commit": 0, "store/write/after-commit": 1} {
+		dir := privateDir(t)
+		out, err := process(t, dir, "stop,"+point)
+		if exit := new(exec.ExitError); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+			t.Fatalf("%s: not stopped: %v\n%s", point, err, out)
+		}
+		d := open(t, dir, testSchema)
+		var found bool
+		check(t, d.Read(t.Context(), func(tx *Tx) (err error) { _, found, err = Replay(tx, Request{Key: "k"}); return err }))
+		if got := len(all(t, d)); got != want || found != (want == 1) {
+			t.Errorf("%s: %d notes, receipt %v", point, got, found)
+		}
+		check(t, d.Write(t.Context(), add("still works")))
+	}
+}
+
+func TestSecondProcessIsRefused(t *testing.T) {
+	dir := privateDir(t)
+	d := open(t, dir, testSchema)
+	if out, err := process(t, dir, "stop,none"); err == nil || !strings.Contains(out, ErrLocked.Error()) {
+		t.Fatal(err, out)
+	}
+	check(t, d.Close())
+	if out, err := process(t, dir, "stop,none"); err != nil {
+		t.Fatal(err, out)
+	}
+}
+
+func TestNestedWriteFailsWithStacks(t *testing.T) {
+	out, err := process(t, privateDir(t), "nested")
+	if err == nil || !strings.Contains(out, "a write is stuck") || !strings.Contains(out, "store_test.go") {
+		t.Fatal(err, out)
+	}
+}

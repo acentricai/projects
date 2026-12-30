@@ -1,0 +1,30 @@
+// Command core-dev is Core for development and system tests. It can stop itself
+// at a named crash point, and it will offer the scripted provider.
+package main
+
+import (
+	"context"
+	"flag"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/acentricai/projects/core/internal/app"
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
+)
+
+func main() {
+	var c app.Config
+	flag.StringVar(&c.State, "state", "", "private directory for the database and operator.sock")
+	flag.StringVar(&c.Client, "client", "", "path of the socket for Gateway")
+	stopAt := flag.String("stop-at", "", "kill Core when it reaches this crash point")
+	flag.Parse()
+	faulttest.StopAt(*stopAt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := app.Run(ctx, c); err != nil {
+		slog.Error("Core stopped", "error", err)
+		os.Exit(1)
+	}
+}
