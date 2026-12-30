@@ -1,5 +1,5 @@
 // Package link is what Core and the Host program share: the operations of a
-// Machine, and later the identity, the transport and the messages between them.
+// Machine, the identity, the transport and the messages between them.
 //
 // Does: names the operations and checks their values.
 // Owns: nothing stored.
