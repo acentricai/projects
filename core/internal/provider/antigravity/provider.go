@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,6 +55,7 @@ type Provider struct {
 	sessions                             *session.Store
 	binary, version, work, home, account string
 	env                                  []string
+	listen                               func(string, string) (net.Listener, error)
 }
 
 var _ provider.Provider = (*Provider)(nil)
@@ -123,7 +125,7 @@ func setupProvider(ctx context.Context, o Options, version string) (*Provider, e
 	if err != nil {
 		return nil, err
 	}
-	p := &Provider{work: session.Work(home), binary: binary, version: version}
+	p := &Provider{work: session.Work(home), binary: binary, version: version, listen: net.Listen}
 	p.env = []string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "HOME=" + home, "USERPROFILE=" + home, "BROWSER=true", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}
 	for _, key := range []string{"PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		if v, ok := os.LookupEnv(key); ok {
