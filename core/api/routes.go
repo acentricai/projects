@@ -15,6 +15,7 @@ var Routes = slices.Concat(
 	CommandRoutes,
 	memberRoutes,
 	messageRoutes,
+	accountRoutes,
 	ownerRoutes,
 	projectRoutes,
 )

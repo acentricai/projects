@@ -38,9 +38,12 @@ const unreachable = "Can’t reach your core. Try again.";
 
 export class CallError extends Error {
   readonly code: FailureCode;
-  constructor(code: FailureCode, message: string) {
+  /** After a conflict about a revision: the object as it is now, in the form of the route's response. */
+  readonly current?: unknown;
+  constructor(code: FailureCode, message: string, current?: unknown) {
     super(message);
     this.code = code;
+    this.current = current;
   }
 }
 
@@ -104,10 +107,14 @@ export async function request<T>(
 }
 
 async function failure(response: Response) {
-  const { code, message } = ((await response.json().catch(() => null)) ?? {}) as { code?: FailureCode; message?: string };
+  const { code, message, current } = ((await response.json().catch(() => null)) ?? {}) as {
+    code?: FailureCode;
+    message?: string;
+    current?: unknown;
+  };
   if (code === "signed_out") signedOut();
   if (!code && response.status === 404) return new CallError("not_found", "This does not exist.");
   // Without a code, something in front of Core answered.
   if (!code) return new CallError("unreachable", unreachable);
-  return new CallError(code, gatewayErrors[code as keyof typeof gatewayErrors] ?? message ?? unreachable);
+  return new CallError(code, gatewayErrors[code as keyof typeof gatewayErrors] ?? message ?? unreachable, current);
 }

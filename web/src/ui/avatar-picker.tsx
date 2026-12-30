@@ -17,7 +17,7 @@ export function AvatarPicker({
   /** The current picture, shown beside the gradients. */
   children: ReactNode;
   save: (message: string, change: () => Promise<AvatarLook>) => void;
-  update: (value: Blob | number) => Promise<AvatarLook>;
+  update: (avatar: AvatarLook) => Promise<AvatarLook>;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -28,7 +28,7 @@ export function AvatarPicker({
       try {
         const picture = await shrinkPicture(file);
         if (!picture) throw new CallError("invalid", "Can’t read that image. Try another.");
-        return await update(picture);
+        return await update({ picture });
       } finally {
         setBusy(false);
       }
@@ -53,7 +53,7 @@ export function AvatarPicker({
               aria-pressed={selected}
               disabled={busy}
               onClick={() => {
-                if (!selected) save(label + " avatar updated", () => update(n));
+                if (!selected) save(label + " avatar updated", () => update({ gradient: n }));
               }}
             />
           );

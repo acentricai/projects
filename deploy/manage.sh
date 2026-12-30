@@ -11,7 +11,7 @@ healthy() {
     for _ in {1..30}; do
         if systemctl is-active --quiet projects-core && systemctl is-active --quiet projects-gateway &&
             "${probe[@]}" --unix-socket /var/lib/projects-core/operator.sock http://localhost/v1/status | grep -q "${rev:0:12}" &&
-            "${probe[@]}" http://127.0.0.1:8788/v1/status | grep -q "${rev:0:12}"; then
+            "${probe[@]}" -o /dev/null http://127.0.0.1:8788/pair; then
             return 0
         fi
         sleep 1

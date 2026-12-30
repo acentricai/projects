@@ -1,5 +1,65 @@
 // Made by `make types` from core/api. Do not edit.
 
+export interface Account {
+  id: string;
+  name: string;
+  provider: AccountProvider;
+  state: AccountState;
+  email?: string;
+  plan?: string;
+  workspace?: string;
+  problem?: string;
+  /** See SetCompaction. */
+  compaction: number;
+  /** Changes with name or compaction, not observations. */
+  revision: number;
+}
+
+export interface AccountCode {
+  code: string;
+}
+
+export type AccountFlow = "browser" | "device_code" | "code";
+
+/** AccountLogin disappears on success or cancellation. Only code flow takes input. */
+export interface AccountLogin {
+  id: string;
+  provider: AccountProvider;
+  account?: string;
+  flow: AccountFlow;
+  status: AccountLoginStatus;
+  url?: string;
+  user_code?: string;
+  expires_at?: string;
+  /** invalid_code (try again), expired or sign_in_failed. */
+  problem?: string;
+}
+
+export type AccountLoginStatus = "starting" | "waiting" | "checking" | "failed";
+
+export type AccountProvider = "codex" | "claude" | "antigravity";
+
+/**
+ * AccountSettings lists accounts oldest first, without contacting any provider.
+ * GET one account to check its current identity and plan.
+ */
+export interface AccountSettings {
+  accounts: Account[];
+  /** Only for the client that started it. */
+  login?: AccountLogin;
+}
+
+/** AccountSignIn starts an attempt. Poll GET /v1/accounts for progress. */
+export interface AccountSignIn {
+  provider: AccountProvider;
+  /** Reconnect a signed-out account instead of creating one. */
+  account?: string;
+  /** Defaults to device_code for Codex, code for the others. */
+  flow?: AccountFlow;
+}
+
+export type AccountState = "connected" | "signed_out" | "unverified" | "identity_mismatch";
+
 /** AttachMachine binds a Machine to an already enrolled Host. */
 export interface AttachMachine {
   host_id: string;
@@ -124,6 +184,11 @@ export interface CoreKey {
   public_key: string;
 }
 
+export interface CreateAccount {
+  provider: AccountProvider;
+  name: string;
+}
+
 /**
  * CreateMember starts a member with its first message. Its name is the beginning of
  * that message. The answer comes before its Machine is ready.
@@ -161,6 +226,12 @@ export interface CreateProject {
    */
   size?: string;
   machine?: string;
+}
+
+export interface CreditBalance {
+  has_credits: boolean;
+  unlimited: boolean;
+  balance?: string;
 }
 
 /** DeleteProject repeats the current name, so that nobody deletes the wrong one. */
@@ -288,6 +359,49 @@ export interface JoinMachineNetwork {
   network_id: string;
 }
 
+/** Keep spending controls attached to their pool, even without a measured window. */
+export interface LimitPool {
+  id: string;
+  name?: string;
+  spend_control_reached?: boolean;
+  reached_type?: string;
+  credits?: CreditBalance;
+  individual_limit?: SpendLimit;
+}
+
+export interface LimitWindow {
+  id: string;
+  kind: string;
+  label: string;
+  group?: string;
+  pool_id?: string;
+  model_prefixes?: string[];
+  models?: string[];
+  window_minutes?: number;
+  used_percent: number;
+  remaining_percent: number;
+  exhausted: boolean;
+  resets_at?: string;
+  needs_refresh?: boolean;
+}
+
+/**
+ * Limits is a point-in-time observation. An absent control is unknown.
+ * A full window alone says nothing about other pools or paid overage.
+ */
+export interface Limits {
+  account: string;
+  provider: string;
+  plan?: string;
+  checked_at: string;
+  unavailable?: string;
+  ordinary_usage_allowed?: boolean;
+  extra_usage_enabled?: boolean;
+  zero_spend_cap?: boolean;
+  pools?: LimitPool[];
+  windows: LimitWindow[];
+}
+
 export interface MachineNetwork {
   network_id: string;
   hostname: string;
@@ -355,6 +469,11 @@ export interface Member {
 
 export type MemberRole = "manager" | "member";
 
+export interface MemberUsage {
+  total: Usage;
+  shares: UsageShare[];
+}
+
 export interface Message {
   id: string;
   /** Puts messages in order. Later ones have higher numbers. */
@@ -365,6 +484,33 @@ export interface Message {
   sent_at: string;
   reply?: Reply;
   attachments: Attachment[];
+}
+
+export interface MissingUsage {
+  input: number;
+  cached: number;
+  writes: number;
+  output: number;
+}
+
+/**
+ * Model uses the concrete ID, not an alias. Under /projects/{project},
+ * accounts, models and settings are limited to what that project may use.
+ * If controls are unknown, GET the individual model to probe them.
+ */
+export interface Model {
+  id: string;
+  aliases?: string[];
+  name: string;
+  description?: string;
+  is_default: boolean;
+  /** null: unknown; []: no levels. */
+  reasoning: string[] | null;
+  default_reasoning?: string;
+  /** Must choose a level or Persistent. */
+  requires_reasoning: boolean;
+  /** null: unknown. */
+  persistent: boolean | null;
 }
 
 /** ModelGrant allows a model, except for some settings. */
@@ -393,6 +539,16 @@ export interface Owner {
   revision: number;
 }
 
+export interface PreviewLimits {
+  grants: Grants;
+  /** Empty for every selectable granted model. */
+  model?: string;
+}
+
+export interface PreviewModels {
+  grants: Grants;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -402,6 +558,11 @@ export interface Project {
   manager: string;
   /** Goes up with every edit. */
   revision: number;
+}
+
+export interface RenameAccount {
+  revision: number;
+  name: string;
 }
 
 /** Reply is the message that another one answers. */
@@ -434,6 +595,20 @@ export interface SendMessage {
 
 /** Sender is one of the two sides of a conversation. */
 export type Sender = "owner" | "member";
+
+export interface SetCompaction {
+  revision: number;
+  /** Codex threshold or Claude window (at least 100000). Zero restores default. */
+  tokens: number;
+}
+
+export interface SpendLimit {
+  unit: string;
+  used: string;
+  limit: string;
+  remaining_percent?: number;
+  resets_at?: string;
+}
 
 /**
  * StartCommand executes either a Bash script or a program with literal arguments.
@@ -470,8 +645,47 @@ export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "ch
 /** Upload is a body that is the file itself, not JSON. */
 export type Upload = Blob;
 
+/**
+ * Usage counts settled turns separately from pending ones. Null means no
+ * measurement. Each missing count refers only to settled turns.
+ */
+export interface Usage {
+  runs: number;
+  pending: number;
+  input_tokens: number | null;
+  cached_input_tokens: number | null;
+  cache_write_tokens: number | null;
+  output_tokens: number | null;
+  missing: MissingUsage;
+}
+
+export interface UsageShare {
+  account: string;
+  agent: string;
+  provider: string;
+  model: string;
+  usage: Usage;
+}
+
+export interface ValidateChoice {
+  grants: Grants;
+  choice: Choice;
+}
+
 /** Every route that a browser may call. */
 export interface Routes {
+  "DELETE /v1/account-logins/{login}": { key: false };
+  "POST /v1/account-logins/{login}": { key: false; request: AccountCode };
+  "POST /v1/account-logins": { key: false; request: AccountSignIn };
+  "PUT /v1/accounts/{account}/compaction": { key: false; request: SetCompaction; response: Account };
+  "GET /v1/accounts/{account}/limits": { key: false; response: Limits };
+  "GET /v1/accounts/{account}/models/{model}": { key: false; response: Model };
+  "GET /v1/accounts/{account}/models": { key: false; response: Model[] };
+  "POST /v1/accounts/{account}/sign-out": { key: false; response: Account };
+  "DELETE /v1/accounts/{account}": { key: false };
+  "GET /v1/accounts/{account}": { key: false; response: Account };
+  "PATCH /v1/accounts/{account}": { key: false; request: RenameAccount; response: Account };
+  "GET /v1/accounts": { key: false; response: AccountSettings };
   "GET /v1/boat": { key: false; response: BoatAccount };
   "PUT /v1/boat": { key: false; request: EditBoat; response: BoatAccount };
   "GET /v1/changes": { key: false; events: Change };
@@ -484,6 +698,9 @@ export interface Routes {
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
+  "GET /v1/projects/{project}/accounts/{account}/models/{model}": { key: false; response: Model };
+  "GET /v1/projects/{project}/accounts/{account}/models": { key: false; response: Model[] };
+  "GET /v1/projects/{project}/accounts": { key: false; response: Account[] };
   "GET /v1/projects/{project}/attachments/{attachment}": { key: false };
   "POST /v1/projects/{project}/attachments": { key: false; request: Upload; response: Attachment };
   "GET /v1/projects/{project}/avatar/{version}": { key: false };

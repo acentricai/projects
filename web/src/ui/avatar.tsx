@@ -1,6 +1,6 @@
 import "./avatar.css";
 
-/** What an owner or a project looks like. picture is an address. */
+/** A gradient or a picture. To show it, picture is an address. To save a new one, it is a PNG in base64. */
 export type AvatarLook = { gradient?: number; picture?: string };
 
 export function Avatar({ gradient = 0, picture }: AvatarLook) {
