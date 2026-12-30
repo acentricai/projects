@@ -114,6 +114,25 @@ func newDesk(t *testing.T) *desk {
 	return d
 }
 
+// run lets the agents work until the test ends.
+func (d *desk) run() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = d.loop.Run(ctx, silent{}) }()
+	d.t.Cleanup(func() { cancel(); d.Accounts.Close(); <-done })
+}
+
+func (d *desk) turn() *scripted.Turn {
+	d.t.Helper()
+	select {
+	case x := <-d.turns:
+		return x
+	case <-time.After(10 * time.Second):
+		d.t.Fatal("no turn")
+		return nil
+	}
+}
+
 func (d *desk) write(fn func(*store.Tx) error) error { return d.DB.Write(d.t.Context(), fn) }
 
 func (d *desk) owner(key string, c *Change) (messages.Message, error) {
@@ -247,23 +266,15 @@ func TestGrantsChangeDuringSend(t *testing.T) {
 // message still arrives, and is there when it can continue.
 func TestChangeStopsConversation(t *testing.T) {
 	d := newDesk(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); _ = d.loop.Run(ctx, silent{}) }()
-	t.Cleanup(func() { cancel(); d.Accounts.Close(); <-done })
+	d.run()
 	_, err := d.owner("a", nil)
 	check(t, err)
-	select {
-	case x := <-d.turns:
-		x.Finish("done")
-	case <-time.After(10 * time.Second):
-		t.Fatal("no turn")
-	}
+	d.turn().Finish("done")
 	status := func(ok func(loop.Status) bool) {
 		t.Helper()
 		var st loop.Status
 		for range 5000 {
-			check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
+			check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
 				all, err := d.loop.Status(tx, []id.Agent{d.member.Agent})
 				st = all[d.member.Agent]
 				return err
@@ -280,7 +291,7 @@ func TestChangeStopsConversation(t *testing.T) {
 	m, err := d.owner("b", &Change{accounts.Choice{Account: d.one, Model: scripted.Model}, next})
 	check(t, err)
 	status(func(st loop.Status) bool { return st.Problem == loop.HandoffUnsupported && st.Inputs == 1 })
-	check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
+	check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
 		list, _, err := messages.Before(tx, d.member.Member, 0)
 		if len(list) != 2 || list[1].ID != m.ID {
 			t.Fatal(list)

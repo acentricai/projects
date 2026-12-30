@@ -234,6 +234,7 @@ func (s *Service) setPhase(slot *slot, p Phase) {
 // which can be busy while the agent is idle.
 type Status struct {
 	Activity Activity
+	Paused   bool            // Also while the agent is archived.
 	Phase    Phase           // Only while a turn is prepared, runs or settles.
 	Since    time.Time       // Of the phase.
 	Run      id.Run          // The turn that is running or uncertain.
@@ -294,7 +295,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		if due > 0 && st.Waiting != "" {
 			st.Until = time.Unix(0, due).UTC()
 		}
-		if paused {
+		if st.Paused = paused; paused {
 			st.Activity = Paused
 		}
 		if !slices.Contains(active, a) {

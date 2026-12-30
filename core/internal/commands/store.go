@@ -132,6 +132,23 @@ func (s *Service) List(ctx context.Context, m id.Machine) (out []Status, err err
 	return out, err
 }
 
+// Running returns the unfinished commands of all agents, in the order they started.
+func Running(tx *store.Tx) (out []Status, err error) {
+	rows, err := tx.Query(columns + `WHERE finished=0 AND kind='bash' ORDER BY submitted,id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		st, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
+}
+
 func (s *Service) insert(tx *store.Tx, req store.Request, st *Status) error {
 	if st.Agent != "" {
 		err := tx.QueryRow(`INSERT INTO command_numbers(machine,agent,number) VALUES(?,?,1)
