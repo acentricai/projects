@@ -194,8 +194,8 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	if err := opts.Validate(); err != nil {
 		return Status{}, err
 	}
-	online := lease.Machine.Info().Online
 	fault.Point("commands/start/before-claim")
+	ready := lease.Ready()
 	err = s.db.Write(ctx, func(tx *store.Tx) error {
 		if err := lookup(tx); err != nil || found {
 			return err
@@ -206,7 +206,7 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 		if err := s.ctx.Err(); err != nil {
 			return err
 		}
-		if !online {
+		if !ready {
 			return link.ErrOffline
 		}
 		if err := lease.HoldCommand(tx); err != nil {
