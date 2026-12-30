@@ -72,6 +72,14 @@ func (s *Service) BindSetup(tx *store.Tx, m id.Machine, key string, c id.Command
 		return err
 	}
 	if n, _ := result.RowsAffected(); n != 1 {
+		// An already attached Machine can run an independent setup command.
+		ready, err := s.Ready(tx, m)
+		if err != nil {
+			return err
+		}
+		if ready {
+			return nil
+		}
 		return problem.Conflict
 	}
 	return nil
@@ -95,6 +103,11 @@ func (s *Service) runSetup(r record) {
 	timeout := time.Duration(r.timeoutMS) * time.Millisecond
 	if timeout == 0 {
 		timeout = defaultSetupTimeout
+	}
+	if s.handlers.Commands == nil {
+		r.Setup.State, r.Setup.Reason = "failed", "dispatch"
+		s.settle(r, "setup")
+		return
 	}
 	cmd, err := s.handlers.Commands.RunSetup(s.life, r.ID, r.setupKey, script, timeout)
 	if s.life.Err() != nil {
@@ -150,7 +163,7 @@ func (s *Service) SetupLogs(ctx context.Context, m id.Machine) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if r.Setup.Command == "" {
+	if r.Setup.Command == "" || s.handlers.Commands == nil {
 		return "", problem.NotFound
 	}
 	return s.handlers.Commands.SetupLogs(ctx, r.Setup.Command)

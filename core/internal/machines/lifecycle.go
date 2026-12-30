@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"time"
 
@@ -200,14 +201,19 @@ func (s *Service) Provision(tx *store.Tx, m id.Machine) error {
 
 // Ready means provisioning finished, not that the Host is currently online.
 func (s *Service) Ready(tx *store.Tx, m id.Machine) (bool, error) {
-	r, err := load(tx, m)
+	var state State
+	var reason string
+	err := tx.QueryRow(`SELECT state,problem FROM machines WHERE id=?`, m).Scan(&state, &reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, problem.NotFound
+	}
 	if err != nil {
 		return false, err
 	}
-	if r.State == Removing || r.Problem != "" {
+	if state == Removing || reason != "" {
 		return false, problem.Unavailable.Errorf("Machine provisioning failed")
 	}
-	return r.State == Attached, nil
+	return state == Attached, nil
 }
 
 func (s *Service) WaitReady(ctx context.Context, m id.Machine) error {

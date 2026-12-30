@@ -126,6 +126,12 @@ func (s *Service) AcquireSetup(ctx context.Context, m id.Machine, key string) (L
 	return s.acquire(ctx, m, key, false, true)
 }
 
+// AcquireNetworkSource pins a live source during forwarding, including
+// while a setup script runs. It is not a grant to launch ordinary work.
+func (s *Service) AcquireNetworkSource(ctx context.Context, m id.Machine) (Lease, error) {
+	return s.acquire(ctx, m, "", true, false)
+}
+
 // AcquireSetupOutput allows diagnosis of a failed script, not a launch.
 func (s *Service) AcquireSetupOutput(ctx context.Context, m id.Machine) (Lease, error) {
 	return s.acquire(ctx, m, "", true, false)
