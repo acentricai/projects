@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -14,7 +15,9 @@ import (
 
 // Family is a member with its subagents.
 type Family struct {
-	Subject        // Its first agent.
+	Subject   // Its first agent.
+	Choice    accounts.Choice
+	Revision  int64
 	Creator   Role // Human or Manager.
 	Created   time.Time
 	Updated   time.Time // Its name, choice or archive, or with a new subagent.
@@ -50,7 +53,8 @@ func FindMember(tx *store.Tx, p id.Project, m id.Member) (Family, error) {
 // families returns the member m, or all if it is empty.
 func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 	rows, err := tx.Query(`SELECT CASE WHEN a.parent IS NULL THEN m.role ELSE 'subagent' END, m.project, m.id, a.id, coalesce(a.parent, ''),
- CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived, m.creator, m.created, m.updated FROM agents a JOIN members m ON m.id = a.member
+ CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived,
+ m.account, a.model, a.reasoning, a.persistent, m.revision, m.creator, m.created, m.updated FROM agents a JOIN members m ON m.id = a.member
  WHERE m.project=? AND (?='' OR m.id=?) ORDER BY m.role <> 'manager', m.created, m.id, a.parent IS NOT NULL, a.created, a.id`, p, m, m)
 	if err != nil {
 		return nil, err
@@ -61,7 +65,8 @@ func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 		var x Family
 		var created, updated int64
 		s := &x.Subject
-		if err := rows.Scan(&s.Role, &s.Project, &s.Member, &s.Agent, &s.Parent, &s.Name, &s.Machine, &s.Cwd, &s.Archived, &x.Creator, &created, &updated); err != nil {
+		if err := rows.Scan(&s.Role, &s.Project, &s.Member, &s.Agent, &s.Parent, &s.Name, &s.Machine, &s.Cwd, &s.Archived,
+			&x.Choice.Account, &x.Choice.Model, &x.Choice.Reasoning, &x.Choice.Persistent, &x.Revision, &x.Creator, &created, &updated); err != nil {
 			return nil, err
 		}
 		if s.Role == Subagent {

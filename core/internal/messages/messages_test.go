@@ -349,3 +349,40 @@ func TestRecoveryMessage(t *testing.T) {
 		t.Fatal(in)
 	}
 }
+
+func TestUnreadsBatch(t *testing.T) {
+	o := newOffice(t)
+	m1 := o.must(o.member, "human", "from member")
+	_ = o.must(o.manager, "human", "from manager")
+	check(t, o.db.Read(t.Context(), func(tx *store.Tx) error {
+		empty, err := Unreads(tx, nil)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("empty Unreads: %v %v", empty, err)
+		}
+		got, err := Unreads(tx, []id.Member{o.member.Member, o.manager.Member, "mb-unknown"})
+		if err != nil {
+			return err
+		}
+		for _, m := range []id.Member{o.member.Member, o.manager.Member} {
+			want, err := Unread(tx, m)
+			if err != nil || got[m] != want || want == 0 {
+				t.Fatalf("member %s: got %d, want %d (err=%v)", m, got[m], want, err)
+			}
+		}
+		if got["mb-unknown"] != 0 {
+			t.Fatalf("unknown member unread: %d", got["mb-unknown"])
+		}
+		return nil
+	}))
+	check(t, o.write(func(tx *store.Tx) error { return o.s.MarkRead(tx, o.member.Member, m1.Number) }))
+	check(t, o.db.Read(t.Context(), func(tx *store.Tx) error {
+		got, err := Unreads(tx, []id.Member{o.member.Member, o.manager.Member})
+		if err != nil {
+			return err
+		}
+		if got[o.member.Member] != 0 || got[o.manager.Member] == 0 {
+			t.Fatalf("after MarkRead: %+v", got)
+		}
+		return nil
+	}))
+}

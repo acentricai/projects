@@ -2,6 +2,7 @@ package machines
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -32,9 +33,15 @@ func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool
 		return sample, true, nil
 	}
 	s.mu.RLock()
-	sample.PowerProblem = s.powerProblems[m]
+	powerProblem := s.powerProblems[m]
 	held := s.leases[m] > 0
 	s.mu.RUnlock()
+	s.finishSample(&sample, h, target, attempts, issue, powerProblem, held)
+	return sample, true, nil
+}
+
+func (s *Service) finishSample(sample *events.MachineSample, h id.Host, target string, attempts int, issue string, powerProblem, held bool) {
+	sample.PowerProblem = powerProblem
 	if host, err := s.hosts.Machine(h); err == nil {
 		_, ready := s.hosts.Ready(h)
 		online := host.Info().Online
@@ -68,7 +75,6 @@ func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool
 	} else {
 		sample.Problem = "registration"
 	}
-	return sample, true, nil
 }
 
 // Health is a passive, display-safe view. A sleeping sandbox is offline,
@@ -80,27 +86,95 @@ type Health struct {
 }
 
 func (s *Service) Health(tx *store.Tx, m id.Machine) (Health, error) {
-	sample, ok, err := s.Sample(tx, m)
+	all, err := s.Healths(tx, []id.Machine{m})
 	if err != nil {
 		return Health{}, err
 	}
+	h, ok := all[m]
 	if !ok {
-		var state State
-		if err := tx.QueryRow(`SELECT state FROM machines WHERE id=? AND state!='removing'`, m).Scan(&state); errors.Is(err, sql.ErrNoRows) {
-			return Health{}, problem.NotFound
-		} else if err != nil {
-			return Health{}, err
+		return Health{}, problem.NotFound
+	}
+	return h, nil
+}
+
+// Healths returns the passive health view for each existing non-removing Machine.
+// Missing or removing Machines are omitted from the map.
+func (s *Service) Healths(tx *store.Tx, ids []id.Machine) (map[id.Machine]Health, error) {
+	out := make(map[id.Machine]Health, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	seen := make(map[id.Machine]struct{}, len(ids))
+	unique := make([]id.Machine, 0, len(ids))
+	for _, m := range ids {
+		if _, ok := seen[m]; !ok {
+			seen[m] = struct{}{}
+			unique = append(unique, m)
 		}
-		return Health{State: "starting"}, nil
 	}
-	result := health(sample)
+	list, err := json.Marshal(unique)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT m.id, m.state, m.updating, m.update_target, m.update_attempts, m.update_issue, coalesce(m.host, ''), m.token IS NULL, m.problem, m.restart_issue, CASE WHEN m.token IS NULL THEN 0 ELSE m.generation END
+ FROM json_each(?) given JOIN machines m ON m.id = given.value WHERE m.state != 'removing'`, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type row struct {
+		id           id.Machine
+		state        State
+		sample       events.MachineSample
+		host         id.Host
+		target       string
+		attempts     int
+		issue        string
+		powerProblem bool
+		held         bool
+		previous     Health
+	}
+	scanned := make([]row, 0, len(unique))
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.id, &r.state, &r.sample.Updating, &r.target, &r.attempts, &r.issue, &r.host,
+			&r.sample.Existing, &r.sample.Problem, &r.sample.RestartIssue, &r.sample.RestartGeneration); err != nil {
+			return nil, err
+		}
+		r.sample.Machine = r.id
+		scanned = append(scanned, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
 	s.mu.RLock()
-	previous := s.observed[m]
-	s.mu.RUnlock()
-	if previous.State == result.State && previous.Idle == result.Idle {
-		result.Since = previous.Since
+	for i := range scanned {
+		r := &scanned[i]
+		r.powerProblem = s.powerProblems[r.id]
+		r.held = s.leases[r.id] > 0
+		r.previous = s.observed[r.id]
 	}
-	return result, nil
+	s.mu.RUnlock()
+
+	for i := range scanned {
+		r := &scanned[i]
+		if r.state != Attached && r.state != Restarting {
+			out[r.id] = Health{State: "starting"}
+			continue
+		}
+		r.sample.Restarting = r.state == Restarting
+		if !r.sample.Restarting && !r.sample.Updating {
+			s.finishSample(&r.sample, r.host, r.target, r.attempts, r.issue, r.powerProblem, r.held)
+		}
+		result := health(r.sample)
+		if r.previous.State == result.State && r.previous.Idle == result.Idle {
+			result.Since = r.previous.Since
+		}
+		out[r.id] = result
+	}
+	return out, nil
 }
 
 // ObserveHealth uses the same samples as member changes. A first observation

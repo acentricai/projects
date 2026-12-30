@@ -134,17 +134,26 @@ func (s *Service) StuckTurns(tx *store.Tx) (out []StuckTurn, err error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(left) == 0 {
+		return nil, nil
+	}
+	turns := make([]turn, 0, len(left))
+	agents := make([]id.Agent, 0, len(left))
 	for _, run := range left {
 		t, err := readTurn(tx, run)
 		if err != nil {
 			return nil, err
 		}
-		all, err := s.Status(tx, []id.Agent{t.Agent})
-		if err != nil {
-			return nil, err
-		}
+		turns = append(turns, t)
+		agents = append(agents, t.Agent)
+	}
+	all, err := s.Status(tx, agents)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range turns {
 		if all[t.Agent].Stuck {
-			out = append(out, StuckTurn{t.Subject, run})
+			out = append(out, StuckTurn{t.Subject, t.run})
 		}
 	}
 	return out, nil

@@ -112,3 +112,45 @@ func TestUpdateAdvice(t *testing.T) {
 	}))
 	expect("boat", "updating")
 }
+
+func TestHealthsBatch(t *testing.T) {
+	db := storetest.Open(t, events.Schema, Schema)
+	ctx := t.Context()
+	host := &linktest.Machine{}
+	s := New(db, events.New(), registry{host})
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,state,host,token) VALUES
+			('ready','attached','h1','tok1'),
+			('starting','provisioning',NULL,'tok2'),
+			('restarting','restarting','h3','tok3'),
+			('removing','removing','h4','tok4')`)
+		return err
+	}))
+	check(t, db.Read(ctx, func(tx *store.Tx) error {
+		empty, err := s.Healths(tx, nil)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("empty Healths: %v %v", empty, err)
+		}
+		ids := []id.Machine{"ready", "starting", "restarting", "removing", "missing", "ready"}
+		got, err := s.Healths(tx, ids)
+		if err != nil {
+			return err
+		}
+		if len(got) != 3 {
+			t.Fatalf("got %d entries, want 3: %+v", len(got), got)
+		}
+		for _, m := range []id.Machine{"ready", "starting", "restarting"} {
+			want, err := s.Health(tx, m)
+			if err != nil || got[m] != want {
+				t.Fatalf("machine %s: got %+v, want %+v (err=%v)", m, got[m], want, err)
+			}
+		}
+		if _, ok := got["removing"]; ok {
+			t.Fatal("removing machine included")
+		}
+		if _, ok := got["missing"]; ok {
+			t.Fatal("missing machine included")
+		}
+		return nil
+	}))
+}

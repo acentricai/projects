@@ -160,11 +160,7 @@ func Members(work workflows.Members) Handlers {
 					return err
 				}
 				slices.Reverse(list[1:]) // The Manager stays first.
-				var all []team.Subject
-				for _, m := range list {
-					all = append(all, m.Subject)
-				}
-				if out, err = v.members(tx, all); err != nil {
+				if out, err = v.members(tx, list); err != nil {
 					return err
 				}
 				head, err = work.Log.Head(tx)
@@ -218,17 +214,25 @@ type views struct {
 }
 
 func (v views) member(tx *store.Tx, who team.Subject) (api.Member, error) {
-	list, err := v.members(tx, []team.Subject{who})
+	f, err := team.FindMember(tx, who.Project, who.Member)
+	if err != nil {
+		return api.Member{}, err
+	}
+	list, err := v.members(tx, []team.Family{f})
 	if err != nil {
 		return api.Member{}, err
 	}
 	return list[0], nil
 }
 
-func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
-	var agents []id.Agent
-	for _, who := range all {
-		agents = append(agents, who.Agent)
+func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
+	agents := make([]id.Agent, len(all))
+	memberIDs := make([]id.Member, len(all))
+	machineIDs := make([]id.Machine, len(all))
+	for i, f := range all {
+		agents[i] = f.Agent
+		memberIDs[i] = f.Member
+		machineIDs[i] = f.Machine
 	}
 	states, err := v.loop.Status(tx, agents)
 	if err != nil {
@@ -246,26 +250,33 @@ func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
 		}
 		stuck[t.Member] = append(stuck[t.Member], s)
 	}
-	var out []api.Member
-	for _, who := range all {
-		saved, _, _, err := team.Assignment(tx, who.Agent)
-		if err != nil {
-			return nil, err
+	healths, err := v.machines.Healths(tx, machineIDs)
+	if err != nil {
+		return nil, err
+	}
+	unreads, err := messages.Unreads(tx, memberIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]api.Member, 0, len(all))
+	for _, f := range all {
+		st := states[f.Agent]
+		m := api.Member{
+			ID:       f.Member,
+			Stuck:    stuck[f.Member],
+			Role:     api.MemberRole(f.Role),
+			Name:     f.Name,
+			Archived: f.Archived,
+			Revision: f.Revision,
+			Choice:   api.Choice{Account: f.Choice.Account, Model: f.Choice.Model, Reasoning: string(f.Choice.Reasoning), Persistent: f.Choice.Persistent},
+			Unread:   unreads[f.Member],
 		}
-		st := states[who.Agent]
-		m := api.Member{ID: who.Member, Stuck: stuck[who.Member], Role: api.MemberRole(who.Role), Name: who.Name, Archived: who.Archived, Choice: api.Choice{Account: saved.Account, Model: saved.Model, Reasoning: string(saved.Reasoning), Persistent: saved.Persistent}}
 		if why := stopped(st); why != "" {
 			m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == "" || st.Waiting == loop.Ready}
 		}
-		if m.Revision, err = team.MemberRevision(tx, who.Member); err != nil {
-			return nil, err
-		}
 		m.Busy = !m.Archived && m.Stop == nil && (st.Run != "" || st.Inputs > 0)
 		m.Phase, m.PhaseSince = phase(st)
-		if m.Machine, err = v.machine(tx, who.Machine); err != nil {
-			return nil, err
-		}
-		if m.Unread, err = messages.Unread(tx, who.Member); err != nil {
+		if m.Machine, err = v.memberMachine(tx, f.Machine, healths); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -273,21 +284,30 @@ func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
 	return out, nil
 }
 
+func (v views) memberMachine(tx *store.Tx, m id.Machine, healths map[id.Machine]machines.Health) (api.MemberMachine, error) {
+	h, ok := healths[m]
+	if !ok {
+		return api.MemberMachine{State: api.MachineOffline, Reason: "The Machine does not exist any more."}, nil
+	}
+	out := memberMachine(h)
+	if out.State == api.MachineStarting {
+		if _, err := v.machines.Ready(tx, m); errors.Is(err, problem.Unavailable) {
+			out.Reason, out.Retryable = "The Machine could not be set up.", true
+		} else if err != nil && !errors.Is(err, problem.NotFound) {
+			return api.MemberMachine{}, err
+		}
+	}
+	return out, nil
+}
+
 // machine says how the Machine of a member is. One that is being removed is gone for
 // the owner already.
 func (v views) machine(tx *store.Tx, m id.Machine) (api.MemberMachine, error) {
-	h, err := v.machines.Health(tx, m)
-	if errors.Is(err, problem.NotFound) {
-		return api.MemberMachine{State: api.MachineOffline, Reason: "The Machine does not exist any more."}, nil
-	}
+	healths, err := v.machines.Healths(tx, []id.Machine{m})
 	if err != nil {
 		return api.MemberMachine{}, err
 	}
-	out := memberMachine(h)
-	if _, err := v.machines.Ready(tx, m); errors.Is(err, problem.Unavailable) && out.State == api.MachineStarting {
-		out.Reason, out.Retryable = "The Machine could not be set up.", true
-	}
-	return out, nil
+	return v.memberMachine(tx, m, healths)
 }
 
 // phase leaves out what the loop still does after the end of a turn.

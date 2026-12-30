@@ -70,3 +70,57 @@ func TestMembers(t *testing.T) {
 		return err
 	}))
 }
+
+func TestFamilyChoiceRevisionAndAgentStates(t *testing.T) {
+	f := newFamily(t)
+	check(t, f.write(t, func(tx *store.Tx) error { return f.s.SetArchived(tx, f.second.Agent, true) }))
+	var beforeRev int64
+	check(t, f.db.Read(t.Context(), func(tx *store.Tx) error {
+		all, err := Members(tx, f.manager.Project)
+		if err != nil {
+			return err
+		}
+		for _, fam := range all {
+			wantChoice, _, _, err := Assignment(tx, fam.Agent)
+			if err != nil {
+				return err
+			}
+			wantRev, err := MemberRevision(tx, fam.Member)
+			if err != nil {
+				return err
+			}
+			if fam.Choice != wantChoice || fam.Revision != wantRev {
+				t.Fatalf("member %s: got (%+v, %d), want (%+v, %d)", fam.Member, fam.Choice, fam.Revision, wantChoice, wantRev)
+			}
+			if fam.Member == f.member.Member {
+				beforeRev = fam.Revision
+			}
+		}
+		states, err := AgentStates(tx, []id.Agent{f.manager.Agent, f.member.Agent, f.second.Agent, "ag-missing"})
+		if err != nil {
+			return err
+		}
+		if len(states) != 3 || !states[f.manager.Agent] || !states[f.member.Agent] || states[f.second.Agent] {
+			t.Fatalf("unexpected AgentStates: %+v", states)
+		}
+		if _, ok := states["ag-missing"]; ok {
+			t.Fatalf("missing agent included: %+v", states)
+		}
+		empty, err := AgentStates(tx, nil)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("empty AgentStates: %v %v", empty, err)
+		}
+		return nil
+	}))
+	check(t, f.write(t, func(tx *store.Tx) error { return f.s.Rename(tx, f.member.Member, "Renamed") }))
+	check(t, f.db.Read(t.Context(), func(tx *store.Tx) error {
+		fam, err := FindMember(tx, f.manager.Project, f.member.Member)
+		if err != nil {
+			return err
+		}
+		if fam.Revision != beforeRev+1 {
+			t.Fatalf("revision did not increment: got %d, want %d", fam.Revision, beforeRev+1)
+		}
+		return nil
+	}))
+}
