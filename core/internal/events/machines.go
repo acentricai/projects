@@ -82,14 +82,14 @@ type binding struct {
 func (l *Log) ObserveMachines(ctx context.Context, db *store.DB, sample func(*store.Tx) ([]MachineSample, error)) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
-	var previous map[binding]bool
+	var previous map[binding]MachineSample
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		next := map[binding]bool{}
+		next := map[binding]MachineSample{}
 		err := db.Write(ctx, func(tx *store.Tx) error {
 			all, err := sample(tx)
 			if err != nil {
@@ -97,13 +97,19 @@ func (l *Log) ObserveMachines(ctx context.Context, db *store.DB, sample func(*st
 			}
 			for _, s := range all {
 				key := binding{s.Project, s.Member, s.Machine}
+				next[key] = s
+				prior, seen := previous[key]
+				if !seen || prior != s {
+					if err := l.Touch(tx, Member, string(s.Member)); err != nil {
+						return err
+					}
+				}
 				reason, observed := s.status()
 				if !observed {
 					continue
 				}
 				if reason != "" {
-					next[key] = true
-					if !previous[key] {
+					if old, _ := prior.status(); !seen || old == "" {
 						continue
 					}
 				}
