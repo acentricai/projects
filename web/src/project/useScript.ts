@@ -17,7 +17,9 @@ export function useScript<T extends { revision: number; script: string }>(query:
   const [pending, setPending] = useState(0);
 
   useEffect(() => {
-    if (!pending && draft === undefined) saved.current = value;
+    if (pending || (draft !== undefined && draft !== value?.script)) return;
+    saved.current = value;
+    if (draft !== undefined) setDraft(undefined);
   }, [value, draft, pending]);
 
   function enqueue(field: string, change: (before: T) => Promise<T | undefined>) {

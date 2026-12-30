@@ -20,6 +20,9 @@ async function settings() {
 
 test("queue size behind a blur, roll it back on failure, keep unsaved setup until reload", async () => {
   const { server, config } = await settings();
+  server.projects.push(fakeProject("pr-two", "Research"));
+  server.routes.set("GET /v1/projects/pr-two/machines", () => ({ size: "small", script: "", revision: 1 }));
+  server.routes.set("GET /v1/projects/pr-two/template", () => idle);
   const edits: EditMachineDefaults[] = [];
   let release!: () => void;
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -58,6 +61,14 @@ test("queue size behind a blur, roll it back on failure, keep unsaved setup unti
   await setup.press("Control+s");
   await notice.getByText("Machine setup script updated").waitFor();
   assert.equal(await p.locator(".script-body strong").count(), 0);
+  await button(p, "Project, Design").click();
+  await option(/^Research/).click();
+  await button(p, "Machine size, Small").waitFor();
+  assert.equal(await setup.inputValue(), "");
+  await button(p, "Project, Research").click();
+  await option(/^Design/).click();
+  await button(p, "Machine size, Large").waitFor();
+  assert.match(await setup.inputValue(), /<strong>literal/);
   const cleared = p.waitForResponse((response) => response.url().endsWith(machines) && response.request().method() === "PATCH");
   await setup.fill("");
   await setup.blur();
@@ -137,6 +148,10 @@ test("large scripts stay editable without highlighting and oversized UTF-8 is ne
   server.routes.set("PATCH " + machines, () => assert.fail("rejected scripts must stay local"));
   const p = await paired(server, { path: "/settings/machines" });
   const setup = p.getByRole("textbox", { name: "Machine setup script" });
+  await setup.fill("echo \0");
+  await setup.blur();
+  await p.getByRole("main").getByText(/null characters/).waitFor();
+  await button(p, "Reload settings").click();
   await setup.fill("#" + "é".repeat(524288));
   assert.equal(await p.locator(".script-body .sh-comment").count(), 0);
   await setup.press("Control+s");

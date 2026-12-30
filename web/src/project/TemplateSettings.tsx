@@ -149,8 +149,9 @@ export function TemplateSettings({
                     {logs ? "Hide logs" : "Logs"}
                   </Button>
                 )}
+                {/* Close confirmation if a live update replaces the visible script. */}
                 {(view.active || draft || view.error) && (
-                  <Dialog.Root>
+                  <Dialog.Root key={draft}>
                     <Dialog.Trigger asChild>
                       <Button size="small" disabled={locked}>
                         Reset
@@ -173,6 +174,7 @@ export function TemplateSettings({
                             <Dialog.Close asChild>
                               <Button
                                 kind="danger"
+                                disabled={locked}
                                 onClick={() => change("clear")}
                               >
                                 Reset template
