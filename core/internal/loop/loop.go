@@ -71,6 +71,16 @@ type Service struct {
 
 	mu    sync.Mutex // Only for the fields below. Never held while anything else happens.
 	slots map[id.Agent]*slot
+	ended map[id.Agent]ended
+}
+
+// ended is the last turn of an agent that was settled, and the phase it was in then.
+// A transaction that began before still sees the turn as unsettled when its slot is
+// already gone.
+type ended struct {
+	run   id.Run
+	phase Phase
+	since time.Time
 }
 
 // slot reserves an agent for one goroutine, from the decision to run or repair it
@@ -88,7 +98,7 @@ type slot struct {
 // New also marks the turns that the last process was running as uncertain. Run
 // looks at them.
 func New(ctx context.Context, db *store.DB, log *events.Log, a Accounts) (*Service, error) {
-	s := &Service{db: db, log: log, accounts: a, changed: make(chan struct{}, 1), slots: map[id.Agent]*slot{}}
+	s := &Service{db: db, log: log, accounts: a, changed: make(chan struct{}, 1), slots: map[id.Agent]*slot{}, ended: map[id.Agent]ended{}}
 	return s, db.Write(ctx, func(tx *store.Tx) error {
 		left, err := runs(tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='active'`))
 		if err != nil {
