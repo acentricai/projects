@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { call, CallError, explain } from "../api/client.ts";
 import type { Member, MemberMachine } from "../api/generated.ts";
 import type { Project } from "../data/projects.ts";
-import { Button, useToast } from "../ui/index.ts";
+import { Button, useLasting, useToast } from "../ui/index.ts";
 
 type Props = {
   project: Project;
@@ -15,12 +15,15 @@ type Props = {
 
 /**
  * Says that the setup of the Machine failed, and starts it again. Or that the Machine
- * hangs, and restarts it after a question. Other states are no fault.
+ * hangs, and restarts it after a question. Or that the owner's own computer is offline.
+ * Other states are no fault: a sandbox sleeps when nobody needs it.
  */
 export function MachineNotice({ project, member, machine, onChange }: Props) {
   const notify = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A computer connects again by itself after a restart of Core.
+  const away = useLasting(machine.state === "offline" && !machine.restartable, 5000);
   const pending = useRef<{ request: string; key: string }>(undefined);
   // The next failure is a new request, also if the answer to the last one was lost.
   useEffect(() => {
@@ -81,6 +84,12 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
       onChange(machine || undefined);
     });
 
+  if (away)
+    return (
+      <div className="chat-problem flex" role="status">
+        {machine.reason || "The computer is offline. You can still send messages."}
+      </div>
+    );
   if (machine.state === "restarting")
     return (
       <div className="chat-problem flex" role="status">

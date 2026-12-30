@@ -520,6 +520,23 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   await p.getByText("Start your work in Default").waitFor();
 });
 
+test("says that the computer is offline, and still sends", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await p.getByText("Start your work in Default").waitFor();
+  const text = p.getByText("The computer is offline. You can still send messages.");
+  const manager = chat.manager();
+  chat.set(manager, { machine: { state: "offline", restartable: false, retryable: false } });
+  await text.waitFor();
+  await field(p).fill("Go on");
+  await field(p).press("Enter");
+  await said(p, "Manager").waitFor();
+  await text.waitFor();
+  await shot(p, "manager-offline");
+  chat.set(manager, { machine: { state: "ready", restartable: false, retryable: false } });
+  await text.waitFor({ state: "detached" });
+});
+
 test("starts a failed setup again, for a member and for the Manager", async () => {
   const { fake, chat } = await two();
   const member = chat.add("pr-one", "Night shift");
