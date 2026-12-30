@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/acentricai/projects/host/internal/daemon"
 	m "github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/conformancetest"
 	"github.com/acentricai/projects/internal/link/remote"
@@ -40,8 +39,8 @@ func TestConformanceOperations(t *testing.T) {
 			defer cancel()
 			d := host(t)
 			var machine m.Machine = d
-			// Refuse test port requests without probing unrelated local services.
-			check(t, d.SetPortPolicy(daemon.PortPolicy{Restrict: true}))
+			_, err := d.ReserveControlPort(1) // The one that a step asks for.
+			check(t, err)
 			if mode == "remote" {
 				machine = connect(t, d)
 			}

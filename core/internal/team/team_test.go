@@ -281,11 +281,6 @@ func TestProjects(t *testing.T) {
 		if !reflect.DeepEqual(all, want) {
 			t.Error(all)
 		}
-		for m, want := range map[id.Machine]bool{f.manager.Machine: true, f.member.Machine: true, "m-free": false} {
-			if got, e := MachineAssigned(tx, m); got != want || e != nil {
-				t.Error(m, got, e)
-			}
-		}
 		return err
 	}))
 }

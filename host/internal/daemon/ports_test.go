@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -46,11 +45,8 @@ func TestPortDiscovery(t *testing.T) {
 			if list[i].PID != os.Getpid() || list[i].Process == "" {
 				t.Fatalf("missing owner: %+v", list[i])
 			}
-			check(t, d.SetPortPolicy(PortPolicy{Restrict: true}))
-			if _, err := d.DialLoopback(ctx, port); !errors.Is(err, m.ErrDenied) {
-				t.Fatalf("discovery granted access: %v", err)
-			}
-			check(t, d.SetPortPolicy(PortPolicy{Restrict: true, Allowed: []uint16{port}, Control: []uint16{port}}))
+			_, err = d.ReserveControlPort(port)
+			check(t, err)
 			list, err = d.ListPorts(ctx)
 			check(t, err)
 			if slices.ContainsFunc(list, func(p m.Port) bool { return p.Number == port }) {
@@ -93,12 +89,6 @@ func TestPortStreams(t *testing.T) {
 		t.Run(addr, func(t *testing.T) {
 			d := testDaemon(t, t.TempDir())
 			ln, port := listenLocal(t, addr)
-			policy := PortPolicy{Restrict: true, Allowed: []uint16{port}}
-			check(t, d.SetPortPolicy(policy))
-			policy.Allowed[0] = 0
-			if err := d.SetPortPolicy(PortPolicy{Control: []uint16{0}}); !errors.Is(err, m.ErrInvalid) {
-				t.Fatal(err)
-			}
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			conn, err := d.DialLoopback(ctx, port)
@@ -115,10 +105,6 @@ func TestPortStreams(t *testing.T) {
 			defer peer.Close()
 			check(t, conn.SetDeadline(deadline))
 			check(t, peer.SetDeadline(deadline))
-			check(t, d.SetPortPolicy(PortPolicy{Restrict: true}))
-			if _, err := d.DialLoopback(t.Context(), port); !errors.Is(err, m.ErrDenied) {
-				t.Fatal(err)
-			}
 			const msg = "\x00\xffhello"
 			for _, pair := range [][2]net.Conn{{conn, peer}, {peer, conn}} {
 				_, err := io.WriteString(pair[0], msg)
@@ -134,41 +120,9 @@ func TestPortStreams(t *testing.T) {
 	}
 }
 
-// Without a policy every loopback port is reachable. A paired client can
-// reach them from a command anyway.
-func TestPortsOpenByDefault(t *testing.T) {
-	d := testDaemon(t, t.TempDir())
-	_, port := listenLocal(t, "127.0.0.1:0")
-	_, other := listenLocal(t, "127.0.0.1:0")
-	reach := func(port uint16) error {
-		conn, err := d.DialLoopback(t.Context(), port)
-		if err == nil {
-			conn.Close()
-		}
-		return err
-	}
-	check(t, reach(port))
-	// A list that would be ignored is a mistake, not an open policy.
-	if err := d.SetPortPolicy(PortPolicy{Allowed: []uint16{port}}); !errors.Is(err, m.ErrInvalid) {
-		t.Fatal("accepted allowed ports without Restrict", err)
-	}
-	check(t, d.SetPortPolicy(PortPolicy{Restrict: true, Allowed: []uint16{port}}))
-	check(t, reach(port))
-	if err := reach(other); !errors.Is(err, m.ErrDenied) {
-		t.Fatal("reached a port outside the list", err)
-	}
-	// The daemon's own listeners stay out of reach under any policy.
-	check(t, d.SetPortPolicy(PortPolicy{Control: []uint16{port}}))
-	check(t, reach(other))
-	if err := reach(port); !errors.Is(err, m.ErrDenied) {
-		t.Fatal("reached a control port", err)
-	}
-}
-
 func TestPortErrors(t *testing.T) {
 	d := testDaemon(t, t.TempDir())
 	ln, port := listenLocal(t, "127.0.0.1:0")
-	check(t, d.SetPortPolicy(PortPolicy{Restrict: true, Allowed: []uint16{port}}))
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := d.ListPorts(ctx); !errors.Is(err, context.Canceled) {
@@ -189,23 +143,6 @@ func TestPortErrors(t *testing.T) {
 	}
 }
 
-func TestPortPolicyConcurrent(t *testing.T) {
-	d := testDaemon(t, t.TempDir())
-	_, port := listenLocal(t, "127.0.0.1:0")
-	var wg sync.WaitGroup
-	for range 12 {
-		wg.Go(func() {
-			if err := d.SetPortPolicy(PortPolicy{Restrict: true, Allowed: []uint16{port}, Control: []uint16{port}}); err != nil {
-				t.Error(err)
-			}
-			if _, err := d.DialLoopback(t.Context(), port); !errors.Is(err, m.ErrDenied) {
-				t.Error(err)
-			}
-		})
-	}
-	wg.Wait()
-}
-
 func TestControlReservations(t *testing.T) {
 	d := testDaemon(t, t.TempDir())
 	defer d.Close()
@@ -216,16 +153,14 @@ func TestControlReservations(t *testing.T) {
 	check(t, err)
 	second, err := d.ReserveControlPort(5000)
 	check(t, err)
-	check(t, d.SetPortPolicy(PortPolicy{Restrict: true, Allowed: []uint16{5000}, Control: []uint16{5001}}))
 	first()
 	first()
-	if !slices.Contains(d.ports.snapshot().Control, uint16(5000)) {
+	if !slices.Contains(d.ports.control(), uint16(5000)) {
 		t.Fatal("released another listener's reservation")
 	}
 	second()
-	policy := d.ports.snapshot()
-	if !slices.Equal(policy.Control, []uint16{5001}) || !slices.Equal(policy.Allowed, []uint16{5000}) {
-		t.Fatal(policy)
+	if left := d.ports.control(); len(left) != 0 {
+		t.Fatal(left)
 	}
 }
 

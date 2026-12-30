@@ -371,31 +371,3 @@ func TestCloseDuringIO(t *testing.T) {
 		}
 	}
 }
-
-func TestExpiringGrantClosesIdleSession(t *testing.T) {
-	p := paired(t)
-	ctx := t.Context()
-	key := p.client.Peer()
-	until := time.Now().Add(450 * time.Millisecond)
-	check(t, p.server.TrustClientUntil(ctx, key, "temporary", until))
-	c, s := pair(t, p)
-	st, err := c.OpenStream(ctx)
-	check(t, err)
-	defer st.Close()
-	incoming, err := s.AcceptStream(ctx)
-	check(t, err)
-	defer incoming.Close()
-	select {
-	case <-s.Done():
-		if time.Now().Before(until) {
-			t.Fatal("session closed before expiry")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("live session survived expiry")
-	}
-	if err := p.server.AuthorizeClient(ctx, key.PublicKey); !errors.Is(err, m.ErrDenied) {
-		t.Fatal(err)
-	}
-	check(t, p.server.TrustClient(ctx, key, "restored"))
-	pair(t, p)
-}

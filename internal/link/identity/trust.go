@@ -16,7 +16,6 @@ type TrustedPeer struct {
 	Peer      Peer
 	Label     string
 	TrustedAt time.Time
-	ExpiresAt time.Time `json:",omitzero"` // Zero grants permanent access.
 }
 
 // TrustedMachine binds a logical machine to its expected public key.
@@ -43,32 +42,7 @@ func enroll[K comparable](list map[K]TrustedPeer, id K, peer Peer, label string)
 // TrustClient grants this key full client access. Repeating enrollment
 // updates the label without changing the original trust time.
 func (i *Identity) TrustClient(ctx context.Context, peer Peer, label string) error {
-	return i.grant(ctx, peer, label, time.Time{})
-}
-
-// TrustClientUntil grants access up to a host-clock deadline. A later
-// TrustClient call explicitly changes this back to a permanent grant.
-func (i *Identity) TrustClientUntil(ctx context.Context, peer Peer, label string, until time.Time) error {
-	if !until.After(time.Now()) {
-		return machines.ErrInvalid
-	}
-	return i.grant(ctx, peer, label, until.UTC())
-}
-
-func (i *Identity) grant(ctx context.Context, peer Peer, label string, until time.Time) error {
-	return i.update(ctx, func(r *installation) error {
-		if err := enroll(r.Clients, peer.ID, peer, label); err != nil {
-			return err
-		}
-		if !until.IsZero() {
-			// Older daemons must reject this record rather than ignore the deadline.
-			r.Version = 2
-		}
-		t := r.Clients[peer.ID]
-		t.ExpiresAt = until
-		r.Clients[peer.ID] = t
-		return nil
-	})
+	return i.update(ctx, func(r *installation) error { return enroll(r.Clients, peer.ID, peer, label) })
 }
 
 // TrustedClients returns an independent snapshot sorted by peer ID.
@@ -88,22 +62,15 @@ func (i *Identity) TrustedClients(ctx context.Context) ([]TrustedPeer, error) {
 // AuthorizeClient checks a key authenticated by the transport. Never pass
 // an unverified client claim here. Recheck for each new session.
 func (i *Identity) AuthorizeClient(ctx context.Context, key ed25519.PublicKey) error {
-	_, err := i.ClientGrant(ctx, key)
-	return err
-}
-
-// ClientGrant returns the current grant for an authenticated client key.
-// Expired entries remain visible to administrators through TrustedClients.
-func (i *Identity) ClientGrant(ctx context.Context, key ed25519.PublicKey) (TrustedPeer, error) {
 	r, err := i.read(ctx)
 	if err != nil {
-		return TrustedPeer{}, err
+		return err
 	}
 	t, ok := r.Clients[fingerprint(key)]
-	if !ok || !bytes.Equal(key, t.Peer.PublicKey) || (!t.ExpiresAt.IsZero() && !time.Now().Before(t.ExpiresAt)) {
-		return TrustedPeer{}, machines.ErrDenied
+	if !ok || !bytes.Equal(key, t.Peer.PublicKey) {
+		return machines.ErrDenied
 	}
-	return t, nil
+	return nil
 }
 
 // RevokeClient removes incoming access. Repeating a revocation is safe.
