@@ -15,6 +15,7 @@ import (
 	handlers "github.com/acentricai/projects/core/internal/api"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault"
+	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/tools"
@@ -33,7 +34,7 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, hosts.Schema)
+	db, err := store.Open(ctx, c.State, events.Schema, github.Schema, hosts.Schema)
 	if err != nil {
 		return err
 	}
@@ -44,10 +45,17 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 
+	git := github.New(ctx, db, log, github.Production)
+	defer git.Close()
+	if err := git.Recover(ctx); err != nil {
+		return err
+	}
+
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
-		handlers.Clients(),
+		handlers.Clients(git.DropClient),
+		handlers.GitHub(git),
 		handlers.Hosts(links),
 	)
 	if err != nil {
@@ -82,6 +90,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	defer links.Close()
+	git.Run()
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
 	if inbound == nil {

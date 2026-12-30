@@ -88,7 +88,7 @@ func (g *Service) Close() {
 	g.tasks.Wait()
 }
 
-func (g *Service) touch(tx *store.Tx) error { return g.log.Touch(tx, "github", "settings") }
+func (g *Service) touch(tx *store.Tx) error { return g.log.Touch(tx, events.GitHub, "settings") }
 
 func (g *Service) changed(tx *store.Tx, r sql.Result) error {
 	n, err := r.RowsAffected()
