@@ -185,3 +185,68 @@ func TestProjectAvatar(t *testing.T) {
 	}
 	s.request(t, "GET", p.Avatar.Picture+"x", "", nil, 404, nil)
 }
+
+func TestProjectSettings(t *testing.T) {
+	s := projectFixture(t)
+	var img bytes.Buffer
+	check(t, png.Encode(&img, image.NewGray(image.Rect(0, 0, 256, 256))))
+	s.in.Avatar = &api.NewAvatar{Picture: img.Bytes()}
+	var p api.Project
+	s.request(t, "POST", "/v1/projects", "general", s.in, 200, &p)
+	path := "/v1/projects/" + string(p.ID)
+	var defaults api.MachineDefaults
+	s.request(t, "GET", path+"/machines", "", nil, 200, &defaults)
+	if defaults.Size != "large" || defaults.Script != "" {
+		t.Fatal("wrong initial defaults")
+	}
+	for _, in := range []api.EditProject{{Revision: p.Revision, Timezone: new("Local")}, {Revision: p.Revision, Name: new(" ")}, {Revision: p.Revision, Timezone: new("Not/APlace")}} {
+		s.request(t, "PATCH", path, "", in, 400, nil)
+	}
+	var saved api.Project
+	s.request(t, "PATCH", path, "", api.EditProject{Revision: p.Revision, Name: new(" New "), Timezone: new("Europe/Berlin"), Avatar: &api.NewAvatar{Gradient: new(5)}}, 200, &saved)
+	if saved.Name != "New" || saved.Timezone != "Europe/Berlin" || saved.Avatar.Gradient == nil || *saved.Avatar.Gradient != 5 || saved.Revision <= p.Revision {
+		t.Fatal("wrong saved settings")
+	}
+	s.request(t, "GET", p.Avatar.Picture, "", nil, 404, nil)
+	script := "echo private-script\n"
+	change := api.EditMachineDefaults{Revision: defaults.Revision, Size: new("xlarge"), Script: &script}
+	var conflict struct {
+		Current api.SavedMachineDefaults `json:"current"`
+	}
+	s.request(t, "PATCH", path+"/machines", "", change, 409, &conflict)
+	if conflict.Current.Revision != saved.Revision {
+		t.Fatal("stale revision not reported")
+	}
+	change.Revision = conflict.Current.Revision
+	var ack api.SavedMachineDefaults
+	raw := s.request(t, "PATCH", path+"/machines", "", change, 200, &ack)
+	if ack.Revision <= saved.Revision || bytes.Contains(raw, []byte("script")) {
+		t.Fatal("wrong acknowledgment or leaked script")
+	}
+	for _, bad := range []api.EditMachineDefaults{{Size: new("bad")}, {Script: new("\x00")}, {Script: new(string(bytes.Repeat([]byte("x"), 1<<20+1)))}} {
+		bad.Revision = ack.Revision
+		s.request(t, "PATCH", path+"/machines", "", bad, 400, nil)
+	}
+	for _, route := range []string{path, "/v1/projects"} {
+		if bytes.Contains(s.request(t, "GET", route, "", nil, 200, nil), []byte("private-script")) {
+			t.Fatal("leaked setup script")
+		}
+	}
+	var latest api.MachineDefaults
+	s.request(t, "GET", path+"/machines", "", nil, 200, &latest)
+	if latest.Size != "xlarge" || latest.Script != script || latest.Revision != ack.Revision {
+		t.Fatal("wrong future settings")
+	}
+	reservations, err := s.ms.List(t.Context())
+	check(t, err)
+	if len(reservations) != 1 || reservations[0].Size != "large" {
+		t.Fatal("affected the existing reservation")
+	}
+	check(t, s.db.Read(t.Context(), func(tx *store.Tx) error {
+		setup, err := (workflows.Provisioning{Machines: s.ms}).Setup(tx, reservations[0].ID)
+		if setup != script {
+			return errors.New("explicit latest-script retry used old defaults")
+		}
+		return err
+	}))
+}
