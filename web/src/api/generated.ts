@@ -457,6 +457,15 @@ export interface MachineStatus {
   problem?: string;
 }
 
+export interface MachineTerminal {
+  id: string;
+  attached: boolean;
+  cwd: string;
+  cols: number;
+  rows: number;
+  started_at: string;
+}
+
 /**
  * MarkRead says that the owner has seen the messages up to one from the member. It
  * is the same for all devices and never goes back. Any other number is "invalid".
@@ -546,6 +555,20 @@ export interface NewAvatar {
 
 /** ObjectKind is the kind of an object that screens show. */
 export type ObjectKind = "account" | "github" | "machine" | "member" | "owner" | "project";
+
+/**
+ * OpenMachineTerminal starts a terminal, or connects to one that is running. With an
+ * ID, nothing else may be set. Without a size, a new one has 80 by 24.
+ */
+export interface OpenMachineTerminal {
+  id?: string;
+  /** Runs with bash -c. Left out is the login shell. */
+  command?: string;
+  cwd?: string;
+  env?: Record<string, string>;
+  cols?: number;
+  rows?: number;
+}
 
 /** Owner is the person this Core belongs to. */
 export interface Owner {

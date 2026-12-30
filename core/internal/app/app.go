@@ -96,6 +96,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.Boat(ms),
+		handlers.MachineTerminals(ms),
 		handlers.Commands(jobs),
 	)
 	if err != nil {
