@@ -151,11 +151,11 @@ func (s *Service) settle(parent context.Context, t turn, saved accounts.Choice, 
 		}
 		return errors.Join(ErrUnsettled, err, failure, s.db.Write(ctx, func(tx *store.Tx) error { return s.uncertain(tx, t) }))
 	}
-	_, limited := errors.AsType[*provider.LimitError](failure)
+	limit, limited := errors.AsType[*provider.LimitError](failure)
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
 		if limited {
 			// Together, or the inputs would be sent into the same limit again.
-			if err := s.hold(tx, t.Agent, saved, Limit); err != nil {
+			if err := s.hold(tx, t.Subject, saved, limit); err != nil {
 				return err
 			}
 		}

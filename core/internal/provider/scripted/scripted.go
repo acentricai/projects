@@ -92,8 +92,10 @@ func (p *Provider) ValidateSettings(ctx context.Context, model string, x provide
 	return m.ValidateSettings(x)
 }
 
-func (*Provider) Limits(context.Context) (provider.Limits, error) {
-	return provider.Limits{CheckedAt: time.Now(), Unavailable: provider.LimitsUnsupported}, nil
+func (p *Provider) Limits(context.Context) (provider.Limits, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return provider.Limits{AccountID: p.account, Provider: "scripted", CheckedAt: time.Now(), Unavailable: provider.LimitsUnsupported}, nil
 }
 
 func (p *Provider) Stats() provider.RuntimeStats {

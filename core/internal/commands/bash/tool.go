@@ -115,7 +115,7 @@ func (s *Service) Invoke(ctx context.Context, scope Scope, call string, raw []by
 		return commands.Receipt{}, err
 	}
 	if st.Mode == "" {
-		if err == nil && !st.Done() && wait > 0 {
+		if err == nil && !st.Done() && st.Problem != commands.OutcomeUnknown && wait > 0 {
 			_, err = s.jobs.Wait(ctx, st.ID, wait)
 		}
 		mode := commands.WaitElapsed

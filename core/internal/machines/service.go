@@ -160,8 +160,15 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode le
 		if state != Attached && !(state == SettingUp && (mode == setupLog || mode == networkSource || key != "" && key == attempt)) {
 			return problem.Unavailable.Errorf("Machine is not ready")
 		}
+		fault := s.fault(l.host)
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		// Archiving can freeze an idle sandbox without closing TCP. Its
+		// Host cannot reconnect until the first lease wakes Boat.
+		wake := fault == "host_timeout" && l.token != "" && s.leases[m] == 0
+		if fault != "" && !wake {
+			return problem.Unavailable.Errorf("Machine is not answering. %s", explain(fault))
+		}
 		if l.token != "" && (s.life == nil || s.life.Err() != nil) {
 			return link.ErrUnavailable
 		}

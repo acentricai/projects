@@ -23,6 +23,7 @@ type Daemon struct {
 	info      machines.Info
 	identity  *identity.Identity
 	closed    atomic.Bool
+	probing   atomic.Bool
 	terminals terminalSet
 	ports     portAccess
 	endpoints endpointSet
