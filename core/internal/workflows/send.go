@@ -1,8 +1,14 @@
 package workflows
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/automations"
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -10,15 +16,197 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 )
 
-// Send stores an owner message and delivers its input together. Append
-// resolves the recipient in the sender's project, after checking for a replay.
-func Send(tx *store.Tx, mail *messages.Service, p id.Project, to id.Member, key, content string) (messages.Message, error) {
-	if len(key) > 256 || strings.TrimSpace(key) == "" {
-		return messages.Message{}, problem.Invalid.Errorf("invalid message key")
+// Mail sends messages with everything that has to happen along with them.
+type Mail struct {
+	DB       *store.DB
+	Log      *events.Log
+	Accounts *accounts.Service
+	Team     *team.Service
+	Messages *messages.Service
+	// Automations of an archived member rest.
+	Automations *automations.Service
+}
+
+// OwnerMessage is what the owner sends to a member. The key makes a retry safe.
+type OwnerMessage struct {
+	Project     id.Project
+	To          id.Member
+	Key         string
+	Content     string
+	Attachments []id.Attachment
+	Change      *Change
+}
+
+// Change is another choice for a member. Before is what the person saw.
+type Change struct{ Before, Next accounts.Choice }
+
+// SendOwner stores a message of the owner, after it has changed the choice of the
+// member and reopened it. All of that happens, or nothing. It returns
+// team.ErrChanged if the choice is not Change.Before any more.
+//
+// A retry returns the first message, whatever has happened to the member, the
+// choice or the uploads since.
+func (m Mail) SendOwner(ctx context.Context, msg OwnerMessage) (sent messages.Message, err error) {
+	if len(msg.Key) > 256 || strings.TrimSpace(msg.Key) == "" {
+		return sent, problem.Invalid.Errorf("invalid message key")
 	}
-	from, err := team.Resolve(tx, team.Owner(p))
+	d := messages.Draft{To: string(msg.To), Content: msg.Content, Key: "owner:" + msg.Key}
+	for _, a := range msg.Attachments {
+		d.Attachments = append(d.Attachments, string(a))
+	}
+	if msg.Change != nil {
+		also, err := json.Marshal(msg.Change)
+		if err != nil {
+			return sent, err
+		}
+		d.Also = string(also)
+	}
+	replay := false
+	if err := m.DB.Read(ctx, func(tx *store.Tx) (err error) {
+		if d.From, err = team.Resolve(tx, team.Owner(msg.Project)); err != nil {
+			return err
+		}
+		sent, replay, err = messages.Replay(tx, d)
+		return err
+	}); err != nil || replay {
+		return sent, err
+	}
+	d.Files = m.Messages.Uploads(ctx, msg.Project, msg.Attachments)
+	// The choice is checked outside the transaction, and again if it changed since.
+	for range 3 {
+		var plan move
+		if msg.Change != nil {
+			if plan, err = m.plan(ctx, msg, d.Key); err != nil {
+				return sent, err
+			}
+		}
+		stale := false
+		err = m.DB.Write(ctx, func(tx *store.Tx) error {
+			if d.From, err = team.Resolve(tx, team.Owner(msg.Project)); err != nil {
+				return err
+			}
+			if plan.next != nil {
+				_, replay, err := messages.Sent(tx, d.From, d.Key)
+				if err != nil {
+					return err
+				}
+				if !replay {
+					if err := m.Team.SetSelections(tx, msg.To, plan.before, plan.next); err != nil {
+						stale = errors.Is(err, team.ErrChanged)
+						return err
+					}
+				}
+			}
+			sent, err = m.Deliver(tx, d)
+			return err
+		})
+		if !stale {
+			return sent, err
+		}
+	}
+	return sent, err
+}
+
+func (m Mail) plan(ctx context.Context, msg OwnerMessage, key string) (p move, err error) {
+	var grants accounts.Grants
+	replay := false
+	err = m.DB.Read(ctx, func(tx *store.Tx) error {
+		from, err := team.Resolve(tx, team.Owner(msg.Project))
+		if err != nil {
+			return err
+		}
+		if _, replay, err = messages.Sent(tx, from, key); err != nil || replay {
+			return err
+		}
+		if _, err = team.Route(tx, from, string(msg.To)); err != nil {
+			return err
+		}
+		p.before, grants, err = team.Selections(tx, msg.To)
+		return err
+	})
+	if err != nil || replay {
+		return move{}, err
+	}
+	if p.before[0].Choice != msg.Change.Before {
+		return move{}, team.ErrChanged
+	}
+	p.next, err = Choose(ctx, m.Accounts, p.before, grants, msg.Change.Next)
+	return p, err
+}
+
+// move is a checked change of choices, for team.SetSelections. Without next there
+// is nothing to change.
+type move struct{ before, next []team.Selection }
+
+// Choose returns the selections of a member and its subagents after the member
+// got another choice, see team.Selections. A subagent keeps its own choice if it is
+// possible with the account, and otherwise gets the one of the member.
+func Choose(ctx context.Context, ac *accounts.Service, before []team.Selection, g accounts.Grants, next accounts.Choice) ([]team.Selection, error) {
+	next, err := ac.ValidateChoice(ctx, next, g)
 	if err != nil {
-		return messages.Message{}, err
+		return nil, unchecked(ctx, err)
 	}
-	return mail.Append(tx, messages.Draft{From: from, To: string(to), Content: content, Key: "owner:" + key})
+	after := append([]team.Selection(nil), before...)
+	after[0].Choice = next
+	if next.Account == before[0].Choice.Account {
+		return after, nil
+	}
+	for i := range after[1:] {
+		sub := &after[i+1]
+		sub.Choice.Account = next.Account
+		kept, err := ac.ValidateChoice(ctx, sub.Choice, g)
+		if accounts.Refused(err) {
+			kept, err = next, nil
+		}
+		if err != nil {
+			return nil, unchecked(ctx, err) // Rather change nothing.
+		}
+		sub.Choice = kept
+	}
+	return after, nil
+}
+
+// unchecked hides the errors of providers, which can contain anything.
+func unchecked(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if _, ok := problem.Of(err); ok {
+		return err
+	}
+	if accounts.Refused(err) {
+		return accounts.ErrDenied
+	}
+	return problem.Unavailable.Errorf("the account cannot be used now, check that it is signed in")
+}
+
+// Deliver appends a message in tx. A direct message to an archived member reopens
+// it, but nothing reopens a subagent.
+func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) {
+	if _, replay, err := messages.Sent(tx, d.From, d.Key); err != nil {
+		return messages.Message{}, err
+	} else if !replay {
+		to, err := team.Route(tx, d.From, d.To)
+		if err != nil {
+			return messages.Message{}, err
+		}
+		if to.Archived && to.Delivery == team.Direct && to.Role == team.Member {
+			if err := m.Reopen(tx, to.Subject); err != nil {
+				return messages.Message{}, err
+			}
+		}
+	}
+	return m.Messages.Append(tx, d)
+}
+
+// Reopen continues an archived member. Its archived subagents stay archived.
+func (m Mail) Reopen(tx *store.Tx, who team.Subject) error {
+	if !who.Archived || who.Role != team.Member {
+		return nil
+	}
+	return errors.Join(
+		m.Team.SetArchived(tx, who.Agent, false),
+		m.Automations.SetArchived(tx, who.Member, false),
+		m.Log.Record(tx, events.Event{Project: who.Project, Member: who.Member, Type: events.MemberUnarchived}),
+	)
 }

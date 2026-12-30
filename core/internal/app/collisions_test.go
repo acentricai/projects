@@ -25,6 +25,7 @@ import (
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/tools"
+	"github.com/acentricai/projects/core/internal/workflows"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/linktest"
 	"github.com/acentricai/projects/internal/link/protocol"
@@ -75,7 +76,7 @@ func openSystem(t *testing.T, dir, profile string, play func(*scripted.Turn)) *s
 	s.account = a.ID
 	s.engine, err = loop.New(ctx, db, log, s.ac)
 	check(t, err)
-	s.native = &tools.Native{DB: db, Loop: s.engine, Jobs: jobs, Bash: bash.New(jobs), Mail: messages.New(log, s.engine)}
+	s.native = &tools.Native{DB: db, Loop: s.engine, Jobs: jobs, Bash: bash.New(jobs), Mail: workflows.Mail{DB: db, Log: log, Accounts: s.ac, Team: s.group, Messages: messages.New(log, s.engine)}}
 	return s
 }
 

@@ -1,3 +1,12 @@
+-- The person this Core belongs to. The name is empty until setup is finished.
+CREATE TABLE owner (
+ id INTEGER PRIMARY KEY CHECK (id = 1),
+ name TEXT NOT NULL DEFAULT '',
+ timezone TEXT NOT NULL DEFAULT 'UTC',
+ revision INTEGER NOT NULL DEFAULT 1 -- Of all settings in this row.
+) STRICT;
+INSERT INTO owner(id) VALUES(1);
+
 -- Revisions go up when something changes that decides how an agent may run: the
 -- grants of its project, its model, its account.
 CREATE TABLE projects (
