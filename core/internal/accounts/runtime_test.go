@@ -129,7 +129,7 @@ func TestProviderFailure(t *testing.T) {
 		if p != first {
 			t.Fatal("the failed startup was kept")
 		}
-		lost := errors.Join(provider.ErrSessionLost, provider.ErrWorkerLost)
+		lost := errors.Join(provider.ErrSessionLost, provider.ErrRuntimeLost)
 		attempts := 0
 		if err := s.with(ctx, id, func(context.Context, provider.Provider) error { attempts++; return lost }); err != lost || attempts != 1 {
 			t.Fatal("repeated work or changed the error", err)

@@ -21,6 +21,9 @@ const (
 	cursorAdvanceBatch = 256
 	// Coalesce continuous bursts of journal events to at most 5 Hz.
 	eventCoalesce = 200 * time.Millisecond
+	// Cap sleeps while a timer is pending so suspend or forward clock jumps
+	// are noticed promptly without polling when no timer is scheduled.
+	maxTimerSleep = 30 * time.Second
 )
 
 type pollResult struct {
@@ -45,7 +48,7 @@ func (s *Service) schedule(ctx context.Context) {
 		}
 		wait := time.Duration(-1)
 		if !res.nextAt.IsZero() {
-			wait = max(time.Until(res.nextAt), 0)
+			wait = min(max(res.nextAt.Sub(s.now()), 0), maxTimerSleep)
 		}
 		if res.retry && (wait < 0 || wait > time.Second) {
 			wait = time.Second
@@ -104,7 +107,7 @@ func (s *Service) poll(ctx context.Context) error {
 func (s *Service) pollOnce(ctx context.Context) (pollResult, error) {
 	var res pollResult
 	var work []candidate
-	nowMS := now().UnixMilli()
+	nowMS := s.now().UnixMilli()
 	err := s.db.Read(ctx, func(tx *store.Tx) error {
 		owners := map[id.Member]team.Subject{}
 		lookupOwner := func(project id.Project, member id.Member) (team.Subject, error) {
@@ -259,7 +262,7 @@ func (s *Service) processOne(tx *store.Tx, c candidate) (bool, error) {
 	if err != nil || !d.Enabled || d.Archived {
 		return false, err
 	}
-	at := now()
+	at := s.now()
 	if len(d.When.Events) > 0 {
 		return s.consume(tx, d, at)
 	}

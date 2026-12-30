@@ -16,12 +16,12 @@ type nativeModel struct {
 }
 
 func (p *Provider) Models(ctx context.Context) (provider.Catalog, error) {
-	return lifecycle.Models(ctx, p.runtime, func(ctx context.Context) (provider.Catalog, error) {
+	return lifecycle.Models(ctx, p.runtime, func(ctx context.Context) (out provider.Catalog, err error) {
 		s, err := p.checkout(ctx, "")
 		if err != nil {
 			return nil, err
 		}
-		defer p.checkin("", s)
+		defer p.checkin("", s, &err)
 		if _, err = p.readAccount(ctx, s.srv); err != nil {
 			return nil, err
 		}

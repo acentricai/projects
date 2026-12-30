@@ -418,6 +418,73 @@ test("loads earlier messages without moving, and catches up over several pages",
   await working(p).waitFor();
 });
 
+test("keeps the text steady while a person scrolls up", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const manager = chat.manager();
+  for (let i = 1; i <= 20; i++) {
+    chat.write(manager, `Note ${i}`);
+    chat.reply(manager, Array.from({ length: 1 + ((i * 7) % 9) }, (_, k) => `Paragraph ${k}. ` + "Words that fill the line. ".repeat(8)).join("\n\n"));
+  }
+  const p = await paired(fake);
+  await p.getByText("Note 20", { exact: true }).waitFor();
+  await p.locator(".message-body p:not(.message-text)").first().waitFor(); // Markdown is ready.
+  await p.waitForTimeout(600); // It is at rest.
+  const moved = await conversation(p).evaluate(async (el) => {
+    const frame = () => new Promise(requestAnimationFrame);
+    const middle = el.getBoundingClientRect().top + el.clientHeight / 2;
+    const jumps: number[] = [];
+    while (el.scrollTop > 200) {
+      const read = [...el.querySelectorAll("article")].find((a) => a.getBoundingClientRect().bottom > middle)!;
+      const before = read.getBoundingClientRect().top;
+      el.scrollTop -= 120;
+      for (let i = 0; i < 3; i++) await frame();
+      const jump = read.getBoundingClientRect().top - before - 120;
+      if (Math.abs(jump) > 2) jumps.push(Math.round(jump));
+    }
+    return jumps;
+  });
+  assert.deepEqual(moved, []);
+});
+
+test("leaves a person alone who scrolls up while the conversation glides to its end", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  for (let i = 1; i <= 24; i++) chat.write(chat.manager(), `Note ${i}\n\nwith more lines`);
+  const p = await paired(fake);
+  await p.getByText("Note 24").waitFor();
+  const end = () => conversation(p).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  await p.waitForTimeout(600); // It is at rest.
+  for (const key of ["", "Home"]) {
+    assert.ok((await end()) < 2);
+    await conversation(p).focus();
+    // Watches before the message comes, and scrolls as soon as the glide has started.
+    await conversation(p).evaluate((el, scroll) => {
+      const start = el.scrollTop;
+      const look = () => {
+        if (el.scrollTop <= start) return requestAnimationFrame(look);
+        if (scroll) el.scrollTop = 0;
+        el.dataset.glides = "yes";
+      };
+      delete el.dataset.glides;
+      look();
+    }, !key);
+    chat.write(chat.manager(), "A new one\n\nwith\n\nmany\n\nlines");
+    await p.locator(".conversation[data-glides]").waitFor();
+    if (key) await p.keyboard.press(key);
+    await p.waitForTimeout(700);
+    // The browser scrolls smoothly for a key, and what the glide still moved shifts its target a little.
+    await p.waitForFunction(() => document.querySelector(".conversation")!.scrollTop < 200, undefined, { timeout: 5000 });
+    await conversation(p).evaluate((el) => (el.scrollTop = el.scrollHeight));
+    await p.waitForTimeout(100);
+  }
+  // At the end it follows again.
+  chat.write(chat.manager(), "The last one");
+  await p.getByText("The last one").waitFor();
+  await p.waitForTimeout(700);
+  assert.ok((await end()) < 2);
+});
+
 test("shows replies as Markdown and never loads something from elsewhere", async () => {
   const { fake, chat } = await two();
   chat.reply(
@@ -684,9 +751,13 @@ test("says all the time that somebody works, and moves nothing for it", async ()
 test("continues without a turn that nobody can settle, only after a question", async () => {
   const { fake, chat } = await two();
   const member = chat.add("pr-one", "Night shift");
-  chat.set(member, { stuck: [{ turn: "run-own" }, { turn: "run-child", subagent: "Reader" }], stop: { reason: "checking", resume: false } });
+  chat.set(member, { stuck: [{ turn: "run-own" }, { turn: "run-child", subagent: "Reader" }], stop: { reason: "checking", resume: true } });
   const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
   await p.getByText("It’s unclear how the last turn ended.").waitFor();
+  assert.equal(await p.getByText("Checking how the last turn ended.").count(), 0); // Not both.
+  assert.equal(await button(p, "Resume").count(), 0);
+  const [checked] = await Promise.all([p.waitForResponse("**/resume"), button(p, "Check again").click()]);
+  assert.ok(checked.ok());
   await model(p, "GPT-6.3 Astra").click();
   await option(p, "Claude Opus 5.6").click();
   await field(p).fill("Go on");
@@ -713,6 +784,7 @@ test("continues without a turn that nobody can settle, only after a question", a
   await button(p, "Continue").click();
   await p.getByRole("dialog").waitFor({ state: "detached" });
   assert.deepEqual(chat.abandoned, ["run-own", "run-own"]);
+  await p.getByText("Continuing without the last turn. Its messages are sent again.").first().waitFor();
 
   await p.getByText("It’s unclear how the last turn of Reader ended.").waitFor();
   assert.equal(await links.count(), 1);
