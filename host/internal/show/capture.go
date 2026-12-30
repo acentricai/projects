@@ -1,0 +1,116 @@
+package show
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+)
+
+// Capture runs entirely on the Machine. The daemon supplies a different private
+// directory to each supervised command, including when Core is disconnected.
+func Capture(dir string, paths []string) error {
+	if len(paths) == 0 {
+		return errors.New("expected at least one image path")
+	}
+	if len(paths) > maxImages {
+		return errors.New("at most 16 images per command")
+	}
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir || dir == "/" {
+		return errors.New("run show inside a supervised command")
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return errors.New("command result directory is unavailable")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return errors.New("cannot open command result directory")
+	}
+	defer root.Close()
+
+	// Multiple show processes in one shell can publish concurrently. The
+	// directory itself is the lock, so no bookkeeping files enter the result.
+	lock, err := root.Open(".")
+	if err != nil {
+		return errors.New("cannot open command result directory")
+	}
+	defer lock.Close()
+	if held, err := lock.Stat(); err != nil || !os.SameFile(held, info) {
+		return errors.New("command result directory changed")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return errors.New("cannot lock command result directory")
+	}
+	var used budget
+	next, err := nextBatch(root, &used)
+	if err != nil {
+		return err
+	}
+	tmp := ".show-tmp-" + rand.Text()
+	if err := root.Mkdir(tmp, 0700); err != nil {
+		return errors.New("cannot prepare image result")
+	}
+	defer root.RemoveAll(tmp)
+	for i, path := range paths {
+		im, err := source(path, &used)
+		if err != nil {
+			return fmt.Errorf("%q: %w", path, err)
+		}
+		name := fmt.Sprintf("%s/%02d.%s", tmp, i+1, strings.TrimPrefix(im.MIMEType, "image/"))
+		if err := root.WriteFile(name, im.Data, 0600); err != nil {
+			return errors.New("cannot write image result")
+		}
+	}
+	// Publish one whole call or none of it. Interrupted staging directories
+	// are invisible to Core and expire with the command.
+	if err := root.Rename(tmp, next); err != nil {
+		return errors.New("cannot publish image result")
+	}
+	return nil
+}
+
+func nextBatch(root *os.Root, used *budget) (string, error) {
+	for n := 1; n <= maxImages; n++ {
+		name := fmt.Sprintf(".tools-show-%02d", n)
+		info, err := root.Lstat(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			return name, nil
+		}
+		if err != nil || !info.IsDir() {
+			return "", errors.New("invalid image result directory")
+		}
+		files, err := fs.ReadDir(root.FS(), name)
+		if err != nil || len(files) == 0 {
+			return "", errors.New("invalid image result directory")
+		}
+		for _, entry := range files {
+			stat, err := entry.Info()
+			if err != nil || !stat.Mode().IsRegular() || !imageName.MatchString(entry.Name()) {
+				return "", errors.New("invalid existing image result")
+			}
+			if err := used.add(stat.Size()); err != nil {
+				return "", err
+			}
+		}
+	}
+	return "", errors.New("at most 16 images per command")
+}
+
+func source(path string, used *budget) (Image, error) {
+	// A FIFO without a writer must fail immediately rather than hang Bash.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return Image{}, errors.New("cannot open image file")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return Image{}, errors.New("expected a regular file")
+	}
+	return readImage(f, info.Size(), used)
+}

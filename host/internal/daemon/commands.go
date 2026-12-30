@@ -1,0 +1,116 @@
+//go:build darwin || linux
+
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"time"
+	"unicode/utf8"
+
+	machines "github.com/acentricai/projects/internal/link"
+)
+
+const pollInterval = 20 * time.Millisecond
+
+func (d *Daemon) Bash(ctx context.Context, script string, opts machines.RunOptions) (machines.Command, error) {
+	if err := machines.ValidateBash(script, opts); err != nil {
+		return machines.Command{}, err
+	}
+	return d.submit(ctx, invocation{Shell: true, Program: "/bin/bash", Args: []string{"-c", script}}, opts)
+}
+
+func (d *Daemon) Exec(ctx context.Context, program string, args []string, opts machines.RunOptions) (machines.Command, error) {
+	if err := machines.ValidateExec(program, args, opts); err != nil {
+		return machines.Command{}, err
+	}
+	return d.submit(ctx, invocation{Program: program, Args: args}, opts)
+}
+
+func (d *Daemon) submit(ctx context.Context, req invocation, opts machines.RunOptions) (machines.Command, error) {
+	if err := ctx.Err(); err != nil {
+		return machines.Command{}, err
+	}
+	if !utf8.ValidString(string(opts.ID)) {
+		return machines.Command{}, fmt.Errorf("%w: command ID must be UTF-8", machines.ErrInvalid)
+	}
+	req.ID, req.Cwd, req.Stdin, req.Timeout = opts.ID, opts.Cwd, opts.Stdin, opts.Timeout
+	for name, value := range opts.Env {
+		req.Env = append(req.Env, name+"="+value)
+	}
+	sort.Strings(req.Env)
+	return d.startOnce(ctx, d.job(opts.ID), req, opts.Wait)
+}
+
+// WaitCommand returns a snapshot when the command finishes or wait expires.
+func (d *Daemon) WaitCommand(ctx context.Context, id machines.CommandID, wait time.Duration) (machines.Command, error) {
+	if err := id.Validate(); err != nil {
+		return machines.Command{}, err
+	}
+	if wait < 0 {
+		return machines.Command{}, fmt.Errorf("%w: negative wait", machines.ErrInvalid)
+	}
+	return d.job(id).wait(ctx, wait, nil)
+}
+
+// For a new command the reaper can wake us as soon as the worker exits.
+// Polling still covers retries, reopened daemons and a slow worker shutdown.
+func (j job) wait(ctx context.Context, wait time.Duration, done <-chan struct{}) (machines.Command, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		if err := ctx.Err(); err != nil {
+			return machines.Command{}, err
+		}
+		r, err := j.snapshot()
+		left := time.Until(deadline)
+		if err != nil || r.Command.State.Done() || left <= 0 {
+			return r.Command, err
+		}
+		select {
+		case <-ctx.Done():
+			return machines.Command{}, ctx.Err()
+		case <-done:
+			done = nil
+		case <-time.After(min(left, pollInterval)):
+		}
+	}
+}
+
+// StopCommand persists intent. Only the supervisor signals its own process
+// group. Reopening the daemon never sends signals to a PID found on disk.
+func (d *Daemon) StopCommand(ctx context.Context, id machines.CommandID) error {
+	c, err := d.WaitCommand(ctx, id, 0)
+	if err != nil || c.State.Done() {
+		return err
+	}
+	return os.WriteFile(d.job(id).path("stop"), nil, 0600)
+}
+
+// ForgetCommand removes a command that is not running. Its ID is then
+// unknown and can start a new command.
+func (d *Daemon) ForgetCommand(ctx context.Context, id machines.CommandID) error {
+	if err := id.Validate(); err != nil {
+		return err
+	}
+	j := d.job(id)
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := j.forget(time.Time{})
+		if !errors.Is(err, machines.ErrConflict) {
+			return err
+		}
+		// A supervisor keeps its lock for a moment after it records the outcome.
+		if r, readErr := j.read(); readErr != nil || !r.Command.State.Done() {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(pollInterval):
+		}
+	}
+}
