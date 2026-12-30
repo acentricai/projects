@@ -25,6 +25,7 @@ var Schema = store.Schema{Module: "loop", Files: files}
 type Accounts interface {
 	WithSelection(context.Context, accounts.Owner, accounts.Choice, accounts.Grants, func(context.Context, accounts.Sessions) error) error
 	WithRecovery(ctx context.Context, account id.Account, session string, use func(context.Context, accounts.Repair) error) error
+	PreviewLimits(ctx context.Context, account id.Account, g accounts.Grants, model string) (accounts.Limits, error)
 }
 
 // Tools is what the agents can do.
@@ -60,6 +61,9 @@ var (
 )
 
 type Service struct {
+	// IsBoat is an optional local read for the turn environment. Set before Run.
+	IsBoat func(*store.Tx, id.Machine) (bool, error)
+
 	db       *store.DB
 	log      *events.Log
 	accounts Accounts

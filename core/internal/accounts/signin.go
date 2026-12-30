@@ -58,10 +58,16 @@ func (s *Service) StartLogin(ctx context.Context, client, kind string, k id.Acco
 	if s.auth[kind] == nil {
 		return errRuntime
 	}
-	if flow == "" {
+	if kind == "codex" {
+		if flow == "" {
+			flow = provider.SignInDeviceCode
+		}
+		if flow != provider.SignInBrowser && flow != provider.SignInDeviceCode {
+			return problem.Invalid.Errorf("Codex requires browser or device code sign-in")
+		}
+	} else if flow == "" {
 		flow = provider.SignInCode
-	}
-	if flow != provider.SignInCode {
+	} else if flow != provider.SignInCode {
 		return problem.Invalid.Errorf("unsupported sign-in flow")
 	}
 	if k != "" {
@@ -130,7 +136,7 @@ func (s *Service) signIn(ctx context.Context, t *attempt) error {
 	var a Account
 	var err error
 	if creating {
-		name := map[string]string{"claude": "Claude", "antigravity": "Antigravity"}[t.view.Provider]
+		name := map[string]string{"codex": "ChatGPT", "claude": "Claude", "antigravity": "Antigravity"}[t.view.Provider]
 		a, err = s.beginCreation(ctx, t.view.Provider, name)
 	} else {
 		if err := s.reserve(k); err != nil {
@@ -181,7 +187,7 @@ func (s *Service) challenge(ctx context.Context, a Account, t *attempt) (provide
 	if err != nil {
 		return provider.Account{}, err
 	}
-	if ch.Flow != t.view.Flow || ch.ID == "" || ch.URL == "" {
+	if ch.Flow != t.view.Flow || ch.ID == "" || ch.URL == "" || ch.Flow == provider.SignInDeviceCode && ch.UserCode == "" {
 		return provider.Account{}, provider.ErrProtocol
 	}
 	wait, cancel := context.WithDeadline(ctx, ch.ExpiresAt)
