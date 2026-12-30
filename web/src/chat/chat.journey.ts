@@ -675,6 +675,8 @@ test("fits a phone", async () => {
   const { fake } = await two();
   const p = await paired(fake, { viewport: phone });
   await model(p, "GPT-6.3 Astra").waitFor();
+  assert.ok(await p.locator(".prompt-hint").isVisible());
+  assert.ok(!(await p.locator(".prompt-hint kbd").isVisible())); // There is no such key.
   await field(p).fill("Plan the next release");
   await p.getByLabel("Attach files").setInputFiles(notes);
   await button(p, "Send message").click();
