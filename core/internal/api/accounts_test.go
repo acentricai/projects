@@ -83,6 +83,7 @@ type accountAPI struct {
 	wait      func(status api.AccountLoginStatus) api.AccountSettings
 	connected func(bool)
 	state     string
+	providers string
 }
 
 func accountServer(t *testing.T) accountAPI {
@@ -154,7 +155,7 @@ func accountServer(t *testing.T) accountAPI {
 			return err
 		}))
 	}
-	return accountAPI{open, func() { profiles.Close() }, call, read, wait, connected, state}
+	return accountAPI{open, func() { profiles.Close() }, call, read, wait, connected, state, providers}
 }
 
 func TestAntigravityLogin(t *testing.T) {
