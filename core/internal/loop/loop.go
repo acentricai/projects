@@ -98,10 +98,10 @@ type slot struct {
 	wake chan struct{}
 
 	// Guarded by Service.mu.
-	run   id.Run // Set before the turn is stored, so that a cancel cannot miss it.
-	stop  context.CancelFunc
-	phase Phase
-	since time.Time
+	run    id.Run // Set before the turn is stored, so that a cancel cannot miss it.
+	stop   context.CancelFunc
+	phase  Phase
+	since  time.Time
 	member id.Member // Whose screens show this. Empty if none do, and until it is known.
 }
 
