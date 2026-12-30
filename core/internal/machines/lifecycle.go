@@ -35,6 +35,12 @@ func (s *Service) Start(ctx context.Context, h Handlers) error {
 		h.Template = activeTemplate
 	}
 	s.handlers = h
+	// A missing or damaged release must not disable existing Hosts.
+	if h.Installer != nil {
+		if v, err := h.Installer.Release(""); err == nil {
+			s.bundled = v
+		}
+	}
 	s.life, s.cancel = context.WithCancel(ctx)
 	err := s.db.Read(ctx, func(tx *store.Tx) error {
 		rows, err := tx.Query(`SELECT id,token,environment,command_holds FROM machines WHERE token IS NOT NULL AND command_holds>0`)

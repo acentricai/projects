@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -66,4 +67,48 @@ func TestSampledAvailability(t *testing.T) {
 	if v := read("boat"); v.State != "ready" || !v.Since.IsZero() {
 		t.Fatal("stale outage timestamp after reconnect", v)
 	}
+}
+
+type versionRegistry struct {
+	registry
+	status hosts.Status
+}
+
+func (r versionRegistry) Status(id.Host) (hosts.Status, error) { return r.status, nil }
+func TestUpdateAdvice(t *testing.T) {
+	db := storetest.Open(t, events.Schema, Schema)
+	ctx := t.Context()
+	r := &versionRegistry{registry: registry{&linktest.Machine{}}}
+	s := New(db, events.New(), r)
+	s.bundled = "v1.10.0"
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,host,token) VALUES('boat','h','token'),('personal','p',NULL)`)
+		return err
+	}))
+	expect := func(m id.Machine, state string) {
+		t.Helper()
+		check(t, db.Read(ctx, func(tx *store.Tx) error {
+			h, err := s.Health(tx, m)
+			if err != nil {
+				return err
+			}
+			if h.State != state || state == "update_needed" && h.Reason == "" {
+				t.Fatalf("want %s, got %+v", state, h)
+			}
+			return nil
+		}))
+	}
+	r.status.Version = "v1.9.9"
+	expect("personal", "update_needed")
+	expect("boat", "ready")
+	r.status.Version = "v1.11.0"
+	expect("personal", "ready")
+	r.status = hosts.Status{Problem: hosts.Outdated}
+	expect("personal", "update_needed")
+	expect("boat", "update_needed")
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE machines SET updating=1,update_target=? WHERE id='boat'`, s.bundled)
+		return err
+	}))
+	expect("boat", "updating")
 }

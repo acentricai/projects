@@ -576,7 +576,7 @@ export interface MachineSetup {
   reason?: string;
 }
 
-export type MachineState = "starting" | "ready" | "offline" | "not_answering" | "restarting";
+export type MachineState = "starting" | "ready" | "offline" | "not_answering" | "restarting" | "updating" | "update_needed";
 
 /** MachineStatus is passive: it never wakes compute to answer a status request. */
 export interface MachineStatus {
@@ -756,8 +756,10 @@ export interface PersonalMachine {
   arch: string;
   online: boolean;
   available: boolean;
-  /** Offline because its Host is too old. Running the install command again helps. */
+  /** A compatible older Host can still be online. */
   outdated?: boolean;
+  /** How to update this personal computer. */
+  reason?: string;
   /** The project using it, if any. */
   project?: string;
 }

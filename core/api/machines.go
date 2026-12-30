@@ -40,6 +40,8 @@ const (
 	MachineOffline      MachineState = "offline"
 	MachineNotAnswering MachineState = "not_answering"
 	MachineRestarting   MachineState = "restarting"
+	MachineUpdating     MachineState = "updating"
+	MachineUpdateNeeded MachineState = "update_needed"
 )
 
 // RestartMachine must explicitly confirm that running work will be lost.

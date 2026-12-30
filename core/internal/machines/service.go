@@ -52,6 +52,7 @@ type Service struct {
 	cancel        context.CancelFunc
 	workers       sync.WaitGroup
 	handlers      Handlers
+	bundled       string // verified bundled Host version, fixed at startup
 	wake          chan struct{}
 	templateWake  chan struct{}
 	renewAfter    time.Duration
