@@ -225,6 +225,9 @@ func (v views) member(tx *store.Tx, who team.Subject) (api.Member, error) {
 	return list[0], nil
 }
 
+// label is what a person sees of a subagent. Not all have a name.
+func label(subagent team.Subject) string { return cmp.Or(subagent.Name, string(subagent.Agent)) }
+
 func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 	agents := make([]id.Agent, len(all))
 	memberIDs := make([]id.Member, len(all))
@@ -246,7 +249,7 @@ func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 	for _, t := range left {
 		s := api.StuckTurn{Turn: t.Run}
 		if t.Role == team.Subagent {
-			s.Subagent = cmp.Or(t.Name, string(t.Agent))
+			s.Subagent = label(t.Subject)
 		}
 		stuck[t.Member] = append(stuck[t.Member], s)
 	}

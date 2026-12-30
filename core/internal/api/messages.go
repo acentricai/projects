@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -96,10 +97,15 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, ms *machines.Servi
 				if err != nil {
 					return err
 				}
-				page.Member, err = v.member(tx, who)
+				family, err := team.FindMember(tx, who.Project, who.Member)
 				if err != nil {
 					return err
 				}
+				views, err := v.members(tx, []team.Family{family})
+				if err != nil {
+					return err
+				}
+				page.Member = views[0]
 				var list []messages.Message
 				if q.Has("after") {
 					list, page.More, err = messages.After(tx, who.Member, after)
@@ -111,6 +117,9 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, ms *machines.Servi
 				}
 				for _, m := range list {
 					page.Messages = append(page.Messages, messageView(m))
+				}
+				if page.Abandoned, err = abandoned(tx, family, page, q.Has("after"), after, before); err != nil {
+					return err
 				}
 				head, err = log.Head(tx)
 				return err
@@ -148,6 +157,44 @@ func position(raw string) (int64, bool) {
 	}
 	n, err := strconv.ParseInt(raw, 10, 64)
 	return n, err == nil && n >= 0
+}
+
+// abandoned returns the turns that belong to a page. It begins with its first message, or
+// with the one that the client has already. It ends before the next message, because what
+// comes later belongs to the page of that one.
+func abandoned(tx *store.Tx, f team.Family, page api.Conversation, forward bool, after, before int64) ([]api.AbandonedTurn, error) {
+	from, err := messages.SentAt(tx, f.Member, after)
+	if err != nil {
+		return nil, err
+	}
+	to, err := messages.SentAt(tx, f.Member, before)
+	if err != nil {
+		return nil, err
+	}
+	switch n := len(page.Messages); {
+	case page.More && forward:
+		to = page.Messages[n-1].SentAt
+	case page.More:
+		from = page.Messages[0].SentAt
+	}
+	list, err := loop.Abandoned(tx, f.Agents(), from, to)
+	if err != nil {
+		return nil, err
+	}
+	var out []api.AbandonedTurn
+	for _, t := range list {
+		a := api.AbandonedTurn{Turn: t.Run, After: after, At: t.At}
+		for _, m := range page.Messages {
+			if !m.SentAt.After(t.At) {
+				a.After = m.Number
+			}
+		}
+		if i := slices.IndexFunc(f.Subagents, func(s team.Subject) bool { return s.Agent == t.Agent }); i >= 0 {
+			a.Subagent = label(f.Subagents[i])
+		}
+		out = append(out, a)
+	}
+	return out, nil
 }
 
 func messageView(m messages.Message) api.Message {

@@ -3,6 +3,7 @@ package loop
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
@@ -229,6 +230,64 @@ func TestAbandonSubagent(t *testing.T) {
 	y := receive(t, w.turns)
 	contains(t, "the prompt", y.Request.Input, true, "input one")
 	w.finish(b, y, "done")
+}
+
+// The time is when somebody decided, not when the turn last did something.
+func TestAbandoned(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	b, other := w.helper(a), w.member()
+	w.start()
+	list := func(from, to time.Time, agents ...id.Agent) (out []AbandonedTurn) {
+		t.Helper()
+		w.read(func(tx *store.Tx) (err error) { out, err = Abandoned(tx, agents, from, to); return err })
+		return out
+	}
+	var never time.Time
+	give := func(who team.Subject) AbandonedTurn {
+		t.Helper()
+		run := w.lose(who, w.ask(who, "one"))
+		if got := list(never, never, who.Agent); len(got) != 0 {
+			t.Fatal("listed before somebody decided", got)
+		}
+		w.pause(who)
+		time.Sleep(5 * time.Millisecond)
+		began := time.Now().Truncate(time.Millisecond)
+		check(t, w.abandon(run))
+		got := list(never, never, who.Agent)
+		if len(got) != 1 || got[0].Run != run || got[0].Agent != who.Agent || got[0].At.Before(began) || got[0].At.After(time.Now()) {
+			t.Fatal(began, got)
+		}
+		return got[0]
+	}
+	x := give(a)
+	y := give(b)
+	give(other)
+	equal(t, "both", list(never, never, a.Agent, b.Agent), x, y)
+	equal(t, "from the second", list(y.At, never, a.Agent, b.Agent), y)
+	equal(t, "before the second", list(never, y.At, a.Agent, b.Agent), x)
+}
+
+// After a rollback, the previous release works with the same database. It does not know
+// the time, so the last event has to do.
+func TestAbandonedByPreviousRelease(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.write(func(tx *store.Tx) error {
+		for _, q := range []string{
+			`INSERT INTO turns(run, agent, session, provider, account, model, reasoning, persistent, state) VALUES(?1, ?2, 's', 'scripted', ?3, 'm', '', 0, 'uncertain')`,
+			`INSERT INTO transcript(agent, run, sequence, at, event) VALUES(?2, ?1, 0, 1000, '{}'), (?2, ?1, 1, 2000, '{}')`,
+			`UPDATE turns SET state='rolled_back' WHERE run=?1 AND state='uncertain'`,
+			`UPDATE turns SET abandoned=1 WHERE run=?1`,
+		} {
+			if _, err := tx.Exec(q, "old", a.Agent, w.account); err != nil {
+				return err
+			}
+		}
+		got, err := Abandoned(tx, []id.Agent{a.Agent}, time.Time{}, time.Time{})
+		equal(t, "turns", got, AbandonedTurn{Run: "old", Agent: a.Agent, At: time.UnixMilli(2000).UTC()})
+		return err
+	})
 }
 
 var abandonPoints = []string{"loop/abandon/before-save", "loop/abandon/after-save"}

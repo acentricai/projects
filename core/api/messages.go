@@ -21,6 +21,20 @@ type Conversation struct {
 	Member   Member    `json:"member"`
 	Messages []Message `json:"messages"` // The oldest first. Up to 50, fewer if they are long.
 	More     bool      `json:"more"`     // With "after" there are later ones, otherwise earlier ones.
+
+	// Turns of the member and its subagents that somebody continued without, see
+	// StuckTurn. The oldest first. Each belongs to the page with the messages around it.
+	// Until there is a later message, "after" returns it again.
+	Abandoned []AbandonedTurn `json:"abandoned,omitempty"`
+}
+
+// AbandonedTurn explains in the conversation why an answer is missing. Its place is where
+// somebody continued without the turn. The agent got the messages of the turn again.
+type AbandonedTurn struct {
+	Turn     id.Run    `json:"turn"`
+	After    int64     `json:"after"` // The number of the message it follows. Zero before the first one.
+	At       time.Time `json:"at"`
+	Subagent string    `json:"subagent,omitempty"` // As in StuckTurn.
 }
 
 type Message struct {

@@ -38,6 +38,17 @@ func Before(tx *store.Tx, member id.Member, number int64) ([]Message, bool, erro
 	return list, more, err
 }
 
+// SentAt returns when a message of a member's conversation was sent. It is zero if there
+// is no such message.
+func SentAt(tx *store.Tx, member id.Member, number int64) (time.Time, error) {
+	var at int64
+	err := tx.QueryRow(`SELECT at FROM messages WHERE member=? AND number=?`, member, number).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(at).UTC(), err
+}
+
 // page reads up to limit messages. A query that asks for one more also learns
 // whether there are more. As previews, they have only the beginning of their text.
 func page(tx *store.Tx, previews bool, limit int, where string, args ...any) (list []Message, more bool, err error) {
