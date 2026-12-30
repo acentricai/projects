@@ -13,9 +13,8 @@ import (
 	"strings"
 )
 
-// Cookies of Gateway, with their names on https and http. A program on a Machine
-// neither sees nor sets them.
-var ours = []string{"__Host-preview", "projects-preview", "__Host-projects", "projects-dev"}
+// Cookies of Gateway. A program on a Machine neither sees nor sets them.
+var ours = []string{cookieName, "__Host-projects", "projects-dev"}
 
 func isOurs(name string) bool {
 	for _, o := range ours {
@@ -54,7 +53,7 @@ func (p *Previews) proxy(w http.ResponseWriter, r *http.Request, a access) {
 			}
 			keepCookies(h)
 			// Many development servers accept only requests from their own page.
-			if h.Get("Origin") == p.origin.Scheme+"://"+q.In.Host {
+			if h.Get("Origin") == "https://"+q.In.Host {
 				h.Set("Origin", "http://"+local)
 			}
 		},
@@ -63,7 +62,7 @@ func (p *Previews) proxy(w http.ResponseWriter, r *http.Request, a access) {
 				return errors.New("an unexpected protocol")
 			}
 			if to := res.Header.Get("Location"); to != "" && res.StatusCode/100 == 3 {
-				to, err := redirect(to, p.origin.Scheme, r.Host, port)
+				to, err := redirect(to, r.Host, port)
 				if err != nil {
 					return err
 				}
@@ -139,9 +138,9 @@ func (p *Previews) clean(res *http.Response) {
 
 var errRedirect = errors.New("a redirect to another address")
 
-// redirect turns the program's own local address into that of the preview, with the
-// preview's scheme. It refuses every other address.
-func redirect(to, scheme, host, port string) (string, error) {
+// redirect turns the program's own local address into that of the preview, always with
+// HTTPS. It refuses every other address.
+func redirect(to, host, port string) (string, error) {
 	u, err := url.Parse(to)
 	if err != nil || u.Opaque != "" || u.User != nil || strings.Contains(to, `\`) {
 		return "", errRedirect
@@ -149,18 +148,17 @@ func redirect(to, scheme, host, port string) (string, error) {
 	if u.Scheme == "" && !strings.HasPrefix(to, "//") {
 		return to, nil
 	}
-	if u.Scheme != "" && u.Scheme != "http" && u.Scheme != scheme {
+	if u.Scheme != "" && u.Scheme != "http" && u.Scheme != "https" {
 		return "", errRedirect
 	}
-	at := u.Port()
+	name, at := u.Hostname(), u.Port()
 	if at == "" && u.Scheme != "https" {
 		at = "80"
 	}
-	name := u.Hostname()
-	local := (name == "127.0.0.1" || name == "localhost" || name == "::1") && at == port && (u.Scheme != "https" || scheme != "https")
+	local := (name == "127.0.0.1" || name == "localhost" || name == "::1") && at == port
 	if !local && !strings.EqualFold(u.Host, host) {
 		return "", errRedirect
 	}
-	u.Scheme, u.Host = scheme, host
+	u.Scheme, u.Host = "https", host
 	return u.String(), nil
 }

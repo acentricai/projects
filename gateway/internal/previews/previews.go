@@ -1,13 +1,3 @@
-// Package previews shows web servers on a Manager's Machine to paired browsers.
-//
-// Does: gives every project, Machine and port a hostname of its own, lets a browser
-// in with a ticket and then a cookie, and passes its requests to the port.
-// Owns: the table previews.
-// Not here: who is paired (devices), and which Machine a Manager has. Core checks
-// that for every connection.
-//
-// What a preview shows is not trusted. It may be anything that runs on a Machine. It
-// must not see a secret of Gateway, and not get at another preview or at Core.
 package previews
 
 import (
@@ -20,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -34,6 +23,8 @@ const (
 	accessLife = 12 * time.Hour
 	// Exchange is where a browser gives its ticket, on the hostname of the preview.
 	Exchange = "/.well-known/projects-preview"
+	// The browser accepts this name only from the hostname itself.
+	cookieName = "__Host-preview"
 )
 
 // Core is what previews need of it. device names the browser and gives no rights.
@@ -47,8 +38,9 @@ type Core interface {
 
 // Refusal is an answer of Core that is not a success.
 type Refusal struct {
-	Status int
-	api.Error
+	Status  int
+	Code    api.ErrorCode
+	Message string
 }
 
 func (r *Refusal) Error() string { return r.Message }
@@ -64,19 +56,6 @@ func New(db *sql.DB, d *devices.Devices, core Core, origin *url.URL) *Previews {
 	return &Previews{db, d, core, origin}
 }
 
-// Origins matches the origins of all previews in a Content-Security-Policy. It is
-// empty if there are none, because an IP address has no subdomains.
-func (p *Previews) Origins() string {
-	if _, err := netip.ParseAddr(p.origin.Hostname()); err == nil {
-		return ""
-	}
-	return p.originOf("*")
-}
-
-func (p *Previews) originOf(label string) string {
-	return p.origin.Scheme + "://" + label + ".preview." + p.origin.Host
-}
-
 // Label returns the first part of the hostname if host belongs to previews.
 func (p *Previews) Label(host string) (string, bool) {
 	return p.cut(host, p.origin.Host)
@@ -84,7 +63,7 @@ func (p *Previews) Label(host string) (string, bool) {
 
 func (p *Previews) cut(host, base string) (string, bool) {
 	label, ok := strings.CutSuffix(strings.ToLower(host), ".preview."+base)
-	return label, ok && label != "" && !strings.Contains(label, ".") && p.Origins() != ""
+	return label, ok && label != "" && !strings.Contains(label, ".") && Origins(p.origin) != ""
 }
 
 // label is the same whenever the same port is opened again, so that it needs only one
@@ -108,8 +87,8 @@ type Ticket struct {
 
 // Open makes a ticket if something listens on the port.
 func (p *Previews) Open(ctx context.Context, device, project string, port uint16) (Ticket, error) {
-	if p.Origins() == "" {
-		return Ticket{}, &Refusal{http.StatusServiceUnavailable, api.Error{Code: api.CodeUnavailable, Message: "previews need an address with a hostname"}}
+	if Origins(p.origin) == "" {
+		return Ticket{}, &Refusal{http.StatusServiceUnavailable, api.CodeUnavailable, "previews need Projects to have an https address with a hostname"}
 	}
 	machine, err := p.core.CheckPreview(ctx, device, project, port)
 	if err != nil {
@@ -125,7 +104,7 @@ func (p *Previews) Open(ctx context.Context, device, project string, port uint16
 	if err != nil {
 		return Ticket{}, err
 	}
-	return Ticket{p.originOf(name), secret}, nil
+	return Ticket{originOf(p.origin, name), secret}, nil
 }
 
 // Allowed says whether a hostname needs a certificate now.
@@ -148,7 +127,7 @@ func (p *Previews) Serve(w http.ResponseWriter, r *http.Request, label string) {
 		p.refuse(w, http.StatusForbidden, "This request is not allowed in a preview.")
 		return
 	}
-	c, err := r.Cookie(p.cookieName())
+	c, err := r.Cookie(cookieName)
 	if err != nil {
 		p.refuse(w, http.StatusUnauthorized, signIn)
 		return
@@ -200,7 +179,7 @@ func (p *Previews) acceptable(r *http.Request) bool {
 	}
 	for _, o := range h.Values("Origin") {
 		// Forms of a page with the policy "no-referrer" send null, also to their own origin.
-		if o != p.origin.Scheme+"://"+r.Host && !(o == "null" && site == "same-origin") {
+		if o != "https://"+r.Host && !(o == "null" && site == "same-origin") {
 			return false
 		}
 	}
@@ -236,8 +215,8 @@ func (p *Previews) exchange(w http.ResponseWriter, r *http.Request, label string
 		p.refuse(w, http.StatusForbidden, "This ticket is not valid any more.")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: p.cookieName(), Value: secret, Path: "/", MaxAge: int(accessLife.Seconds()),
-		HttpOnly: true, Secure: p.origin.Scheme == "https", SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: secret, Path: "/", MaxAge: int(accessLife.Seconds()),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -252,10 +231,3 @@ func (p *Previews) refuse(w http.ResponseWriter, status int, text string) {
 
 // frames lets only the web client and the preview itself show a preview.
 func (p *Previews) frames() string { return "frame-ancestors 'self' " + p.origin.String() }
-
-func (p *Previews) cookieName() string {
-	if p.origin.Scheme == "https" {
-		return "__Host-preview"
-	}
-	return "projects-preview"
-}

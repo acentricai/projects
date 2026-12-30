@@ -17,7 +17,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/acentricai/projects/gateway/internal/devices"
 	"github.com/acentricai/projects/gateway/internal/server"
 	"github.com/acentricai/projects/gateway/internal/state"
 )
@@ -70,7 +69,7 @@ func run(ctx context.Context, c config) (err error) {
 		defer root.Close()
 		web = root.FS()
 	}
-	s, err := server.New(server.Config{Origin: c.origin, Core: c.core, Web: web, Devices: devices.New(dir.DB)})
+	s, err := server.New(server.Config{Origin: c.origin, Core: c.core, Web: web, DB: dir.DB})
 	if err != nil {
 		return err
 	}

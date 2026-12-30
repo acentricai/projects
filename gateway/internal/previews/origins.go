@@ -1,5 +1,14 @@
 // Package previews shows web servers on a Manager's Machine to paired browsers.
 //
+// Does: gives every project, Machine and port a hostname of its own, lets a browser
+// in with a ticket and then a cookie, and passes its requests to the port.
+// Owns: the table previews.
+// Not here: who is paired (devices), and which Machine a Manager has. Core checks
+// that for every connection.
+//
+// What a preview shows is not trusted. It may be anything that runs on a Machine. It
+// must not see a secret of Gateway, and not get at another preview or at Core.
+//
 // A browser opens one in three steps:
 //
 //  1. POST /v1/projects/{project}/manager/previews with {"port": 3000}. Gateway answers

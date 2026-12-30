@@ -2,7 +2,9 @@ package test
 
 import (
 	"bufio"
+	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
@@ -27,6 +29,12 @@ func startGateway(t *testing.T, address, client string) (state string) {
 // pairedBrowser pairs like a person who starts "gateway pair" on the server.
 func pairedBrowser(t *testing.T, state, address string) *http.Client {
 	t.Helper()
+	return pairedAt(t, state, "http://"+address, address)
+}
+
+// pairedAt is for a Gateway that has another origin than its address.
+func pairedAt(t *testing.T, state, origin, address string) *http.Client {
+	t.Helper()
 	var key string
 	eventually(t, func() error {
 		out, err := exec.Command(filepath.Join(bin, "gateway"), "pair", "-state", state, "-key-only").Output()
@@ -35,8 +43,8 @@ func pairedBrowser(t *testing.T, state, address string) *http.Client {
 	})
 	jar, err := cookiejar.New(nil)
 	check(t, err)
-	c := &http.Client{Jar: jar, Transport: originTransport("http://" + address)}
-	res, err := c.Post("http://"+address+"/api/pair", "application/json", strings.NewReader(`{"key":"`+key+`","name":"Test"}`))
+	c := &http.Client{Jar: jar, Transport: originTransport{origin, address}}
+	res, err := c.Post(origin+"/api/pair", "application/json", strings.NewReader(`{"key":"`+key+`","name":"Test"}`))
 	check(t, err)
 	defer res.Body.Close()
 	if res.StatusCode != 201 {
@@ -46,13 +54,17 @@ func pairedBrowser(t *testing.T, state, address string) *http.Client {
 	return c
 }
 
-// originTransport sends the header that browsers add.
-type originTransport string
+// originTransport sends the header that browsers add, and every request to address.
+// It takes HTTPS too, as Caddy does in front of Gateway.
+type originTransport struct{ origin, address string }
 
 func (o originTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
-	r.Header.Set("Origin", string(o))
-	return http.DefaultTransport.RoundTrip(r)
+	r.Header.Set("Origin", o.origin)
+	r.URL.Scheme = "http"
+	return (&http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, "tcp", o.address)
+	}}).RoundTrip(r)
 }
 
 // With the real programs: strangers get nothing, a paired browser gets no route
@@ -78,10 +90,14 @@ func TestGateway(t *testing.T) {
 	for _, r := range api.Routes {
 		path := strings.NewReplacer("{", "", "}", "").Replace(r.Path)
 		if r.For == api.Browser {
-			if got := code(&http.Client{Transport: originTransport(base)}, r.Method, path); got != 401 {
+			if got := code(&http.Client{Transport: originTransport{base, address}}, r.Method, path); got != 401 {
 				t.Errorf("%s without pairing: %d", r.Pattern(), got)
 			}
-		} else if got := code(browser, r.Method, path); got != 404 {
+		} else if got := code(browser, r.Method, path); r.Pattern() == "POST /v1/projects/{project}/manager/previews" {
+			if got != 415 { // Gateway has a route of its own there, and no body came.
+				t.Errorf("Gateway's %s: %d", r.Pattern(), got)
+			}
+		} else if got != 404 {
 			t.Errorf("%s, which is for %s: %d", r.Pattern(), r.For, got)
 		}
 	}
