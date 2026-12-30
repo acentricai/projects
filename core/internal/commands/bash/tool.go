@@ -114,6 +114,9 @@ func (s *Service) Invoke(ctx context.Context, scope Scope, call string, raw []by
 	if st.ID == "" {
 		return commands.Receipt{}, err
 	}
+	// Preserve the dispatch ID on later errors: the caller must not
+	// mistake failure to observe a claimed command for a rejected launch.
+	claimed := commands.Receipt{ID: st.ID}
 	if st.Mode == "" {
 		if err == nil && !st.Done() && st.Problem != commands.OutcomeUnknown && wait > 0 {
 			_, err = s.jobs.Wait(ctx, st.ID, wait)
@@ -123,13 +126,13 @@ func (s *Service) Invoke(ctx context.Context, scope Scope, call string, raw []by
 		case ctx.Err() != nil:
 			mode = commands.Interrupted
 		case err != nil:
-			return commands.Receipt{}, err
+			return claimed, err
 		case wait == 0:
 			mode = commands.Immediate
 		}
 		st, err = s.jobs.ResolveTool(st.ID, mode)
 		if err != nil {
-			return commands.Receipt{}, err
+			return claimed, err
 		}
 	}
 	if st.Background() {
