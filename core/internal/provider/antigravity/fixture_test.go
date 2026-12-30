@@ -162,8 +162,12 @@ func TestACPProcess(t *testing.T) {
 				update(user)
 				update(obj{"sessionUpdate": "agent_thought_chunk", "content": obj{"type": "text", "text": "private"}})
 				update(obj{"sessionUpdate": "tool_call", "toolCallId": "t", "name": "mcp_app_lookup", "rawInput": obj{"key": 1, "toolSummary": "hidden"}})
-				message("step-6", "one")
-				message("step-6", "two")
+				// 1.6.5+ omits failed-step text, but keeps tools and usage.
+				if string(data) != "failed" {
+					message("step-6", "one")
+					message("step-6", "two")
+				}
+				update(obj{"sessionUpdate": "usage_update", "used": 908, "size": 1048576})
 				if string(data) == "ambiguous" {
 					update(user)
 				}
@@ -579,7 +583,7 @@ func TestBridgeValidation(t *testing.T) {
 
 func TestInvalidInput(t *testing.T) {
 	p := fixture(t)()
-	for _, input := range []string{"", "/usage", "use /plan now", "/learn x"} {
+	for _, input := range []string{"", "/usage", "use /plan now", "/learn x", "/compact", "line\n/compact now"} {
 		req := fixtureRequest(input)
 		req.Tools = nil
 		if _, err := p.Run(t.Context(), req, provider.Handlers{}); err == nil {
@@ -659,7 +663,7 @@ func TestInspectRecovery(t *testing.T) {
 	if _, err := p.Run(ctx, req, h); !errors.Is(err, ErrSessionLost) {
 		t.Fatal(err)
 	}
-	for _, mode := range []string{"visible", "ambiguous", "unanchored", "missing", "foreign"} {
+	for _, mode := range []string{"visible", "failed", "ambiguous", "unanchored", "missing", "foreign"} {
 		t.Run(mode, func(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(p.work, "inspection"), []byte(mode), 0600); err != nil {
 				t.Fatal(err)
@@ -671,16 +675,23 @@ func TestInspectRecovery(t *testing.T) {
 				}
 				return
 			}
-			if err != nil || report.RunID != req.RunID || report.NativeState != provider.NativeRunUnknown || report.CanAdopt || !report.ItemsPartial || report.CanRollback != (mode == "visible" || mode == "ambiguous") {
+			if err != nil || report.RunID != req.RunID || report.NativeState != provider.NativeRunUnknown || report.CanAdopt || !report.ItemsPartial || report.CanRollback != (mode == "visible" || mode == "failed" || mode == "ambiguous") {
 				t.Fatal(report, err)
 			}
-			if mode != "visible" {
+			if mode != "visible" && mode != "failed" {
 				if len(report.Items) != 0 {
 					t.Fatal("unrelated history", report)
 				}
 				return
 			}
-			if len(report.Items) != 3 || report.Items[0] != (provider.UserMessage{Text: req.Input}) || report.Items[2] != (provider.AssistantMessage{Text: "onetwo"}) {
+			if mode == "failed" {
+				if len(report.Items) != 2 {
+					t.Fatal("invented an answer", report)
+				}
+			} else if len(report.Items) != 3 || report.Items[2] != (provider.AssistantMessage{Text: "onetwo"}) {
+				t.Fatal(report)
+			}
+			if report.Items[0] != (provider.UserMessage{Text: req.Input}) {
 				t.Fatal(report)
 			}
 			call, ok := report.Items[1].(provider.ToolCall)

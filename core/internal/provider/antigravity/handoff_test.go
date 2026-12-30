@@ -23,7 +23,7 @@ func TestHandoffReplay(t *testing.T) {
 	p := open()
 	req := fixtureRequest("interrupt handoff")
 	history := adaptertest.History()
-	history.Summary = "Prior commands /usage /plan /learn"
+	history.Summary = "Prior commands /usage /plan /learn /compact"
 	plan, err := p.PrepareHandoff(req, history, provider.HandoffOptions{})
 	if err != nil {
 		t.Fatal(err)

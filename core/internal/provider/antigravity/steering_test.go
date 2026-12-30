@@ -38,7 +38,7 @@ func TestSteerPermission(t *testing.T) {
 					if err != nil || status.RunRef == nil {
 						return provider.ToolResult{}, errors.New("not ready")
 					}
-					request = provider.SteerRequest{Run: *status.RunRef, MessageID: "edit", Text: "/plan"}
+					request = provider.SteerRequest{Run: *status.RunRef, MessageID: "edit", Text: "/compact"}
 					if _, err := p.Steer(ctx, request); !errors.Is(err, provider.ErrInvalidRequest) {
 						return provider.ToolResult{}, errors.New("accepted command")
 					}

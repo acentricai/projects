@@ -3,8 +3,9 @@ package antigravity
 import (
 	"context"
 	"errors"
-	"github.com/acentricai/projects/core/internal/provider"
 	"testing"
+
+	"github.com/acentricai/projects/core/internal/provider"
 )
 
 func TestSessionSettings(t *testing.T) {
@@ -112,5 +113,41 @@ func TestPreflightAndRejection(t *testing.T) {
 	}
 	if c, err := s.Config(ctx); err != nil || c.Revision != 1 || c.Settings.Reasoning != "" {
 		t.Fatal("invalid patch persisted")
+	}
+}
+
+func TestToolDiscovery(t *testing.T) {
+	p := fixture(t)()
+	for _, tc := range []struct {
+		name, fields string
+		ok           bool
+	}{
+		{"missing", `"properties":{}`, false},
+		{"null", `"properties":{"key":null}`, false},
+		{"closed", `"additionalProperties":false`, false},
+		{"reserved", `"properties":{"toolSummary":{}},"additionalProperties":true`, false},
+		{"declared", `"properties":{"key":{}}`, true},
+		{"open", `"additionalProperties":true`, true},
+		{"schema", `"additionalProperties":{"type":"string"}`, true},
+		{"composed", `"allOf":[{"properties":{"key":{}}}]`, true},
+		{"reference", `"$ref":"#/$defs/input","$defs":{"input":{"properties":{"key":{}}}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := fixtureRequest("test")
+			r.Tools[0].InputSchema = []byte(`{"type":"object","required":["key"],` + tc.fields + `}`)
+			_, err := p.CreateSession(t.Context(), provider.SessionConfig{ID: tc.name, Model: r.Model, Tools: r.Tools})
+			if tc.ok {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			if !errors.Is(err, provider.ErrInvalidRequest) {
+				t.Fatal("wrong preflight result", err)
+			}
+			if _, err := p.OpenSession(t.Context(), tc.name); !errors.Is(err, provider.ErrSessionNotFound) {
+				t.Fatal("invalid tool persisted", err)
+			}
+		})
 	}
 }

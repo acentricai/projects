@@ -348,7 +348,6 @@ func (c *client) configure(s *setup, model string, settings *provider.Settings) 
 
 	// A validation probe selects only the model. It never enables Fast.
 	if settings != nil {
-
 		choices = append(choices, target{"thought_level", string(settings.Reasoning)}, target{"speed", "standard"})
 	}
 	for range len(choices) + 1 {

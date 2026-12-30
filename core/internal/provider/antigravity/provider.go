@@ -99,7 +99,7 @@ func open(ctx context.Context, o Options) (*Provider, error) {
 }
 
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,56}$`)
-var commands = regexp.MustCompile(`(^|\s)/(plan|learn|usage)\b`)
+var commands = regexp.MustCompile(`(^|\s)/(plan|learn|usage|compact)\b`)
 
 func setupProvider(ctx context.Context, o Options) (*Provider, error) {
 	if err := lifecycle.Validate(o.Runtime); err != nil {
@@ -176,15 +176,38 @@ func validateTarget(r adapter.Request) error {
 		return fmt.Errorf("antigravity: ACP command in user input: %w", provider.ErrInvalidRequest)
 	}
 	for _, tool := range r.Tools {
-		var schema struct {
-			Type       string
-			Properties map[string]json.RawMessage
-		}
-		if !namePattern.MatchString(tool.Name) || json.Unmarshal(tool.InputSchema, &schema) != nil || schema.Type != "object" || schema.Properties["toolSummary"] != nil {
-			return fmt.Errorf("antigravity: invalid tool declaration or reserved toolSummary argument: %w", provider.ErrInvalidRequest)
+		if !namePattern.MatchString(tool.Name) || !validSchema(tool.InputSchema) {
+			return fmt.Errorf("antigravity: invalid tool declaration: %w", provider.ErrInvalidRequest)
 		}
 	}
 	return nil
+}
+
+// agy drops a simple object tool at discovery if it requires an undeclared
+// field. Report this before saving a session, not as a missing tool mid-turn.
+func validSchema(raw json.RawMessage) bool {
+	var s struct {
+		Type                 string
+		Properties           map[string]json.RawMessage
+		Required             []string
+		Ref                  string `json:"$ref"`
+		AllOf, AnyOf, OneOf  []json.RawMessage
+		AdditionalProperties json.RawMessage
+	}
+	if json.Unmarshal(raw, &s) != nil || s.Type != "object" || s.Properties["toolSummary"] != nil {
+		return false
+	}
+	// Composition and explicitly open objects can supply the other fields.
+	extra := s.AdditionalProperties
+	if s.Ref != "" || len(s.AllOf)+len(s.AnyOf)+len(s.OneOf) > 0 || string(extra) == "true" || (len(extra) > 0 && extra[0] == '{') {
+		return true
+	}
+	for _, name := range s.Required {
+		if v := s.Properties[name]; v == nil || string(v) == "null" {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Provider) PrepareHandoff(r adapter.Request, h provider.History, opts provider.HandoffOptions) (*provider.Handoff, error) {
