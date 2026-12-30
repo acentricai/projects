@@ -124,26 +124,34 @@ func (g *Service) Start(ctx context.Context, label, account string) error {
 	return nil
 }
 
-func (g *Service) DropClient(label string) { g.Cancel(label, "") }
+// DropClient cancels only a pending login. Connected accounts have no client label.
+func (g *Service) DropClient(ctx context.Context, label string) error {
+	return g.Cancel(ctx, label, "")
+}
 
 // Cancel is harmless for a different client or a stale challenge. Wait for
 // the poller to stop before confirming revocation to Gateway.
-func (g *Service) Cancel(label, id string) {
+func (g *Service) Cancel(ctx context.Context, label, id string) error {
 	g.mu.Lock()
 	a := g.latest
 	if a == nil || a.label != label || id != "" && a.view.ID != id {
 		g.mu.Unlock()
-		return
+		return nil
 	}
 	a.cancel()
 	g.mu.Unlock()
-	<-a.done
+	select {
+	case <-a.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.latest == a {
 		g.latest = nil
 		_ = g.db.Write(g.life, g.touch)
 	}
+	return nil
 }
 
 func (g *Service) signIn(ctx context.Context, a *signIn) error {
