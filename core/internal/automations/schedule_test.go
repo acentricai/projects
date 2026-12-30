@@ -1,0 +1,176 @@
+package automations
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+func (o *office) history(d Definition) (runs []Firing) {
+	o.t.Helper()
+	o.owner(func(a Access) (err error) { runs, err = a.Runs(d.ID, 0, 500, false); return err })
+	return runs
+}
+
+func TestAutomationSchedulesAcrossDowntime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := fixture(t)
+		start := now()
+		add := func(w When) Definition { return o.create(Create{Name: "test", Action: Action{Wake: "x"}, When: w}) }
+		timer := add(When{AfterMS: 1})
+		interval := add(When{EveryMS: 2000})
+		cron := add(When{Cron: "* * * * *"})
+		suspended := add(When{AfterMS: 1})
+		o.owner(func(a Access) error { _, err := a.Update(suspended.ID, Patch{Enabled: new(false)}); return err })
+		time.Sleep(185 * time.Second)
+		o.owner(func(a Access) error {
+			d, err := a.Update(suspended.ID, Patch{Enabled: new(true)})
+			if !d.NextAt.IsZero() {
+				t.Fatal("expired timer revived")
+			}
+			return err
+		})
+		// The first attempt rolls back after writing a receipt.
+		rollback := errors.New("rollback")
+		err := o.db.Write(t.Context(), func(tx *store.Tx) error {
+			if err := o.process(tx, candidate{timer.ProjectID, timer.ID}); err != nil {
+				return err
+			}
+			return rollback
+		})
+		if !errors.Is(err, rollback) {
+			t.Fatal(err)
+		}
+		for range 2 {
+			must(t, o.poll(t.Context()))
+		}
+		for _, d := range []Definition{timer, interval, cron} {
+			runs := o.history(d)
+			if len(runs) != 1 {
+				t.Fatalf("got %d %s firings", len(runs), d.Name)
+			}
+			o.owner(func(a Access) error {
+				f, _, err := a.Run(d.ID, runs[0].RunID())
+				if err != nil {
+					return err
+				}
+				var data struct {
+					At time.Time `json:"scheduled_at"`
+				}
+				if err = json.Unmarshal(f.Data, &data); err != nil {
+					return err
+				}
+				if data.At != d.NextAt {
+					t.Fatal("missed first occurrence")
+				}
+				current, err := a.Get(d.ID)
+				if err != nil {
+					return err
+				}
+				want := map[string]time.Time{"timer": {}, "interval": start.Add(186 * time.Second), "cron": start.Add(240 * time.Second)}[f.Trigger]
+				if current.NextAt != want {
+					t.Fatalf("%s: %v, want %v", f.Trigger, current.NextAt, want)
+				}
+				return nil
+			})
+		}
+		if len(o.history(suspended)) != 0 {
+			t.Fatal("expired one-shot fired")
+		}
+	})
+}
+
+func TestAutomationEventReplay(t *testing.T) {
+	o := fixture(t)
+	record := func(n int) {
+		o.owner(func(a Access) error {
+			for range n {
+				if err := o.log.Record(a.tx, events.Event{Project: o.member.Project, Member: o.member.Member, Type: events.MemberFailed}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	}
+	record(3)
+	d := o.create(Create{Name: "Events", Action: Action{Wake: "check"}, MemberID: o.member.Member, When: When{Events: []events.Type{events.MemberFailed, events.MemberIdle}, MemberID: "self"}})
+	record(35)
+	o.owner(func(a Access) error {
+		updated, err := a.Update(d.ID, Patch{When: &When{Events: []events.Type{events.MemberIdle, events.MemberFailed, events.MemberFailed}, MemberID: d.MemberID}})
+		if err != nil {
+			return err
+		}
+		if updated.Revision != d.Revision || updated.cursor != d.cursor {
+			t.Fatal("equivalent events changed progress")
+		}
+		return nil
+	})
+	rollback := errors.New("rollback")
+	err := o.db.Write(t.Context(), func(tx *store.Tx) error {
+		if err := o.process(tx, candidate{d.ProjectID, d.ID}); err != nil {
+			return err
+		}
+		return rollback
+	})
+	if !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	if len(o.history(d)) != 0 {
+		t.Fatal("receipt survived rollback")
+	}
+	must(t, o.poll(t.Context()))
+	if len(o.history(d)) != 32 {
+		t.Fatal("wrong batch size")
+	}
+	must(t, o.poll(t.Context()))
+	if len(o.history(d)) != 35 {
+		t.Fatal("lost or repeated events")
+	}
+	o.archive(true)
+	record(1)
+	o.archive(false)
+	must(t, o.poll(t.Context()))
+	if len(o.history(d)) != 35 {
+		t.Fatal("archive gap replayed")
+	}
+}
+
+func TestAutomationEventScopeAndFeedback(t *testing.T) {
+	o := fixture(t)
+	add := func(action Action) Definition {
+		return o.create(Create{Name: "Feedback", Action: action, MemberID: o.member.Member, When: When{Events: []events.Type{events.MessageSent, events.MemberWorking}}})
+	}
+	wake, script := add(Action{Wake: "hey"}), add(Action{Bash: "exit 0"})
+	must(t, o.write(team.Agent(o.manager.Agent), func(a Access) error {
+		for _, event := range []events.Event{
+			{Member: o.manager.Member, Type: events.MessageSent},
+			{Member: o.member.Member, Type: events.MessageSent, Sender: o.member.Agent},
+			{Member: o.member.Member, Type: events.MessageSent, Sender: o.manager.Agent},
+			{Member: o.member.Member, Type: events.MemberWorking},
+			{Member: o.member.Member, Type: events.MemberWorking, Automation: true},
+		} {
+			event.Project = o.member.Project
+			if err := o.log.Record(a.tx, event); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	must(t, o.poll(t.Context()))
+	if len(o.history(wake)) != 1 || len(o.history(script)) != 2 {
+		t.Fatal("scope or feedback")
+	}
+	o.owner(func(a Access) error {
+		d, err := a.Get(script.ID)
+		if d.cursor != 5 {
+			t.Fatal("ignored work did not advance cursor")
+		}
+		return err
+	})
+}
