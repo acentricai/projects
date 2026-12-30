@@ -55,7 +55,7 @@ func TestHundredAgents(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			_, err = s.native.Mail.Append(tx, messages.Draft{From: owner, To: string(who.Member), Key: n.Name, Content: "start"})
+			_, err = s.native.Mail.Deliver(tx, messages.Draft{From: owner, To: string(who.Member), Key: n.Name, Content: "start"})
 			return err
 		}))
 	}
@@ -81,7 +81,7 @@ func TestHundredAgents(t *testing.T) {
 	t.Logf("%d probes, wait including BEGIN: p50 %s, p99 %s, max %s", len(samples), samples[len(samples)/2], samples[(len(samples)*99-1)/100], samples[len(samples)-1])
 	check(t, s.db.Read(ctx, func(tx *store.Tx) error {
 		for _, who := range agents {
-			rows, err := messages.WithHuman(tx, who.Member, 0, 3)
+			rows, _, err := messages.After(tx, who.Member, 0)
 			if err != nil {
 				return err
 			}

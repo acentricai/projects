@@ -232,7 +232,7 @@ func projectDraft(ctx context.Context, ac *accounts.Service, in api.CreateProjec
 	if c.Reasoning == "" && !c.Persistent {
 		n.Manager.Choice, err = ac.InitialChoice(ctx, c.Account, c.Model, n.Grants)
 	} else {
-		n.Manager.Choice, err = ac.ValidateChoice(ctx, accounts.Choice{Account: c.Account, Model: c.Model, Reasoning: provider.Reasoning(c.Reasoning), Persistent: c.Persistent}, n.Grants)
+		n.Manager.Choice, err = ac.ValidateChoice(ctx, choiceOf(c), n.Grants)
 	}
 	if errors.Is(err, provider.ErrModel) || errors.Is(err, provider.ErrUnsupported) {
 		err = accounts.ErrDenied

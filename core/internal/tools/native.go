@@ -19,6 +19,7 @@ import (
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/workflows"
 	"github.com/acentricai/projects/internal/link"
 )
 
@@ -29,7 +30,7 @@ type Native struct {
 	Jobs *commands.Service
 	Bash *bash.Service
 	Loop *loop.Service
-	Mail *messages.Service
+	Mail workflows.Mail
 }
 
 func (*Native) Definitions(a team.Subject) []provider.Tool {
@@ -131,7 +132,7 @@ func (n *Native) Call(ctx context.Context, at loop.Attempt, c provider.ToolCall,
 			if err != nil {
 				return err
 			}
-			m, err = n.Mail.Append(tx, messages.Draft{From: who, Key: messages.Key(at.Run, c.ID), To: msg.To, Content: msg.Content, ReplyTo: msg.ReplyTo})
+			m, err = n.Mail.Deliver(tx, messages.Draft{From: who, Key: messages.Key(at.Run, c.ID), To: msg.To, Content: msg.Content, ReplyTo: msg.ReplyTo})
 			return err
 		})
 		if err != nil {
