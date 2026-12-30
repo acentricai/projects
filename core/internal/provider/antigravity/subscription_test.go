@@ -78,7 +78,7 @@ esac
 	if _, err = a.StartSignIn(ctx); !errors.Is(err, provider.ErrAlreadySignedIn) {
 		t.Fatal(err)
 	}
-	p, err := open(ctx, o)
+	p, err := open(ctx, o, provider.AntigravityVersion)
 	if err != nil {
 		t.Fatal(err)
 	}

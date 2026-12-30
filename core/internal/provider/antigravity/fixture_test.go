@@ -44,6 +44,10 @@ func fixtureWithRuntime(t *testing.T, opts provider.RuntimeOptions) func() fixtu
 }
 
 func fixtureScript(t *testing.T, home string) string {
+	return versionScript(t, home, provider.AntigravityVersion, provider.AntigravityVersion)
+}
+
+func versionScript(t *testing.T, home, binary, acp string) string {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
@@ -51,10 +55,10 @@ func fixtureScript(t *testing.T, home string) string {
 	}
 	script := filepath.Join(home, "agy")
 	src := `#!/bin/sh
-if [ "$1" = "--version" ];then echo ` + provider.AntigravityVersion + `;exit;fi
+if [ "$1" = "--version" ];then echo ` + binary + `;exit;fi
 if [ "$*" = "login --status" ];then exit 0;fi
 [ "$*" = "acp --disable-telemetry --include-default-customizations=false --agent projects" ] || exit 2
-export FAKE_ACP=1 CALLS="$0.calls"
+export FAKE_ACP=1 ACP_VERSION=` + acp + ` CALLS="$0.calls"
 exec '` + strings.ReplaceAll(exe, "'", "'\\''") + `' -test.run=^TestACPProcess$
 `
 	if err := os.WriteFile(script, []byte(src), 0700); err != nil {
@@ -62,9 +66,15 @@ exec '` + strings.ReplaceAll(exe, "'", "'\\''") + `' -test.run=^TestACPProcess$
 	}
 	return script
 }
+
 func openFixture(t *testing.T, opts Options) fixtureProvider {
 	t.Helper()
-	p, err := open(t.Context(), opts)
+	return openVersion(t, opts, provider.AntigravityVersion)
+}
+
+func openVersion(t *testing.T, opts Options, version string) fixtureProvider {
+	t.Helper()
+	p, err := open(t.Context(), opts, version)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,9 +194,13 @@ func TestACPProcess(t *testing.T) {
 		case "initialize":
 			caps := params["clientCapabilities"].(map[string]any)
 			must(caps["fs"] == nil && caps["terminal"] == nil && caps["session"].(obj)["compaction"] != nil)
-			reply(obj{"agentInfo": obj{"version": cliVersion}, "protocolVersion": 1, "agentCapabilities": obj{"loadSession": true, "mcpCapabilities": obj{"http": true}, "sessionCapabilities": obj{"fork": obj{}}}})
+			reply(obj{"agentInfo": obj{"version": os.Getenv("ACP_VERSION")}, "protocolVersion": 1, "agentCapabilities": obj{"loadSession": true, "mcpCapabilities": obj{"http": true}, "sessionCapabilities": obj{"fork": obj{}}}})
 		case "session/fork":
 			must(strings.Contains(fmt.Sprint(params["_meta"]), "messageId:step-3"))
+			if history, err := os.ReadFile("history-original"); err == nil {
+				must(params["sessionId"] == "original" && string(history) == upgradePrefix+"input-interrupted")
+				must(os.WriteFile("history-fork", history[:len(upgradePrefix)], 0600) == nil)
+			}
 			session = "fork"
 			reply(obj{"sessionId": session})
 		case "session/close":
@@ -233,7 +247,16 @@ func TestACPProcess(t *testing.T) {
 			}
 			if m["method"] == "session/load" {
 				session = params["sessionId"].(string)
-				message("step-3", "previous")
+				history, _ := os.ReadFile("history-" + session)
+				if len(history) > 0 {
+					update(obj{"sessionUpdate": "user_message_chunk", "content": obj{"type": "text", "text": "input-before"}})
+					message("step-3", "answer")
+					if string(history) != upgradePrefix {
+						update(obj{"sessionUpdate": "user_message_chunk", "content": obj{"type": "text", "text": "input-interrupted"}})
+					}
+				} else {
+					message("step-3", "previous")
+				}
 				if _, err := os.Stat("changed"); err == nil {
 					message("step-4", "unseen")
 				}
@@ -267,6 +290,17 @@ func TestACPProcess(t *testing.T) {
 		case "session/prompt":
 			infer()
 			input := params["prompt"].([]any)[0].(map[string]any)["text"].(string)
+			switch input {
+			case "input-interrupted", "input-after":
+				history, err := os.ReadFile("history-" + session)
+				must(err == nil && string(history) == upgradePrefix)
+				if input == "input-interrupted" {
+					must(session == "original" && os.WriteFile("history-original", append(history, input...), 0600) == nil)
+				} else {
+					must(session == "fork")
+					input = "resume"
+				}
+			}
 			if input == "managed high" {
 				must(level == "high" && !fast)
 			}
@@ -394,6 +428,9 @@ func TestACPProcess(t *testing.T) {
 					update(obj{"sessionUpdate": "tool_call_update", "content": []any{}})
 				}
 				infer()
+			}
+			if input == "input-before" {
+				must(session == "original" && os.WriteFile("history-original", []byte(upgradePrefix), 0600) == nil)
 			}
 			message("step-3", "ans")
 			message("step-3", "wer")

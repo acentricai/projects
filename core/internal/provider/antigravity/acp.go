@@ -149,7 +149,7 @@ func (p *Provider) withClient(parent context.Context, declarations []provider.To
 	}
 	caps := init.AgentCapabilities
 	c.images = caps.PromptCapabilities.Image
-	if init.ProtocolVersion != 1 || init.AgentInfo.Version != cliVersion || !caps.LoadSession || (c.tools != nil && !caps.McpCapabilities.HTTP) {
+	if init.ProtocolVersion != 1 || init.AgentInfo.Version != p.version || !caps.LoadSession || (c.tools != nil && !caps.McpCapabilities.HTTP) {
 		return ErrVersion
 	}
 	return fn(c, len(caps.SessionCapabilities.Fork) > 0 && string(caps.SessionCapabilities.Fork) != "null")

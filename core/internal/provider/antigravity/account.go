@@ -17,7 +17,7 @@ import (
 )
 
 func NewAuthenticator(o Options) (provider.Authenticator, error) {
-	p, err := setupProvider(context.Background(), o)
+	p, err := setupProvider(context.Background(), o, provider.AntigravityVersion)
 	if err != nil {
 		return nil, err
 	}

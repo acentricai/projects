@@ -32,13 +32,8 @@ var (
 	ErrWorkerLost    = fmt.Errorf("antigravity: ACP worker stopped: %w", provider.ErrWorkerLost)
 	ErrModel         = fmt.Errorf("antigravity: requested model or standard speed unavailable: %w", provider.ErrModel)
 	ErrToolTimeout   = errors.New("antigravity: direct MCP call exceeded safe wait")
-	ErrVersion       = errors.New("antigravity: requires agy " + cliVersion)
+	ErrVersion       = errors.New("antigravity: requires agy " + provider.AntigravityVersion)
 )
-
-const cliVersion = provider.AntigravityVersion
-
-// Version is the Antigravity CLI release that this package works with.
-const Version = cliVersion
 
 const agent = `---
 name: projects
@@ -58,10 +53,10 @@ type Options struct {
 }
 
 type Provider struct {
-	managed                     *lifecycle.Sessions
-	sessions                    *session.Store
-	binary, work, home, account string
-	env                         []string
+	managed                              *lifecycle.Sessions
+	sessions                             *session.Store
+	binary, version, work, home, account string
+	env                                  []string
 }
 
 var _ provider.Provider = (*Provider)(nil)
@@ -70,15 +65,16 @@ var _ adapter.Adapter = (*Provider)(nil)
 // New checks the installation and locks the application profile. ACP verifies
 // the login when opening a native session.
 func New(ctx context.Context, o Options) (provider.Provider, error) {
-	p, err := open(ctx, o)
+	p, err := open(ctx, o, provider.AntigravityVersion)
 	if err != nil {
 		return nil, err
 	}
 	return p, nil
 }
 
-func open(ctx context.Context, o Options) (*Provider, error) {
-	p, err := setupProvider(ctx, o)
+// Only the upgrade test opens a profile with a different version.
+func open(ctx context.Context, o Options, version string) (*Provider, error) {
+	p, err := setupProvider(ctx, o, version)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +97,7 @@ func open(ctx context.Context, o Options) (*Provider, error) {
 var namePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,56}$`)
 var commands = regexp.MustCompile(`(^|\s)/(plan|learn|usage|compact)\b`)
 
-func setupProvider(ctx context.Context, o Options) (*Provider, error) {
+func setupProvider(ctx context.Context, o Options, version string) (*Provider, error) {
 	if err := lifecycle.Validate(o.Runtime); err != nil {
 		return nil, err
 	}
@@ -130,7 +126,7 @@ func setupProvider(ctx context.Context, o Options) (*Provider, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Provider{work: session.Work(home), binary: binary}
+	p := &Provider{work: session.Work(home), binary: binary, version: version}
 	p.env = []string{"AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1", "HOME=" + home, "USERPROFILE=" + home, "BROWSER=true", "AGY_CLI_DISABLE_AUTO_UPDATE=true"}
 	for _, key := range []string{"PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL", "TZ", "SSL_CERT_FILE", "SSL_CERT_DIR"} {
 		if v, ok := os.LookupEnv(key); ok {
@@ -157,7 +153,7 @@ func (p *Provider) checkCLI(ctx context.Context) (string, error) {
 	if check.Err() != nil {
 		return "", check.Err()
 	}
-	if err != nil || strings.TrimSpace(string(out)) != cliVersion {
+	if err != nil || strings.TrimSpace(string(out)) != p.version {
 		return "", ErrVersion
 	}
 	// ACP provides a tier but no stable account identity. Bind to the

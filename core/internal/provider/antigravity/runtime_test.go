@@ -17,11 +17,11 @@ import (
 // An empty, file-only profile cannot use the device login.
 func TestUnsignedACP(t *testing.T) {
 	if os.Getenv("SYSTEM_TESTS") != "1" {
-		t.Skip("requires agy " + cliVersion)
+		t.Skip("requires agy " + provider.AntigravityVersion)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	p, err := open(ctx, Options{Profile: provider.Profile{AccountID: "demo", Home: t.TempDir()}})
+	p, err := open(ctx, Options{Profile: provider.Profile{AccountID: "demo", Home: t.TempDir()}}, provider.AntigravityVersion)
 	if err != nil {
 		t.Fatal(err)
 	}
