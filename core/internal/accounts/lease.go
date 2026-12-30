@@ -51,15 +51,7 @@ func (s *Service) WithSelection(ctx context.Context, o Owner, c Choice, g Grants
 	if err := o.check(); err != nil {
 		return err
 	}
-	c, rule, err := g.check(c)
-	if err != nil {
-		return err
-	}
-	return s.with(ctx, c.Account, func(ctx context.Context, p provider.Provider) error {
-		c, err := rule.resolve(ctx, p, c)
-		if err != nil {
-			return err
-		}
+	return s.withChoice(ctx, c, g, func(ctx context.Context, p provider.Provider, c Choice) error {
 		l := &lease{s: s, p: p, owner: o, choice: c}
 		defer l.end()
 		return use(ctx, l)
