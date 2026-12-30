@@ -14,6 +14,10 @@ CREATE TABLE projects (
  id TEXT NOT NULL UNIQUE,
  name TEXT NOT NULL,
  timezone TEXT NOT NULL,
+ description TEXT NOT NULL DEFAULT '',
+ gradient INTEGER NOT NULL DEFAULT 0 CHECK(gradient BETWEEN 0 AND 5),
+ avatar TEXT NOT NULL DEFAULT '',
+ picture BLOB CHECK((avatar='')=(picture IS NULL)),
  size TEXT NOT NULL DEFAULT 'small', -- Of the sandbox of a new member.
  setup TEXT NOT NULL DEFAULT '',     -- The script that prepares it.
  settings_revision INTEGER NOT NULL DEFAULT 1, -- Independent of the selection below.
