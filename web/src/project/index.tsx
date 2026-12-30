@@ -1,3 +1,4 @@
+import { Resources } from "./Resources.tsx";
 import { General } from "./General.tsx";
 import type { SettingsPage } from "../app/route.ts";
 import type { Project } from "../data/projects.ts";
@@ -13,6 +14,7 @@ const titles: Record<SettingsPage, string> = {
 /** One page of settings. last: there is no other project. It is mounted anew for every project and page. */
 export function ProjectSettings({ project, page, last }: { project: Project; page: SettingsPage; last: boolean }) {
   if (page === "general") return <General project={project} last={last} />;
+  if (page === "resources") return <Resources project={project.id} />;
   return (
     <div className="settings-page">
       <h1>{titles[page]}</h1>

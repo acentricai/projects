@@ -1,0 +1,130 @@
+.settings-page .resource-list {
+  gap: 0;
+  overflow: clip;
+}
+.resource-empty {
+  display: grid;
+  justify-items: center;
+  padding: 44px 20px;
+  text-align: center;
+}
+.resource-empty svg.lucide {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 12px;
+  color: var(--secondary);
+}
+.resource-empty p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.resource + .resource,
+.resource-tools,
+.resource-tools > * + * {
+  border-top: var(--stroke);
+}
+.resource-line {
+  padding-right: 14px;
+  gap: 4px;
+}
+.resource-heading {
+  gap: 12px;
+  padding: 14px 8px 14px 20px;
+  text-align: left;
+}
+.resource-heading:focus-visible {
+  outline-offset: -2px;
+}
+.resource-heading > svg:first-child {
+  width: 18px;
+  height: 18px;
+  color: var(--secondary);
+}
+.resource-identity {
+  display: grid;
+  gap: 2px;
+  line-height: 20px;
+}
+.resource-identity > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.resource-identity > span:first-child {
+  font-weight: 440;
+}
+.resource-identity .muted,
+.resource-count {
+  color: var(--muted);
+  font: 400 13px/20px var(--sans);
+}
+.resource-heading > svg:last-child {
+  color: var(--muted);
+  transition: transform var(--ui);
+}
+.resource-heading:hover > svg {
+  color: var(--ink);
+}
+.resource-heading[aria-expanded="true"] > svg:last-child {
+  transform: rotate(180deg);
+}
+.resource-tools {
+  background: color-mix(in srgb, var(--app) 28%, var(--surface));
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 20px;
+}
+.resource-tools > * {
+  margin: 0;
+  padding: 12px 20px 12px 50px;
+}
+.resource-tools p {
+  white-space: pre-wrap;
+  color: var(--secondary);
+}
+.resource-tool {
+  display: grid;
+  grid-template-columns: minmax(124px, 30%) 1fr;
+  gap: 16px;
+}
+.sidebar-menu.resource-menu {
+  width: 168px;
+  font-size: 13px;
+}
+.resource-dialog form > label,
+.resource-token-label {
+  display: flex;
+  margin: 14px 0 6px;
+}
+.resource-token-label button {
+  font-size: 12px;
+}
+.resource-token-label button:hover {
+  color: var(--ink);
+}
+.resource-dialog textarea {
+  min-height: 72px;
+  resize: vertical;
+  padding-block: 6px;
+  display: block;
+}
+.resource-dialog p {
+  margin: 10px 0 0;
+  color: var(--secondary);
+}
+@container (width < 520px) {
+  .resource-line {
+    padding-right: 8px;
+  }
+  .resource-heading {
+    padding-inline: 14px 2px;
+    gap: 8px;
+  }
+  .resource-tool {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .resource-tools > * {
+    padding-inline: 14px;
+  }
+}
