@@ -11,6 +11,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/antigravity"
 	"github.com/acentricai/projects/core/internal/provider/claude"
 	"github.com/acentricai/projects/core/internal/store"
 )
@@ -31,11 +32,16 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 		return nil, errProfile
 	}
 	var opts claude.Options
+	var agy string
 	if providers != "" {
+		agy = filepath.Join(providers, "agy", "agy")
 		opts.SDKDir = filepath.Join(providers, "claude")
 		opts.NodePath = filepath.Join(providers, "node", "bin", "node")
 	}
 	s := New(db, log, map[string]Factory{
+		"antigravity": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
+			return antigravity.New(ctx, antigravity.Options{Profile: p, BinaryPath: agy})
+		},
 		"claude": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 			o := opts
 			o.Profile = p
@@ -44,6 +50,9 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 	})
 	s.dir = dir
 	s.auth = map[string]authenticator{
+		"antigravity": func(p provider.Profile, _ provider.SignInFlow) (provider.Authenticator, error) {
+			return antigravity.NewAuthenticator(antigravity.Options{Profile: p, BinaryPath: agy})
+		},
 		"claude": func(p provider.Profile, _ provider.SignInFlow) (provider.Authenticator, error) {
 			o := opts
 			o.Profile = p

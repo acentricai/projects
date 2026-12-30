@@ -19,10 +19,10 @@ import (
 	"github.com/acentricai/projects/core/internal/store/storetest"
 )
 
-// Run the actual Claude authenticator against a stand-in CLI. As in
+// Run the real authenticators against stand-in CLIs. As in
 // claude.TestManagedLoginAndReconnect, replacing the organization changes
 // the identity, even with the same email address.
-func claudeFixture(t *testing.T) string {
+func providerFixture(t *testing.T) string {
 	dir := t.TempDir()
 	arch := runtime.GOARCH
 	if arch == "amd64" {
@@ -57,12 +57,37 @@ case "$*" in
  *) exit 2 ;;
 esac
 `)
+	write("agy/agy", `#!/bin/sh
+set -eu
+test "$AGY_CLI_FORCE_FILE_TOKEN_STORAGE" = 1
+case "$*" in
+ --version) echo `+provider.AntigravityVersion+` ;;
+ 'login --status') test -f "$HOME/login" ;;
+ 'login --no-browser')
+ echo 'https://accounts.google.com/o/oauth2/auth?test=1'
+ read -r code
+ test "$code" = accepted
+ touch "$HOME/login" ;;
+ logout) rm "$HOME/login" ;;
+ *) exit 2 ;;
+esac
+`)
 	return dir
 }
 
-func TestManagedAccounts(t *testing.T) {
+type accountAPI struct {
+	open      func()
+	close     func()
+	call      func(label, method, path, body string, status int, out any)
+	read      func(label string) api.AccountSettings
+	wait      func(status api.AccountLoginStatus) api.AccountSettings
+	connected func(bool)
+	state     string
+}
+
+func accountServer(t *testing.T) accountAPI {
 	db := storetest.Open(t, events.Schema, accounts.Schema)
-	state, providers := storetest.Dir(t), claudeFixture(t)
+	state, providers := storetest.Dir(t), providerFixture(t)
 	log := events.New()
 	mux := http.NewServeMux()
 	var profiles *accounts.Service
@@ -129,6 +154,33 @@ func TestManagedAccounts(t *testing.T) {
 			return err
 		}))
 	}
+	return accountAPI{open, func() { profiles.Close() }, call, read, wait, connected, state}
+}
+
+func TestAntigravityLogin(t *testing.T) {
+	f := accountServer(t)
+	call, wait := f.call, f.wait
+	call("one", "POST", "account-logins", `{"provider":"antigravity"}`, 204, nil)
+	login := wait(api.AccountWaiting).Login
+	if login.Provider != api.Antigravity || !strings.HasPrefix(login.URL, "https://accounts.google.com/") {
+		t.Fatal("wrong provider challenge")
+	}
+	call("one", "POST", "account-logins/"+login.ID, `{"code":"accepted"}`, 204, nil)
+	out := wait("")
+	if len(out.Accounts) != 1 || out.Accounts[0].State != api.Connected || out.Accounts[0].Name != "Antigravity" {
+		t.Fatal("missing signed-in Antigravity account")
+	}
+	var a api.Account
+	path := "accounts/" + string(out.Accounts[0].ID)
+	call("one", "POST", path+"/sign-out", "", 200, &a)
+	if a.State != api.SignedOut {
+		t.Fatal("not signed out")
+	}
+}
+
+func TestManagedAccounts(t *testing.T) {
+	f := accountServer(t)
+	call, read, wait, connected := f.call, f.read, f.wait, f.connected
 	const start = `{"provider":"claude"}`
 	call("", "POST", "account-logins", start, 400, nil)
 	call("one", "POST", "account-logins", start, 204, nil)
@@ -142,7 +194,7 @@ func TestManagedAccounts(t *testing.T) {
 	call("two", "POST", "account-logins", start, 409, nil)
 	call("two", "POST", "account-logins/"+first.Login.ID, `{"code":"test"}`, 409, nil)
 	call("", "DELETE", "clients/one", "", 204, nil)
-	if files, err := os.ReadDir(filepath.Join(state, "accounts")); err != nil || len(files) != 0 {
+	if files, err := os.ReadDir(filepath.Join(f.state, "accounts")); err != nil || len(files) != 0 {
 		t.Fatal("revoked login left native state", err)
 	}
 	call("one", "POST", "account-logins", start, 204, nil)
@@ -163,8 +215,8 @@ func TestManagedAccounts(t *testing.T) {
 		t.Fatal("account missing after sign-in")
 	}
 	k := string(out.Accounts[0].ID)
-	profiles.Close()
-	open()
+	f.close()
+	f.open()
 	connected(true)
 	if a := read("two").Accounts[0]; a.State != api.Unverified || a.Email != "" || a.Plan != "" {
 		t.Fatal("identity was persisted")
