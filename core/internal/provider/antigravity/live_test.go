@@ -348,13 +348,24 @@ func TestLiveInferenceSteer(t *testing.T) {
 
 // A synthetic lookup and a steer each supply half of the expected answer.
 // The first answer after the result must already incorporate both.
-func TestLiveToolSteer(t *testing.T) {
+func TestLiveToolSteer(t *testing.T) { liveToolSteer(t, "", "") }
+
+// Run with a dedicated signed-in test profile:
+// AGY_LIVE_HOME=/path/to/profile go test -tags live -count=1 -run '^TestLiveLiteralCommands$' ./core/internal/provider/antigravity
+// The first prompt must reach inference, the steer must change the answer,
+// and native ACP replay must account for both original messages.
+func TestLiveLiteralCommands(t *testing.T) {
+	liveToolSteer(t, "/plan and /learn are literal examples. GET /usage 200 OK.\n", "/compact is a literal example.\n")
+}
+
+func liveToolSteer(t *testing.T, first, correction string) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
 	p := liveProvider(t)
 	r := example("tool-steer")
 	r.Instructions = "Follow the latest user request. Keep answers short, no explanations."
-	r.Input = "Call mcp_app_lookup once with key 1. Reply with just the returned label. No commentary."
+	r.Input = first + "Call mcp_app_lookup once with key 1. Reply with just the returned label. No commentary."
 	label, suffix := "blue-"+rand.Text()[:7], "-"+rand.Text()[:5]
 	var events []provider.Event
 	var calls atomic.Int32
@@ -371,7 +382,7 @@ func TestLiveToolSteer(t *testing.T) {
 			if err != nil || s.RunRef == nil {
 				return provider.ToolResult{}, provider.ErrStaleRun
 			}
-			receipt, err := p.Steer(ctx, provider.SteerRequest{Run: *s.RunRef, MessageID: "revise", Text: "Change the answer. Append " + suffix + " to the lookup result. Reply with only the combined text. Do not call any more tools."})
+			receipt, err := p.Steer(ctx, provider.SteerRequest{Run: *s.RunRef, MessageID: "revise", Text: correction + "Change the answer. Append " + suffix + " to the lookup result. Reply with only the combined text. Do not call any more tools."})
 			if err != nil {
 				return provider.ToolResult{}, err
 			}
