@@ -97,7 +97,7 @@ Every route is declared once, with its audience:
 This is how a future administrative route stays closed to browsers:
 
 - **A missing audience is an error.** The zero value fails the route test and stops Core from starting.
-- **Gateway mounts only `Browser` routes.** It imports the same list. Anything else is a 404, with no general forwarding. It also removes cookies and proxy headers and builds a clean request.
+- **Gateway passes on only `Browser` routes.** It imports the same list and answers 404 for the others itself, so a wildcard never reaches a more specific route behind it. There is no general forwarding. It also removes cookies and proxy headers and builds a clean request.
 - **The sockets differ.** `client.sock` does not serve `Operator` routes at all, and Gateway has no permission to open `operator.sock`.
 - **Opening a route is visible.** The browser routes are listed in a test file, so adding one shows up as its own line in the PR.
 

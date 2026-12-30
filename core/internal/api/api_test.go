@@ -105,6 +105,38 @@ func TestAudiences(t *testing.T) {
 	}
 }
 
+// A more specific route wins over the wildcard of another audience, on both
+// sockets. On client.sock an operator route then does not exist.
+func TestAudiencesOfOverlappingRoutes(t *testing.T) {
+	routes := []api.Route{
+		{Method: "GET", Path: "/v1/things/{id}", For: api.Browser},
+		{Method: "GET", Path: "/v1/things/front", For: api.Front},
+		{Method: "GET", Path: "/v1/things/operator", For: api.Operator},
+	}
+	handlers := Handlers{}
+	for _, r := range routes {
+		handlers[r.Pattern()] = func(w http.ResponseWriter, req *http.Request) {
+			fail(w, req, problem.Conflict.Errorf("%s", r.For)) // Says which handler was chosen.
+		}
+	}
+	s, err := build(routes, handlers)
+	check(t, err)
+	client, operator := start(t, s)
+	for path, want := range map[string]struct{ client, operator string }{
+		"/v1/things/a":          {"browser", "browser"},
+		"/v1/things/front":      {"front", "front"},
+		"/v1/things/operator":   {"no such route", "operator"},
+		"/v1/things/%6fperator": {"no such route", "operator"},
+	} {
+		if _, e := get(t, client, "GET", path); e.Message != want.client {
+			t.Errorf("client.sock answers %s with %q", path, e.Message)
+		}
+		if _, e := get(t, operator, "GET", path); e.Message != want.operator {
+			t.Errorf("operator.sock answers %s with %q", path, e.Message)
+		}
+	}
+}
+
 func TestBuildRejects(t *testing.T) {
 	h := func(http.ResponseWriter, *http.Request) {}
 	route := api.Route{Method: "GET", Path: "/v1/x", For: api.Browser}

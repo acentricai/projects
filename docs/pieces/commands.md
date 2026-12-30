@@ -22,14 +22,20 @@ Only what this piece needs of `machines`. The `machines` piece takes it over in 
 ```go
 // core/internal/commands
 type Spec struct {
-    Key     string // agent, turn and tool call; or firing; or setup attempt
-    Kind    Kind   // AgentBash, Automation, Setup, Startup
+    Key     string // agent, turn and tool call; firing; setup attempt; startup; or the owner's request key
+    Kind    Kind   // AgentBash, Automation, Setup, Startup, Owner
     Machine id.Machine
-    Agent   id.Agent
-    Script  string // sent to the Host, never stored in the row
-    Stdin   []byte
+    Agent   id.Agent // AgentBash and Automation only
+
+    // Either a script for bash, or a program with literal arguments.
+    Script  string
+    Program string
+    Args    []string
+
     Cwd     string
-    Timeout time.Duration
+    Env     map[string]string // from the caller
+    Stdin   []byte
+    Timeout time.Duration // zero is no limit
 }
 
 func (s *Service) Start(ctx context.Context, spec Spec, claim func(*store.Tx) error) (Status, error)
@@ -49,6 +55,14 @@ func (s *Service) Acquire(ctx context.Context, m id.Machine) (Lease, error)
 func (s *Service) Attach(tx *store.Tx, host id.Host) (id.Machine, error)
 func (s *Service) Remove(tx *store.Tx, m id.Machine) error
 ```
+
+**What a `Spec` means:**
+
+- **Kinds.** `Owner` is a command from an operator route. It has no agent, so it has no identity for `tools` and gives no notice. The same holds for `Setup` and `Startup`. `Automation` has the identity of its agent, but gives no notice, because the firing takes the result.
+- **Same request.** The digest covers everything the caller chose: kind, Machine, agent, script or program and arguments, `Cwd`, `Env`, `Stdin` and `Timeout`. It does not cover how long the caller waits, nor what `Handlers.Environment` adds. `Setup` compares only kind and Machine, because the script may change with a new Core while an attempt runs.
+- **Stored.** The row holds the digest, never the script, program, arguments, environment or stdin.
+- **Environment.** What Core adds wins over `Env`, and the command's own identity wins over both, so no caller can pose as another command.
+- **A path is never shell source.** An automation that runs a file passes the path in `Env` to a fixed script. A startup command runs `/bin/bash` with the arguments `--` and the path.
 
 **The order inside `Start` is the point of this piece:**
 

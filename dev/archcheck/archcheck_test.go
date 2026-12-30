@@ -28,7 +28,9 @@ func example(t *testing.T, files map[string]string) string {
 	root := t.TempDir()
 	all := map[string]string{
 		"core/internal/team/schema/001.sql": "CREATE TABLE members (id TEXT);\nCREATE TABLE IF NOT EXISTS agents (member TEXT REFERENCES members(id));",
-		"core/internal/loop/schema/001.sql": "CREATE TABLE turns (agent TEXT REFERENCES agents(id));",
+		"core/internal/loop/schema/001.sql": `CREATE TABLE turns (agent TEXT REFERENCES agents(id) ON DELETE CASCADE);
+CREATE INDEX turns_agent ON turns (agent);
+CREATE TRIGGER t AFTER UPDATE OF agent, usage ON turns BEGIN UPDATE OR IGNORE turns SET usage=1; END;`,
 		"core/internal/loop/loop.go": `package loop
 import _ "github.com/acentricai/projects/core/internal/team"
 const q = "SELECT usage, members FROM turns t, turns AS u WHERE id IN (SELECT id FROM turns)"
@@ -91,6 +93,13 @@ func TestRules(t *testing.T) {
 		{"foreign table in a list", "core/internal/loop/x.go", "package loop\nconst q = `SELECT 1 FROM turns t, members m`", "members of team"},
 		{"foreign table in a join", "core/internal/loop/x.go", "package loop\nvar q = `SELECT 1 FROM turns` + ` JOIN members ON true`", "members of team"},
 		{"foreign update", "core/internal/loop/x.go", "package loop\nfunc f() { g(`UPDATE members SET x=1`) }", "members of team"},
+		{"foreign update with a conflict clause", "core/internal/loop/x.go", "package loop\nconst q = `UPDATE OR IGNORE members SET x=? WHERE id=?`", "members of team"},
+		{"the same in small letters", "core/internal/loop/x.go", "package loop\nconst q = `update or ignore members set x=?`", "members of team"},
+		{"foreign insert with a conflict clause", "core/internal/loop/x.go", "package loop\nconst q = `INSERT OR IGNORE INTO members(id) VALUES(?)`", "members of team"},
+		{"trigger on a foreign table", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t AFTER DELETE ON members BEGIN DELETE FROM turns; END;", "members of team"},
+		{"trigger on foreign columns", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t BEFORE UPDATE OF a, b ON members BEGIN SELECT 1; END;", "members of team"},
+		{"trigger in small letters", "core/internal/loop/schema/002.sql", "-- Reacts to members.\ncreate trigger t after insert on members begin select 1; end;", "members of team"},
+		{"trigger in Go code", "core/internal/loop/x.go", "package loop\nconst q = `create trigger t after delete on members begin select 1; end`", "members of team"},
 		{"foreign insert in a schema", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t AFTER INSERT ON turns BEGIN DELETE FROM members; END;", "members of team"},
 		{"foreign key upward", "core/internal/team/schema/002.sql", "CREATE TABLE x (turn TEXT REFERENCES turns(id));", "refers to the table turns"},
 		{"table created twice", "core/internal/team/schema/002.sql", "CREATE TABLE turns (id TEXT);", "creates the table turns"},

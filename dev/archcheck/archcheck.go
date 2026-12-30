@@ -110,7 +110,7 @@ func (c *checker) source(file string) error {
 	ast.Inspect(f, func(n ast.Node) bool {
 		if l, ok := n.(*ast.BasicLit); ok && l.Kind == token.STRING {
 			text, _ := strconv.Unquote(l.Value)
-			for _, t := range tablesIn(text) {
+			for _, t := range tablesInText(text) {
 				if owner := c.tables[t]; owner != "" && owner != name {
 					c.bad(at(l), "uses the table %s of %s", t, owner)
 				}
@@ -192,24 +192,30 @@ var (
 	// Text that starts like a statement is SQL in any case. Elsewhere, as in a
 	// part of a statement, only keywords in capitals count, so that prose for
 	// agents such as "read from members" is not mistaken for it.
-	statement = regexp.MustCompile(`(?is)^\s*(select\s.*\bfrom\b|insert\s+(or\s+\w+\s+)?into\b|replace\s+into\b|update\s+(or\s+\w+\s+)?\w+\s+set\b|delete\s+from\b|with\s+(recursive\s+)?\w+.*\bas\s*\()`)
+	statement = regexp.MustCompile(`(?is)^\s*(select\s.*\bfrom\b|insert\s+(or\s+\w+\s+)?into\b|replace\s+into\b|update\s+(or\s+\w+\s+)?\w+\s+set\b|delete\s+from\b|create\s+(temp\w*\s+)?(unique\s+)?(table|index|trigger|view)\b|with\s+(recursive\s+)?\w+.*\bas\s*\()`)
 	anyCase   = regexp.MustCompile(`(?i)` + uses)
 	capitals  = regexp.MustCompile(uses)
 	alias     = regexp.MustCompile(`^\s*(\w+)`)
 	comments  = regexp.MustCompile(`(?m)--.*$`)
 )
 
-const uses = `\b(FROM|JOIN|INTO|UPDATE|TABLE|REFERENCES)\s+((?:\w+(?:\s+\w+){0,2}\s*,\s*)*\w+)`
+// ON names the table of a trigger or an index. In a join it names a column, which
+// does no harm, because the join has named the table already.
+const uses = `\b(?:FROM|JOIN|INTO|UPDATE|TABLE|REFERENCES|ON)\s+(?:OR\s+\w+\s+|IF\s+(?:NOT\s+)?EXISTS\s+)?((?:\w+(?:\s+\w+){0,2}\s*,\s*)*\w+)`
+
+// tablesInText is tablesIn for a string in Go code, which may not be SQL at all.
+func tablesInText(text string) []string {
+	if statement.MatchString(text) {
+		return tablesIn(anyCase, text)
+	}
+	return tablesIn(capitals, text)
+}
 
 // tablesIn returns the names that a piece of SQL uses as tables. They are not
 // always tables, because it does not understand SQL.
-func tablesIn(text string) (names []string) {
-	pattern := capitals
-	if statement.MatchString(text) {
-		pattern = anyCase
-	}
+func tablesIn(pattern *regexp.Regexp, text string) (names []string) {
 	for _, m := range pattern.FindAllStringSubmatch(comments.ReplaceAllString(text, ""), -1) {
-		for _, part := range strings.Split(m[2], ",") {
+		for _, part := range strings.Split(m[1], ",") {
 			if a := alias.FindStringSubmatch(part); a != nil {
 				names = append(names, strings.ToLower(a[1]))
 			}
@@ -262,7 +268,7 @@ func (c *checker) schema(file string) error {
 			c.bad(file, "refers to the table %s of %s, which %s may not use", m[1], owner, name)
 		}
 	}
-	for _, t := range tablesIn(references.ReplaceAllString(text, "")) {
+	for _, t := range tablesIn(anyCase, references.ReplaceAllString(text, "")) {
 		if owner := c.tables[t]; owner != "" && owner != name {
 			c.bad(file, "uses the table %s of %s", t, owner)
 		}

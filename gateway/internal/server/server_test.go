@@ -34,9 +34,12 @@ func TestOnlyBrowserRoutes(t *testing.T) {
 		{Method: "GET", Path: "/v1/open/{id}", For: api.Browser},
 		{Method: "GET", Path: "/v1/front", For: api.Front},
 		{Method: "GET", Path: "/v1/operator", For: api.Operator},
+		{Method: "GET", Path: "/v1/open/front", For: api.Front},
+		{Method: "GET", Path: "/v1/open/operator", For: api.Operator},
 	})
 	for target, want := range map[string]int{
 		"GET /v1/open/a?x=1": 200, "POST /v1/open/a": 405, "GET /v1/front": 404, "GET /v1/operator": 404,
+		"GET /v1/open/front": 404, "GET /v1/open/operator": 404, "GET /v1/open/%66ront": 404, "HEAD /v1/open/front": 404,
 		"GET /v1/other": 404, "GET /v1/open/../operator": 307, "GET /v1/open/..%2foperator": 200, "GET //v1/operator": 307,
 	} {
 		var method, url string

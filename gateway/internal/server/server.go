@@ -39,10 +39,15 @@ func build(core string, routes []api.Route) http.Handler {
 			_, _ = w.Write([]byte(`{"code":"unavailable","message":"Core is not running"}` + "\n"))
 		},
 	}
+	// Every route is registered, also those that browsers may not call. A browser
+	// route with a wildcard could otherwise carry a request to a more specific
+	// route that Core knows and Gateway does not.
 	mux := http.NewServeMux()
 	for _, r := range routes {
 		if r.For == api.Browser {
 			mux.Handle(r.Pattern(), proxy)
+		} else {
+			mux.Handle(r.Pattern(), http.NotFoundHandler())
 		}
 	}
 	return mux

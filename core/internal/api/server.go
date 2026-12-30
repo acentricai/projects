@@ -46,19 +46,24 @@ func build(routes []api.Route, groups ...Handlers) (*Server, error) {
 			h = needsKey(h)
 		}
 		operator.HandleFunc(r.Pattern(), h)
-		if r.For == api.Browser || r.For == api.Front {
-			client.HandleFunc(r.Pattern(), h)
+		// Both sockets know every route. Otherwise a request for an operator route
+		// could match the wildcard of another one on client.sock.
+		if r.For == api.Operator {
+			h = noRoute
 		}
+		client.HandleFunc(r.Pattern(), h)
 	}
 	for pattern := range all {
 		return nil, fmt.Errorf("%q is not listed in core/api", pattern)
 	}
 	for _, mux := range []*http.ServeMux{client, operator} {
-		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-			fail(w, r, problem.NotFound.Errorf("no such route"))
-		})
+		mux.HandleFunc("/", noRoute)
 	}
 	return &Server{client: client, operator: operator}, nil
+}
+
+func noRoute(w http.ResponseWriter, r *http.Request) {
+	fail(w, r, problem.NotFound.Errorf("no such route"))
 }
 
 func needsKey(h http.HandlerFunc) http.HandlerFunc {
