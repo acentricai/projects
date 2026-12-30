@@ -151,7 +151,7 @@ func (srv *server) recentTurns(ctx context.Context, thread, view string) ([]save
 // it may go on with a turn whose interruption nobody confirmed. If the newest turn is
 // not the attempt, its request may still be on the way.
 func (b binding) ended(turns []savedTurn) bool {
-	if b.PromptID == "" || len(turns) == 0 || turns[0].ID == b.LastTurn ||
+	if b.PromptID == "" || len(turns) == 0 ||
 		!slices.ContainsFunc(turns[0].Items, func(i savedItem) bool { return i.Type == "userMessage" && i.ClientID == b.PromptID }) {
 		return false
 	}

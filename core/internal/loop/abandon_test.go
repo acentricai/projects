@@ -1,7 +1,6 @@
 package loop
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
@@ -193,11 +192,13 @@ func TestAbandonAlone(t *testing.T) {
 	}
 }
 
-// Screens hear that a subagent is stuck, and that it continues.
+// The screens of a member hear that its subagent is stuck, and that it continues. The
+// member itself is paused, so that nothing it does announces that.
 func TestAbandonSubagent(t *testing.T) {
 	w := newWorld(t, nil)
 	a := w.member()
 	b := w.helper(a)
+	w.pause(a)
 	w.start()
 	h := w.loop.log.Hints()
 	defer h.Close()
@@ -225,10 +226,6 @@ func TestAbandonSubagent(t *testing.T) {
 	check(t, w.abandon(run))
 	w.told(h, b, "free", func(Status) bool { return listed() })
 	y := receive(t, w.turns)
-	if !strings.Contains(y.Request.Input, "input one") { // Its parent has heard of it.
-		w.finish(a, y, "seen")
-		y = receive(t, w.turns)
-	}
 	contains(t, "the prompt", y.Request.Input, true, "input one")
 	w.finish(b, y, "done")
 }
