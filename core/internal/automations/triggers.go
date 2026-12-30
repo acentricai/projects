@@ -153,7 +153,7 @@ func (s *Service) SetArchived(tx *store.Tx, member id.Member, archived bool) err
 	if err = rows.Err(); err != nil {
 		return err
 	}
-	at := now()
+	at := a.s.now()
 	for _, key := range keys {
 		if archived {
 			err = a.skip(key, "archived", at)

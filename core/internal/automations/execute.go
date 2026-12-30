@@ -142,7 +142,7 @@ func (s *Service) claim(tx *store.Tx, f Firing, owner team.Subject) error {
 	if !ready {
 		return errWithdrawn
 	}
-	res, err := tx.Exec(`UPDATE firings SET status='dispatching',machine=?,action=NULL,started=? WHERE id=? AND status='pending'`, owner.Machine, now().UnixMilli(), f.ID)
+	res, err := tx.Exec(`UPDATE firings SET status='dispatching',machine=?,action=NULL,started=? WHERE id=? AND status='pending'`, owner.Machine, s.now().UnixMilli(), f.ID)
 	if err != nil {
 		return err
 	}
@@ -288,7 +288,7 @@ func (s *Service) finish(ctx context.Context, f Firing, reason string, exit *int
 		status = "succeeded"
 	}
 	return s.db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE firings SET status=?,action=NULL,reason=?,exit_code=?,finished=? WHERE id=? AND status=?`, status, reason, exit, now().UnixMilli(), f.ID, f.Status)
+		_, err := tx.Exec(`UPDATE firings SET status=?,action=NULL,reason=?,exit_code=?,finished=? WHERE id=? AND status=?`, status, reason, exit, s.now().UnixMilli(), f.ID, f.Status)
 		return err
 	})
 }
