@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
@@ -26,11 +27,12 @@ import (
 // Native binds the provider's tool calls to the current turn. No argument
 // supplied by the model can select a different caller or Machine.
 type Native struct {
-	DB   *store.DB
-	Jobs *commands.Service
-	Bash *bash.Service
-	Loop *loop.Service
-	Mail workflows.Mail
+	DB       *store.DB
+	Jobs     *commands.Service
+	Bash     *bash.Service
+	Loop     *loop.Service
+	Mail     workflows.Mail
+	Machines *machines.Service
 }
 
 func (*Native) Definitions(a team.Subject) []provider.Tool {

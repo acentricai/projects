@@ -160,8 +160,10 @@ type session struct {
 	stop     context.CancelFunc
 	report   provider.RecoveryReport // Of the interrupted turn.
 	active   *provider.InterruptedRun
-	writeErr error // A failed save invalidates this handle until the profile reopens.
-	pending  bool  // A steer waits to be recorded.
+	writeErr error               // A failed save invalidates this handle until the profile reopens.
+	pending  bool                // A steer waits to be recorded.
+	known    []string            // The runs in the conversation. Empty if some of them were left out.
+	planned  map[string][]string // By the digest of a handoff.
 }
 
 func (s *session) Config(context.Context) (provider.SessionConfig, error) {
@@ -232,14 +234,6 @@ func (s *session) Status(context.Context) (provider.SessionStatus, error) {
 	return s.status, nil
 }
 
-func (s *session) PrepareHandoff(context.Context, provider.RunRequest, provider.History, provider.HandoffOptions) (*provider.Handoff, error) {
-	return nil, provider.ErrUnsupported
-}
-
-func (s *session) PrepareReturn(context.Context, provider.RunRequest, provider.History, provider.HandoffOptions) (*provider.Handoff, error) {
-	return nil, provider.ErrUnsupported
-}
-
 func (s *session) InspectRecovery(context.Context) (provider.RecoveryReport, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -262,6 +256,7 @@ func (s *session) Adopt(_ context.Context, a provider.Adoption) (provider.Result
 	}
 	run := s.status.Interrupted
 	s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: run.ConfigRevision, Settings: run.Settings, RunID: a.RunID, FinalSequence: a.FinalSequence, Adopted: true, Steers: s.report.Steers, CompletedAt: time.Now()}
+	s.known = nil // As with a real adapter, only its own commits prove the history.
 	if err := s.settle(); err != nil {
 		return provider.Result{}, err
 	}
@@ -319,6 +314,11 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 		s.mu.Unlock()
 		return provider.Result{}, provider.ErrSessionLost
 	}
+	known, err := s.learn(r)
+	if err != nil {
+		s.mu.Unlock()
+		return provider.Result{}, err
+	}
 	config := s.config
 	ref := provider.RunRef{SessionID: config.ID, RunID: r.RunID, AttemptID: rand.Text()}
 	t := &Turn{Request: r, Config: config, Steers: make(chan provider.SteerRequest, 1), ctx: ctx, steps: make(chan func(*play) error), ended: make(chan struct{})}
@@ -343,7 +343,14 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 		s.turn, s.stop = nil, nil
 		s.status.RunID, s.status.RunRef, s.status.StartedAt = "", nil, time.Time{}
 		if err == nil {
-			s.status.State = provider.SessionIdle
+			// A message that came too late for the turn. As with the real providers, the
+			// checkpoint says that the model did not get it, so it can go into the next one.
+			select {
+			case r := <-t.Steers:
+				p.report.Steers = append(p.report.Steers, provider.SteerReceipt{AttemptID: r.Run.AttemptID, MessageID: r.MessageID, State: provider.SteerRejected})
+			default:
+			}
+			s.status.State, s.known = provider.SessionIdle, known
 			s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: config.Revision, Settings: config.Settings, Steers: p.report.Steers, RunID: r.RunID, FinalSequence: p.sequence, CompletedAt: time.Now(), Usage: t.Usage}
 		} else {
 			s.status.State = provider.SessionRecoveryRequired
@@ -430,6 +437,22 @@ func (t *Turn) Lose(state provider.NativeRunState, text string) {
 		return errors.New("scripted: connection lost")
 	})
 	<-t.ended
+}
+
+// Compact summarizes the conversation so far. Done is what the provider reports in
+// the end, completed or skipped.
+func (t *Turn) Compact(done provider.CompactionStage) {
+	t.step(func(p *play) error {
+		if p.handlers.OnCompaction == nil {
+			return nil
+		}
+		for _, stage := range []provider.CompactionStage{provider.CompactionStarted, done} {
+			if err := p.handlers.OnCompaction(p.ctx, provider.CompactionUpdate{Stage: stage}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Call calls tools that overlap, and returns their results in the same order.

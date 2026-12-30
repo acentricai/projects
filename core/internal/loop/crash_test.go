@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,7 +76,7 @@ func TestCrashPointsAreCovered(t *testing.T) {
 				late        bool
 			}) bool {
 				return c.point == m[1]
-			}) {
+			}) && !slices.Contains(transferPoints, m[1]) {
 				t.Errorf("no test stops at %s", m[1])
 			}
 		}
@@ -231,6 +232,10 @@ func (p *player) Call(ctx context.Context, at Attempt, c provider.ToolCall, _ <-
 		return provider.ToolResult{}, ctx.Err()
 	}
 	return provider.ToolResult{}, errors.New("unknown tool")
+}
+
+func (*player) SaveTranscript(_ context.Context, _ team.Subject, write func(io.Writer) error) error {
+	return write(io.Discard)
 }
 
 // Evidence finds the effect of the work, which is the input it has sent.

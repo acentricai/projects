@@ -188,7 +188,7 @@ func stopped(st loop.Status) api.StopReason {
 		return api.StopModel
 	case st.Problem == loop.ImagesUnavailable:
 		return api.StopImages
-	case st.Problem == loop.HandoffUnsupported:
+	case st.Problem == loop.ArchiveUnavailable:
 		return api.StopArchive
 	case st.Problem == loop.ProviderUnavailable:
 		return api.StopProvider
