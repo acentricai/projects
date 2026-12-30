@@ -15,6 +15,7 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
@@ -36,8 +37,12 @@ func fixture(t *testing.T) *office {
 	must(t, err)
 	ms := machines.New(db, log, nil)
 	o := &office{t: t, Service: New(db, log, messages.New(log, l), commands.New(db, ms), ms.Ready), people: team.New(log), loop: l}
+	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
+	t.Cleanup(ac.Close)
+	a, err := ac.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
+	must(t, err)
 	must(t, db.Write(t.Context(), func(tx *store.Tx) error {
-		choice := accounts.Choice{Account: id.New[id.Account](), Model: "test-model"}
+		choice := accounts.Choice{Account: a.ID, Model: "test-model"}
 		member := func(name string) team.NewMember {
 			m, err := ms.Attach(tx, id.New[id.Host]())
 			must(t, err)
