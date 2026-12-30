@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -435,6 +436,8 @@ func TestCommitBeatsCancel(t *testing.T) {
 
 // A provider that asks for a tool without a stored call, or twice, is broken.
 func TestToolNeedsStoredCall(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
 	w := newWorld(t, nil)
 	w.loop.tools = w.tools
 	a := w.member()
@@ -443,14 +446,14 @@ func TestToolNeedsStoredCall(t *testing.T) {
 	check(t, err)
 	d := driver{s: w.loop, slot: &slot{wake: make(chan struct{}, 1)}, turn: x, calls: map[string]*call{}, returned: map[string]Evidence{}}
 	c := provider.ToolCall{ID: "c", Name: "test", Arguments: json.RawMessage("{}")}
-	_, err = d.tool(t.Context(), c)
+	_, err = d.tool(ctx, c)
 	want(t, err, provider.ErrProtocol)
 	want(t, d.event(t.Context(), provider.Event{RunID: "other", Sequence: 1, Item: c}), ErrConflict)
 	check(t, d.event(t.Context(), provider.Event{RunID: "run", Sequence: 1, Item: c}))
 	go func() { close((<-w.tools.(gates)).done) }()
-	_, err = d.tool(t.Context(), c)
+	_, err = d.tool(ctx, c)
 	check(t, err)
-	_, err = d.tool(t.Context(), c)
+	_, err = d.tool(ctx, c)
 	want(t, err, provider.ErrProtocol)
 }
 
