@@ -216,3 +216,52 @@ func TestSetupValidation(t *testing.T) {
 	}
 	check(t, validateSetup(strings.Repeat("a", 1<<20), 0))
 }
+
+type lostObservation struct {
+	*sandbox
+	service  *Service
+	firstKey string
+}
+
+func (r *lostObservation) RunSetup(ctx context.Context, m id.Machine, key, script string, d time.Duration) (link.Command, error) {
+	if r.firstKey == "" {
+		r.firstKey = key
+		err := r.service.db.Write(ctx, func(tx *store.Tx) error { return r.service.BindSetup(tx, m, key, "cmd-claimed") })
+		if err != nil {
+			r.t.Error(err)
+		}
+		return link.Command{}, link.ErrUnavailable
+	}
+	if key != r.firstKey {
+		r.t.Error("opened a new attempt on a lost reply")
+	}
+	return r.sandbox.RunSetup(ctx, m, key, script, d)
+}
+
+func TestSetupObservationErrorIsNotAFailure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	db := storetest.Open(t, events.Schema, hosts.Schema, Schema)
+	b := &sandbox{t: t}
+	s := New(db, events.New(), registry{&linktest.Machine{}})
+	s.boat = b
+	h := b.handlers()
+	h.Commands = &lostObservation{sandbox: b, service: s}
+	check(t, s.Start(ctx, h))
+	defer s.Close()
+	var m id.Machine
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		var err error
+		m, err = s.Reserve(tx, Spec{Project: "project", SetupScript: "saved"})
+		if err != nil {
+			return err
+		}
+		return s.Provision(tx, m)
+	}))
+	check(t, s.WaitReady(ctx, m))
+	st, err := s.Status(ctx, m)
+	check(t, err)
+	if st.Setup.Attempt != 1 || st.Setup.Command != "cmd-claimed" || st.Setup.State != "succeeded" {
+		t.Fatal(st.Setup)
+	}
+}

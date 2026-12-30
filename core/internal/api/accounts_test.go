@@ -186,3 +186,41 @@ func TestManagedAccounts(t *testing.T) {
 	}
 	call("one", "POST", "accounts/"+k+"/sign-out", "", 409, nil)
 }
+
+func TestAccountEdits(t *testing.T) {
+	db := storetest.Open(t, events.Schema, accounts.Schema)
+	s, err := accounts.Open(t.Context(), db, events.New(), storetest.Dir(t), t.TempDir())
+	check(t, err)
+	defer s.Close()
+	mux := http.NewServeMux()
+	for pattern, h := range Accounts(db, s) {
+		mux.HandleFunc(pattern, h)
+	}
+	call := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/v1/accounts"+path, strings.NewReader(body))
+		req.Header.Set(api.KeyHeader, "first")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != status {
+			t.Fatalf("%s %s: got %d want %d", method, path, w.Code, status)
+		}
+		return w
+	}
+	var a api.Account
+	check(t, json.Unmarshal(call("POST", "", `{"name":"Test","provider":"claude"}`, 200).Body.Bytes(), &a))
+	path := "/" + string(a.ID)
+	call("POST", "", `{"name":"Changed","provider":"claude"}`, 409)
+	for _, bad := range []string{`null`, `{"revision":1}`, `{"revision":1,"tokens":null}`, `{"revision":1,"tokens":1.5}`} {
+		call("PUT", path+"/compaction", bad, 400)
+	}
+	call("PUT", path+"/compaction", `{"revision":1,"tokens":120000}`, 200)
+	var conflict struct {
+		Current api.Account `json:"current"`
+	}
+	check(t, json.Unmarshal(call("PATCH", path, `{"name":"Stale","revision":1}`, 409).Body.Bytes(), &conflict))
+	if conflict.Current.Name != "Test" || conflict.Current.Compaction != 120000 || conflict.Current.Revision != 2 {
+		t.Fatal("wrong stale edit response")
+	}
+	call("PATCH", path, `{"name":"Updated","revision":2}`, 200)
+}

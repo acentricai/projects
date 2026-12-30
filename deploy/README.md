@@ -40,6 +40,8 @@ The bundled Caddy uses TLS-ALPN on TCP 443, not HTTP on port 80. The
 and asks Gateway before issuing a preview certificate. With an existing
 HTTPS proxy, pass `--no-tls projects.example.com` instead: set up the same
 routes, preserving the public Host header. Keep 8787 and 8788 private.
+Core generates personal Machine links only with a configured HTTPS origin.
+A loopback-only installation intentionally cannot issue them.
 
 ## Without root (development only)
 

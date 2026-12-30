@@ -105,6 +105,16 @@ func (s *Service) JoinNetwork(tx *store.Tx, m id.Machine, network string) (Netwo
 	if _, err := id.Parse[id.Project](network); err == nil {
 		return Network{}, problem.Denied
 	}
+	current, err := s.Network(tx, m)
+	if err == nil {
+		if current.ID != network {
+			return Network{}, problem.Conflict
+		}
+		return current, nil
+	}
+	if !errors.Is(err, problem.NotFound) {
+		return Network{}, err
+	}
 	if s.busy(m) {
 		return Network{}, problem.Busy
 	}
@@ -117,14 +127,7 @@ func (s *Service) JoinNetwork(tx *store.Tx, m id.Machine, network string) (Netwo
 			return Network{}, err
 		}
 	}
-	current, err := s.Network(tx, m)
-	if err != nil {
-		return Network{}, err
-	}
-	if current.ID != network {
-		return Network{}, problem.Conflict
-	}
-	return current, nil
+	return s.Network(tx, m)
 }
 
 func (s *Service) Network(tx *store.Tx, m id.Machine) (Network, error) {

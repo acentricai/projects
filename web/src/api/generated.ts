@@ -289,6 +289,18 @@ export interface EditTemplate {
   script?: string;
 }
 
+/**
+ * Entry belongs to one turn, including turns that rolled back. Use its
+ * position as ?after= to read the next page.
+ */
+export interface Entry {
+  position: number;
+  at: string;
+  run: string;
+  outcome: string;
+  event: unknown;
+}
+
 /** Error is the body of every response that is not a success. */
 export interface Error {
   code: ErrorCode;
@@ -652,7 +664,7 @@ export interface Project {
 export interface ProjectTemplate {
   revision: number;
   script: string;
-  /** idle, queued, building, saving, ready, failed or clearing */
+  /** idle, queued, building, saving, cleaning, ready, failed or clearing */
   state: string;
   busy: boolean;
   active: boolean;
