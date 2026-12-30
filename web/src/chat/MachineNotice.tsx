@@ -5,10 +5,9 @@ import type { Member, MemberMachine } from "../api/generated.ts";
 import type { Project } from "../data/projects.ts";
 import { Button, useToast } from "../ui/index.ts";
 
-// The projects and people pieces add these fields and the two routes for a retry.
+// The people piece adds this field and the route for a member's retry.
 // Then this file uses call() and the generated types.
 type Machine = MemberMachine & { retryable?: boolean };
-type WithSetup = Project & { setup?: { attempt: number } };
 
 type Props = {
   project: Project;
@@ -62,8 +61,11 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
     send(async () => {
       key.current ||= crypto.randomUUID();
       if (member.role === "manager") {
-        const attempt = (project as WithSetup).setup?.attempt ?? 0;
-        await request("POST", `/v1/projects/${project.id}/provision`, { key: key.current, body: { attempt, use_project_setup: false } });
+        await call("POST /v1/projects/{project}/provision", {
+          params: { project: project.id },
+          key: key.current,
+          body: { attempt: project.setup?.attempt ?? 0, use_project_setup: false },
+        });
         onChange();
       } else onChange(await request<MemberMachine>("POST", `/v1/projects/${project.id}/members/${member.id}/provision`, { key: key.current }));
     });
