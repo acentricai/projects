@@ -20,19 +20,8 @@ import (
 // session gets as much of the history as fits. The rest is in the archive, so
 // nothing is sent before that is written.
 func (s *Service) transfer(ctx context.Context, a admission, p accounts.Sessions, want provider.SessionConfig, out *plan) error {
-	h, through, err := s.history(ctx, a.Agent)
-	if err != nil {
-		return err
-	}
-	if err := s.archiveHistory(ctx, a.Agent, through); err != nil {
-		return errors.Join(errArchive, err)
-	}
-	fault.Point("loop/transfer/after-archive")
-	req := provider.RunRequest{Input: out.batch.text, Images: out.batch.images, Layout: out.batch.layout}
-	opts := provider.HandoffOptions{IncludeTools: true, IncludeInterim: true}
-
 	var session, last string
-	err = s.db.Read(ctx, func(tx *store.Tx) error {
+	err := s.db.Read(ctx, func(tx *store.Tx) error {
 		err := tx.QueryRow(`SELECT session, run FROM turns WHERE agent=? AND state IN ('committed', 'adopted') AND account=? AND model=?
  AND session NOT IN (SELECT session FROM turns WHERE abandoned=1) ORDER BY number DESC LIMIT 1`,
 			a.Agent, out.turn.choice.Account, out.turn.choice.Model).Scan(&session, &last)
@@ -44,6 +33,17 @@ func (s *Service) transfer(ctx context.Context, a admission, p accounts.Sessions
 	if err != nil {
 		return err
 	}
+	h, through, err := s.history(ctx, a.Agent, session)
+	if err != nil {
+		return err
+	}
+	if err := s.archiveHistory(ctx, a.Agent, through); err != nil {
+		return errors.Join(errArchive, err)
+	}
+	fault.Point("loop/transfer/after-archive")
+	req := provider.RunRequest{Input: out.batch.text, Images: out.batch.images, Layout: out.batch.layout}
+	opts := provider.HandoffOptions{IncludeTools: true, IncludeInterim: true}
+
 	if session != "" {
 		out.turn.session = session
 		out.session, err = reopen(ctx, p, session, last, want)
@@ -81,24 +81,30 @@ func needsNewSession(err error) bool {
 
 // history returns all turns that the conversation remembers, and the position of
 // the last event in them. An ordinary turn never needs it.
-func (s *Service) history(ctx context.Context, a id.Agent) (h provider.History, through int64, err error) {
+func (s *Service) history(ctx context.Context, a id.Agent, returning string) (h provider.History, through int64, err error) {
 	err = s.db.Read(ctx, func(tx *store.Tx) error {
 		h = provider.History{}
-		rows, err := tx.Query(`SELECT e.position, e.event, t.final FROM transcript e JOIN turns t ON t.run=e.run
+		rows, err := tx.Query(`SELECT e.position, e.event, t.final, t.session FROM transcript e JOIN turns t ON t.run=e.run
  WHERE e.agent=? AND t.state IN ('committed', 'adopted') ORDER BY e.position`, a)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var body string
+			var body, session string
 			var final uint64
 			var e provider.Event
-			if err := rows.Scan(&through, &body, &final); err != nil {
+			if err := rows.Scan(&through, &body, &final, &session); err != nil {
 				return err
 			}
 			if err := json.Unmarshal([]byte(body), &e); err != nil {
 				return err
+			}
+			// The return anchor hashes the original image digests on this
+			// session's own turns, and omission notices for imported turns.
+			// Reconstruct that same prefix and omit images in the new suffix.
+			if session != returning {
+				e.Item = withoutImages(e.Item)
 			}
 			if e.Sequence == 0 {
 				h.Turns = append(h.Turns, provider.HistoryTurn{FinalSequence: final})
