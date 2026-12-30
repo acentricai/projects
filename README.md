@@ -2,7 +2,7 @@
 
 Agents that work on projects, on their own Machines, with your provider accounts.
 
-The product is being rebuilt here from three earlier repositories. Start with [the architecture](docs/architecture.md). Then read [how the work is divided](docs/pieces/README.md).
+[The architecture](docs/architecture.md) explains the parts and the rules between them. [Contributing](CONTRIBUTING.md) says how to change something, and [deploy](deploy/README.md) how to install it.
 
 | Program | What it does |
 |---|---|

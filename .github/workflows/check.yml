@@ -2,7 +2,6 @@
 name: check
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited] # The piece is in the title.
 permissions:
   contents: read
 concurrency:

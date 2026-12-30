@@ -42,4 +42,3 @@ fi
 if touched '^web/|^core/api/'; then
 	step web
 fi
-step go run ./dev/piececheck -base "$base"

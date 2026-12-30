@@ -10,7 +10,7 @@ package provider
 // A new version must never lock out existing profiles or sessions. Don't put it
 // into anything that is stored, compared or hashed for them.
 //
-// docs/provider-versions.md explains the current choice.
+// CONTRIBUTING.md has the steps.
 const (
 	CodexVersion       = "0.180.0" // npm @openai/codex
 	ClaudeVersion      = "0.3.358" // npm @anthropic-ai/claude-agent-sdk
