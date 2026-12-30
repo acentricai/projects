@@ -225,7 +225,7 @@ func (s *Service) uncertain(tx *store.Tx, t turn) error {
 }
 
 // commit closes a turn with the checkpoint of the provider. That the provider
-// accepted something is not enough: every steer needs its event and its receipt.
+// accepted something is not enough: every steer that it lists needs its event here.
 func (s *Service) commit(tx *store.Tx, t turn, c provider.RunCheckpoint) error {
 	if c.RunID != string(t.run) || c.FinalSequence == 0 || c.FinalSequence > math.MaxInt64 {
 		return ErrConflict
@@ -274,7 +274,7 @@ func (s *Service) commit(tx *store.Tx, t turn, c provider.RunCheckpoint) error {
 	return s.work(tx, t.Subject, false)
 }
 
-// validate compares the transcript with a checkpoint.
+// validate compares the transcript with a checkpoint. Undo the transaction if it fails.
 func validate(tx *store.Tx, run id.Run, c provider.RunCheckpoint) error {
 	receipts := map[string]provider.SteerReceipt{}
 	for _, r := range c.Steers {
@@ -292,6 +292,12 @@ func validate(tx *store.Tx, run id.Run, c provider.RunCheckpoint) error {
 		default:
 			return ErrUnsettled
 		}
+	}
+	// The provider notes each steer before it sends it, and lists all of them. So one
+	// that is only bound here was never sent: Core stopped in between. It waits for the
+	// next turn. If it is listed after all, the check of the receipts below fails.
+	if _, err := tx.Exec(`UPDATE inputs SET run=NULL, head=NULL, attempt=NULL WHERE run=? AND attempt IS NOT NULL AND rejected=0`+unrecorded, run); err != nil {
+		return err
 	}
 	var missing bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inputs WHERE run=? AND rejected=0`+unrecorded+`)`, run).Scan(&missing); err != nil {

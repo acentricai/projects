@@ -105,6 +105,31 @@ func TestRecoveryAdoption(t *testing.T) {
 	}
 }
 
+// Core stopped before it sent a steer, and then the model finished. The turn is adopted
+// if the provider knows nothing of the steer. If it may have been sent, the turn is
+// rolled back, and the agent hears of it.
+func TestRecoveryUnsentSteer(t *testing.T) {
+	for _, sent := range []bool{false, true} {
+		w, x, s := cut(t)
+		w.write(func(tx *store.Tx) error { _, err := tx.Exec(`UPDATE turns SET state='active'`); return err })
+		w.send(x.Subject, "late", team.Direct)
+		_, err := w.steer(x, "attempt")
+		check(t, err)
+		w.write(func(tx *store.Tx) error { return w.loop.uncertain(tx, x) })
+		outcome, left := "adopted", []State{Delivered, Waiting}
+		if sent {
+			s.report.Steers = []provider.SteerReceipt{{MessageID: "late", AttemptID: "attempt", State: provider.SteerUncertain}}
+			s.report.CanAdopt = false // As package recovery decides.
+			outcome, left = "rolled_back", []State{Waiting, Waiting}
+		}
+		check(t, w.loop.reconcile(t.Context(), x, s))
+		if got := w.outcome(x); got != outcome {
+			t.Fatal(got)
+		}
+		equal(t, "states", states(w.inputs(x.Subject)), left...)
+	}
+}
+
 // Whatever does not match exactly leaves the turn as it is, for a person.
 func TestRecoveryConflict(t *testing.T) {
 	for what, change := range map[string]func(*interrupted){
