@@ -3,6 +3,8 @@ package resources
 import (
 	"context"
 	"errors"
+	"testing"
+
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
@@ -11,7 +13,6 @@ import (
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
-	"testing"
 )
 
 func require(t *testing.T, err, want error) {
@@ -29,10 +30,13 @@ type family struct {
 	choice                        accounts.Choice
 }
 
-func registry(t *testing.T) *family {
+func registry(t *testing.T) *family { return registryAt(t, storetest.Dir(t)) }
+func registryAt(t *testing.T, dir string) *family {
 	t.Helper()
 	ctx := t.Context()
-	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, Schema)
+	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, team.Schema, Schema)
+	require(t, err, nil)
+	t.Cleanup(func() { db.Close() })
 	log := events.New()
 	accts := accounts.New(db, log, map[string]accounts.Factory{"test": func(context.Context, provider.Profile) (provider.Provider, error) { return scripted.New(nil), nil }})
 	t.Cleanup(func() { accts.Close() })
