@@ -148,7 +148,7 @@ func (s *Service) check(ctx context.Context, a id.Agent, slot *slot) error {
 			return err
 		}
 		who, err := team.Find(tx, a)
-		if err != nil || who.Archived {
+		if err != nil {
 			return err
 		}
 		if paused, err := isPaused(tx, a); err != nil || paused {

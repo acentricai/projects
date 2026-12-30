@@ -208,6 +208,9 @@ func TestLateLimitAnswer(t *testing.T) {
 		w, a, _, p := start(t)
 		before := w.waiting(a)
 		w.pause(a)
+		if st := w.status(a); st.Activity != Paused || st.Waiting != "" || !st.Until.IsZero() {
+			t.Fatal(st)
+		}
 		p.limits <- full(w)
 		quiet(t, "asked for a paused agent", w.probes)
 		if w.waiting(a) != before {
@@ -397,6 +400,60 @@ func TestLimitDuringTurn(t *testing.T) {
 	}
 	y.Finish("done")
 	w.settled(a)
+}
+
+// The agent was switched while its last turn ran into a limit of the old choice. The
+// next turn does not wait for that.
+func TestLimitOfOldChoice(t *testing.T) {
+	w := newWorld(t, nil)
+	other := w.register("scripted")
+	a := w.member()
+	w.start()
+	w.send(a, "one", team.Direct)
+	x := receive(t, w.turns)
+	w.use(a, other, true)
+	var limit error = &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: soon(time.Hour)}
+	w.reason.Store(&limit)
+	x.Lose(provider.NativeRunInterrupted, "")
+	y := receive(t, w.turns)
+	if !strings.Contains(y.Request.Input, "input one") || w.waiting(a) != (wait{}) || len(w.journal(events.MemberLimitReached)) != 0 {
+		t.Fatal(y.Request.Input, w.waiting(a))
+	}
+	y.Finish("done")
+	w.settled(a)
+}
+
+// What is stored decides about the next check: what was refused, and how often. Other
+// failures before it do not count.
+func TestHold(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	hold := func(limit *provider.LimitError) wait {
+		t.Helper()
+		w.write(func(tx *store.Tx) error { return w.loop.hold(tx, a, w.choice(), limit) })
+		return w.waiting(a)
+	}
+	hold(nil)
+	if x := hold(nil); x.reason != Failure || x.attempts != 2 {
+		t.Fatal(x)
+	}
+	limit := &provider.LimitError{Kind: provider.SpendLimitReached, WindowID: "week"}
+	x := hold(limit)
+	if left := time.Until(moment(x.due)); left > limitDelay || left < limitDelay-5*time.Second {
+		t.Fatal(left)
+	}
+	x.due = 0
+	if x != (wait{reason: Limit, attempts: 1, account: w.account, model: scripted.Model, kind: provider.SpendLimitReached, window: "week"}) {
+		t.Fatal(x)
+	}
+	if x = hold(limit); x.attempts != 2 {
+		t.Fatal(x)
+	}
+	// The time has come, but nobody has asked yet.
+	w.send(a, "one", team.Notice)
+	w.expire(a, time.Now().Add(-time.Second))
+	_, _, err := w.begin(a, "run")
+	want(t, err, errChanged)
 }
 
 // While nobody knows how the turn ended, its limit is kept. It is not replaced by

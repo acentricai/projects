@@ -248,7 +248,7 @@ type Status struct {
 	Run      id.Run          // The turn that is running or uncertain.
 	Choice   accounts.Choice // Of that turn.
 	Problem  Problem
-	Waiting  Reason    // It continues by itself, unless this is Ready.
+	Waiting  Reason    // It continues by itself, unless this is Ready. Empty while it is paused.
 	Until    time.Time // Zero if that is not known.
 	Inputs   int       // Waiting for a turn.
 }
@@ -308,7 +308,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 			st.Until = moment(due)
 		}
 		if paused {
-			st.Activity = Paused
+			st.Activity, st.Waiting, st.Until = Paused, "", time.Time{}
 		}
 		if !slices.Contains(active, a) {
 			st.Activity = Archived
