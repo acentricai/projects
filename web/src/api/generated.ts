@@ -402,6 +402,16 @@ export interface Limits {
   windows: LimitWindow[];
 }
 
+/**
+ * MachineLink reserves the ID of a personal Machine. Treat the command
+ * as a secret. Issuing another link replaces this client's previous one.
+ */
+export interface MachineLink {
+  id: string;
+  command: string;
+  expires_at: string;
+}
+
 export interface MachineNetwork {
   network_id: string;
   hostname: string;
@@ -537,6 +547,21 @@ export interface Owner {
   avatar: Avatar;
   /** Goes up with every edit. */
   revision: number;
+}
+
+/**
+ * PersonalMachine includes offline Machines. Only an available one may
+ * be chosen for a new Manager. Removing it never deletes the computer.
+ */
+export interface PersonalMachine {
+  id: string;
+  name: string;
+  os: string;
+  arch: string;
+  online: boolean;
+  available: boolean;
+  /** The project using it, if any. */
+  project?: string;
 }
 
 export interface PreviewLimits {
@@ -695,9 +720,14 @@ export interface Routes {
   "POST /v1/github/sign-in": { key: false; request: GitHubSignIn };
   "DELETE /v1/github/{account}": { key: false };
   "GET /v1/github": { key: false; response: GitHubSettings };
+  "DELETE /v1/machine-links/{link}": { key: false };
+  "GET /v1/machine-links": { key: false; response: MachineLink[] };
+  "POST /v1/machine-links": { key: true; response: MachineLink };
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
+  "DELETE /v1/personal-machines/{machine}": { key: false };
+  "GET /v1/personal-machines": { key: false; response: PersonalMachine[] };
   "GET /v1/projects/{project}/accounts/{account}/models/{model}": { key: false; response: Model };
   "GET /v1/projects/{project}/accounts/{account}/models": { key: false; response: Model[] };
   "GET /v1/projects/{project}/accounts": { key: false; response: Account[] };
