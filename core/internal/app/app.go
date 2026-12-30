@@ -21,6 +21,7 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/tools"
 	"github.com/acentricai/projects/core/internal/workflows"
 )
@@ -41,7 +42,7 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema)
+	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, team.Schema)
 	if err != nil {
 		return err
 	}
@@ -97,6 +98,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Machines(db, ms),
 		handlers.Boat(ms),
 		handlers.MachineTerminals(ms),
+		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
 	)
 	if err != nil {
