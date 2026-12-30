@@ -1,7 +1,7 @@
 const size = 256;
 
-/** Cuts a square from the middle of a picture and makes it small. Returns
- * nothing if the browser can't read the file. */
+/** Cuts a square from the middle of a picture and makes it small: a PNG in
+ * base64, as Core takes it. Returns nothing if the browser can't read the file. */
 export async function shrinkPicture(file: File) {
   const picture = await createImageBitmap(file).catch(() => undefined);
   if (!picture) return;
@@ -22,5 +22,5 @@ export async function shrinkPicture(file: File) {
     size,
   );
   picture.close();
-  return new Promise<Blob | null>((done) => canvas.toBlob(done, "image/png"));
+  return canvas.toDataURL("image/png").split(",")[1];
 }

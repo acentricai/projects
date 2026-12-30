@@ -49,7 +49,7 @@ After saving a change, call `live.edit(query, …)` from `useLiveStore()` to sho
 ## Calls that change something
 
 - `call("DELETE /v1/github/{account}", { params: { account }, query: { next } })` fills in the path and the query. Names in `query` are not checked against the route.
-- `call` fails with a `CallError`. `explain(error, { conflict: "This name is taken." })` gives the text to show, in the screen's own words where that helps.
+- `call` fails with a `CallError`. `explain(error, { conflict: "This name is taken." })` gives the text to show, in the screen's own words where that helps. After a conflict about a `revision`, `error.current` is the object as it is now.
 - The limit is 30 seconds. Give a longer `timeout` where Core itself may take longer: 65 s for creating a project and for saving or refreshing a resource, 90 s for shells, ports and previews, 180 s for uploads.
 - Routes with a request key need the same key again when the person repeats the same thing.
 - Nobody has to handle `signed_out`. The app shows the pairing screen.
