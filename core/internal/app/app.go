@@ -117,6 +117,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterProjects(registry, callers, group); err != nil {
+		return err
+	}
 	if err := tools.RegisterEvents(registry, callers, log); err != nil {
 		return err
 	}
@@ -194,7 +197,8 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := ms.Start(ctx, machines.Handlers{
 		Commands: jobs, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,
-		Setup: provision.Setup, Prepare: provision.Prepare,
+		Templates: machines.TemplateHandlers{Project: team.SandboxSize},
+		Setup:     provision.Setup, Prepare: provision.Prepare,
 	}); err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return nil
