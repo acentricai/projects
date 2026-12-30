@@ -1,10 +1,18 @@
-.PHONY: check system race dev types fmt clean
+.PHONY: check system contract race dev types fmt clean
 
 check: ## What every pull request must pass.
 	@sh dev/check.sh
 
 system: ## All tests with the real programs.
 	SYSTEM_TESTS=1 go test -count=1 ./test
+
+contract: ## The provider adapters with their real programs and a scripted model.
+	npm ci --prefix core/internal/provider/claude $(NPM_FLAGS)
+	npm ci --prefix core/internal/provider/claude/testdata/previous $(NPM_FLAGS)
+	go vet -tags live ./core/internal/provider/...
+	SYSTEM_TESTS=1 go test -count=1 -timeout 10m ./core/internal/provider/...
+
+NPM_FLAGS = --include=optional --ignore-scripts --no-audit --no-fund
 
 race:
 	go test -race ./...
