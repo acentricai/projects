@@ -29,6 +29,17 @@
   position: relative;
   animation: ade-fade var(--panel) var(--smooth) backwards;
 }
+/* Says why an answer is missing. */
+.chat-continued {
+  align-self: center;
+  max-width: 100%;
+  margin: 0;
+  padding-bottom: 28px;
+  font: 400 12px/20px var(--sans);
+  color: var(--muted);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
 .message-text {
   margin: 0;
   font: 400 14px/28px var(--sans);

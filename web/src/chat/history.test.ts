@@ -111,3 +111,23 @@ test("trims older messages on leave and ignores an in-flight earlier page", asyn
   assert.equal(reloaded.messages[0]!.number, 1);
   assert.equal(reloaded.older, false);
 });
+
+test("keeps each turn that was given up once, in its place, and drops it with its messages", async () => {
+  const turn = (name: string, after: number) => ({ turn: name, after, at: "2026-01-01T00:00:00Z" });
+  const all = Array.from({ length: 6 }, (_, i) => message(i + 1));
+  const given = [turn("a", 2), turn("b", 6)];
+  const history = new History(async ({ before, after }) => {
+    const left = all.filter(({ number }) => (after ? number > after : !before || number < before));
+    const messages = after ? left : left.slice(-3);
+    const from = after ?? messages[0]!.number;
+    return { member, messages, more: messages.length < left.length, abandoned: given.filter((t) => t.after >= from && t.after < (before ?? Infinity)) };
+  });
+  const places = (thread: { abandoned: { turn: string }[] }) => thread.abandoned.map((t) => t.turn);
+  const first = await history.load();
+  assert.deepEqual(places(first), ["b"]);
+  const again = await history.load(); // Core sends it again.
+  assert.equal(again.abandoned, first.abandoned);
+  assert.deepEqual(places(await history.earlier()), ["a", "b"]);
+  history.trim(3);
+  assert.deepEqual(places(history.snapshot(member)), ["b"]);
+});

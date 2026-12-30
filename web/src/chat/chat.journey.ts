@@ -818,6 +818,66 @@ test("continues without a turn that nobody can settle, only after a question", a
   await said(p, "Member").getByText(/through claude-opus-5-6/).waitFor();
 });
 
+test("says where somebody continued without a turn, also after a reload", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  chat.page = 4;
+  const manager = chat.manager();
+  const give = (turn: string, subagent?: string) => ({ turn, subagent });
+  for (let i = 1; i <= 6; i++) chat.write(manager, "Note " + i);
+  const [, second] = chat.messages.get(manager.id)!;
+  chat.continued.set(manager.id, [{ ...give("run-old", "Reader"), after: second!.number, at: new Date().toISOString() }]);
+  chat.set(manager, { stuck: [give("run-new")] });
+  const p = await paired(fake);
+  const line = p.locator(".chat-continued");
+  const shown = () => p.locator(".conversation-column").evaluate((el) => [...el.children].map((x) => x.querySelector(".message-text")?.textContent ?? x.textContent));
+  await p.getByText("Note 6").waitFor();
+  assert.equal(await line.count(), 0);
+  await button(p, "Continue without it").click();
+  await button(p, "Continue").click();
+  await line.waitFor();
+  chat.reply(manager, "On it again.");
+  await p.getByText("On it again.").waitFor();
+  const now = (await shown()).slice(1);
+  assert.deepEqual(now.slice(0, 5), ["Note 3", "Note 4", "Note 5", "Note 6", "Continued without this turn"]);
+  assert.match(now[5]!, /^On it again\./);
+  await shot(p, "turn-continued");
+
+  await p.reload();
+  await p.getByText("On it again.").waitFor();
+  assert.equal(await line.count(), 1);
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Note 1").waitFor();
+  const all = await shown();
+  assert.deepEqual(all.slice(0, 3), ["Note 1", "Note 2", "Continued without this turn of Reader"]);
+  assert.equal(await line.count(), 2);
+});
+
+test("says so too in a conversation without messages, and above the first one", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const reader = chat.add("pr-one", "Reader");
+  chat.set(reader, { stuck: [{ turn: "run-new" }] });
+  const p = await paired(fake);
+  await button(p, "Reader").click();
+  await heading(p, "Reader");
+  await button(p, "Continue without it").click();
+  await button(p, "Continue").click();
+  const line = p.locator(".chat-continued");
+  await line.waitFor();
+  assert.equal(chat.messages.get(reader.id)?.length ?? 0, 0);
+  await p.reload();
+  await line.waitFor();
+  await shot(p, "turn-continued-first");
+  chat.write(reader, "Hello Reader");
+  await p.getByText("Hello Reader").waitFor();
+  const shown = () => p.locator(".conversation-column").evaluate((el) => [...el.children].map((x) => x.querySelector(".message-text")?.textContent ?? x.textContent));
+  assert.deepEqual(await shown(), ["Continued without this turn", "Hello Reader"]);
+  await p.reload();
+  await p.getByText("Hello Reader").waitFor();
+  assert.deepEqual(await shown(), ["Continued without this turn", "Hello Reader"]);
+});
+
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
   const { fake, chat } = await two();
   chat.add("pr-one", "Older");

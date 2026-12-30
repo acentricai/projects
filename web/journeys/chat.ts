@@ -1,7 +1,7 @@
 // Members, conversations and models, as Core answers. Every member replies to
 // every message, unless a test takes over with `auto = false`.
 import { randomUUID } from "node:crypto";
-import type { AbandonTurn, Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, RestartMachine, RetrySetup, SendMessage, Stop } from "../src/api/generated.ts";
+import type { AbandonedTurn, AbandonTurn, Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, RestartMachine, RetrySetup, SendMessage, Stop } from "../src/api/generated.ts";
 import { Failure, Raw, type Call, type Fake } from "./fake.ts";
 
 const astra: Choice = { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" };
@@ -59,6 +59,8 @@ export function fakeChat(fake: Fake) {
     restarts: [] as string[],
     /** The turns that people continued without, one for each request. */
     abandoned: [] as string[],
+    /** By member, where the conversation says so. */
+    continued: new Map<string, AbandonedTurn[]>(),
     /** The retries of a failed setup, one for each key. */
     retries: new Map<string, { member: string; body: unknown }>(),
     /** Whether a setup script ran, or the failure came before it. */
@@ -174,7 +176,12 @@ export function fakeChat(fake: Fake) {
       const [after, before] = ["after", "before"].map((name) => Number(call.query.get(name)));
       const left = all.filter(({ number }) => (after ? number > after : !before || number < before));
       const messages = after ? left.slice(0, chat.page) : left.slice(-chat.page);
-      return { member, messages, more: messages.length < left.length };
+      const more = messages.length < left.length;
+      // Each belongs to the page with the messages around it.
+      const from = after || (more ? messages[0]!.number : 0);
+      const to = after ? (more ? messages.at(-1)!.number : Infinity) : before || Infinity;
+      const abandoned = (chat.continued.get(member.id) ?? []).filter((turn) => turn.after >= from && turn.after < to);
+      return { member, messages, more, ...(abandoned.length && { abandoned }) };
     },
     "POST /v1/projects/{project}/members/{member}/messages": (call) =>
       once(call, () => {
@@ -201,6 +208,11 @@ export function fakeChat(fake: Fake) {
       const member = find(call);
       const { turn } = call.body as AbandonTurn;
       const left = member.stuck?.filter((stuck) => stuck.turn !== turn);
+      const { subagent } = member.stuck?.find((stuck) => stuck.turn === turn) ?? {};
+      if (left?.length !== member.stuck?.length) {
+        const place = { turn, after: chat.messages.get(member.id)?.at(-1)?.number ?? 0, at: new Date().toISOString(), subagent };
+        chat.continued.set(member.id, [...(chat.continued.get(member.id) ?? []), place]);
+      }
       chat.abandoned.push(turn);
       chat.set(member, { stuck: left?.length ? left : undefined });
       return member;
