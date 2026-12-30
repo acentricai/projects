@@ -211,9 +211,12 @@ func TestUnsentSteers(t *testing.T) {
 			}
 			check(t, err)
 			equal(t, "states", states(w.inputs(a)), c.states...)
-			_, n, err := w.begin(a, "next")
+			y, n, err := w.begin(a, "next")
 			check(t, err)
 			equal(t, "the next turn", n.keys, strings.Fields(c.next)...)
+			check(t, w.record(y, 1, said("answer"), batch{}))
+			check(t, w.commit(y, provider.RunCheckpoint{FinalSequence: 1}))
+			equal(t, "states", states(w.inputs(a)), Delivered, Delivered, Delivered, Delivered)
 		})
 	}
 }

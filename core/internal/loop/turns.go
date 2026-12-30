@@ -274,25 +274,7 @@ func (s *Service) commit(tx *store.Tx, t turn, c provider.RunCheckpoint) error {
 	return s.work(tx, t.Subject, false)
 }
 
-// unlisted releases the steers that a checkpoint does not mention. The provider notes
-// each one before it sends it, and lists all of them. So these were never sent: Core
-// stopped, or could not store that, after it had bound them. They wait for the next turn.
-func unlisted(tx *store.Tx, run id.Run, listed map[string]provider.SteerReceipt) error {
-	open, err := readAttempts(tx, run, ` AND rejected=0`+unrecorded)
-	if err != nil {
-		return err
-	}
-	for head, attempt := range open {
-		if _, ok := listed[head]; !ok {
-			if err := unsent(tx, run, attempt, head); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-// validate compares the transcript with a checkpoint.
+// validate compares the transcript with a checkpoint. Undo the transaction if it fails.
 func validate(tx *store.Tx, run id.Run, c provider.RunCheckpoint) error {
 	receipts := map[string]provider.SteerReceipt{}
 	for _, r := range c.Steers {
@@ -311,7 +293,10 @@ func validate(tx *store.Tx, run id.Run, c provider.RunCheckpoint) error {
 			return ErrUnsettled
 		}
 	}
-	if err := unlisted(tx, run, receipts); err != nil {
+	// The provider notes each steer before it sends it, and lists all of them. So one
+	// that is only bound here was never sent: Core stopped in between. It waits for the
+	// next turn. If it is listed after all, the check of the receipts below fails.
+	if _, err := tx.Exec(`UPDATE inputs SET run=NULL, head=NULL, attempt=NULL WHERE run=? AND attempt IS NOT NULL AND rejected=0`+unrecorded, run); err != nil {
 		return err
 	}
 	var missing bool
@@ -325,7 +310,7 @@ func validate(tx *store.Tx, run id.Run, c provider.RunCheckpoint) error {
 	if err != nil {
 		return err
 	}
-	attempts, err := readAttempts(tx, run, "")
+	attempts, err := readAttempts(tx, run)
 	if err != nil {
 		return err
 	}
@@ -369,9 +354,8 @@ func validate(tx *store.Tx, run id.Run, c provider.RunCheckpoint) error {
 	return nil
 }
 
-// readAttempts returns the attempt that each steer of a turn is bound to, by its head.
-func readAttempts(tx *store.Tx, run id.Run, which string) (map[string]string, error) {
-	rows, err := tx.Query(`SELECT head, attempt FROM inputs WHERE run=? AND key=head AND attempt IS NOT NULL`+which, run)
+func readAttempts(tx *store.Tx, run id.Run) (map[string]string, error) {
+	rows, err := tx.Query(`SELECT head, attempt FROM inputs WHERE run=? AND key=head AND attempt IS NOT NULL`, run)
 	if err != nil {
 		return nil, err
 	}
