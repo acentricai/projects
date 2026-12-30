@@ -333,6 +333,24 @@ func TestLoginTriesApart(t *testing.T) {
 	w.resting(a, "stopped at once", func(st Status) bool { return st.Problem == AuthenticationRequired && st.Run == "" })
 }
 
+// If the login server is known to be down, Core does not give up.
+func TestLoginServerDown(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	x := w.ask(a, "one")
+	for n := range loginTries + 2 {
+		w.refuseWith(x, provider.NativeRunInterrupted, provider.ErrLoginServer)
+		st := w.wait(a, "waiting", func(st Status) bool { return st.Waiting == Failure && st.Run == "" && st.Phase == "" && !w.unsettled(a) })
+		if st.Problem != "" || w.waiting(a).attempts != n+1 {
+			t.Fatal(n, st)
+		}
+		w.expire(a, time.Now())
+		x = receive(t, w.turns)
+	}
+	w.finish(a, x, "done")
+}
+
 // Before a turn is sent, and when Core looks at a turn, a refused login gets its tries as
 // well.
 func TestLoginRefusedElsewhere(t *testing.T) {

@@ -221,11 +221,8 @@ func (s *server) call(ctx context.Context, method string, params obj, out any) e
 			if method == "account/login/start" {
 				return fmt.Errorf("%w: codex login (RPC %d)", provider.ErrAuth, p.Error.Code)
 			}
-			// The app-server asks its server who this is. If the login could not be renewed,
-			// that is refused too. A revoked login has another message.
-			if method == "account/read" && strings.HasPrefix(p.Error.Message, "workspace routing discovery unauthorized") {
-				return provider.ErrLoginRefused
-			}
+			// The app-server asks its server who this is. That fails too if the login could
+			// not be renewed, also as "unauthorized". A revoked login has another message.
 			if method == "account/read" && strings.HasPrefix(p.Error.Message, "workspace routing discovery") {
 				return provider.ErrLoginServer
 			}

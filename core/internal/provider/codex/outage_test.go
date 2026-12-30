@@ -31,8 +31,8 @@ func TestLoginServer(t *testing.T) {
 		code         int // Of the login server. Zero if nothing listens there.
 		turn, launch error
 	}{
-		{"busy", 503, provider.ErrLoginServer, provider.ErrLoginRefused},
-		{"down", 0, provider.ErrLoginServer, provider.ErrLoginRefused},
+		{"busy", 503, provider.ErrLoginServer, provider.ErrLoginServer},
+		{"down", 0, provider.ErrLoginServer, provider.ErrLoginServer},
 		{"revoked", 400, provider.ErrLogin, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
