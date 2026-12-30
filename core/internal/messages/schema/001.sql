@@ -17,3 +17,27 @@ CREATE TABLE messages (
  UNIQUE (project, sender, key)
 ) STRICT;
 CREATE INDEX messages_member ON messages (member, number);
+CREATE INDEX messages_to_human ON messages (member, number) WHERE recipient = 'human';
+
+-- The latest message to the owner that was seen, on any device.
+CREATE TABLE reads (
+ member TEXT PRIMARY KEY REFERENCES members (id) ON DELETE CASCADE,
+ number INTEGER NOT NULL
+) STRICT;
+
+-- Files and directories. The content is in the directory attachments, in a file
+-- named after the ID. A row whose project or message is gone, or that no message
+-- has used in time, is removed together with its file.
+CREATE TABLE attachments (
+ id TEXT PRIMARY KEY,
+ project TEXT REFERENCES projects (id) ON DELETE SET NULL,
+ name TEXT NOT NULL,
+ kind TEXT NOT NULL CHECK (kind IN ('file', 'directory')),
+ size INTEGER NOT NULL,
+ message INTEGER REFERENCES messages (number) ON DELETE SET NULL,
+ position INTEGER NOT NULL DEFAULT 0, -- In the message.
+ expires INTEGER NOT NULL -- 0 once a message has used it.
+) STRICT;
+CREATE INDEX attachments_project ON attachments (project);
+CREATE INDEX attachments_message ON attachments (message, position);
+CREATE INDEX attachments_unused ON attachments (expires) WHERE message IS NULL;

@@ -1,15 +1,18 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/workflows"
@@ -34,7 +37,7 @@ func ownerMember(tx *store.Tx, r *http.Request) (team.Subject, error) {
 	return to.Subject, nil
 }
 
-func Messages(db *store.DB, log *events.Log, l *loop.Service, mail *messages.Service) Handlers {
+func Messages(db *store.DB, log *events.Log, l *loop.Service, mail workflows.Mail) Handlers {
 	return Handlers{
 		"POST " + memberPath + "/messages": func(w http.ResponseWriter, r *http.Request) {
 			var req api.SendMessage
@@ -42,20 +45,31 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, mail *messages.Ser
 				fail(w, r, err)
 				return
 			}
-			if len(req.Attachments) != 0 || req.Change != nil {
-				fail(w, r, problem.Invalid.Errorf("only plain messages are supported so far"))
+			to, err := id.Parse[id.Member](r.PathValue("member"))
+			if err != nil {
+				fail(w, r, err)
 				return
 			}
-			key := r.Header.Get(api.KeyHeader)
-			var m messages.Message
-			err := db.Write(r.Context(), func(tx *store.Tx) error {
-				to, err := id.Parse[id.Member](r.PathValue("member"))
-				if err != nil {
+			msg := workflows.OwnerMessage{Project: id.Project(r.PathValue("project")), To: to, Key: r.Header.Get(api.KeyHeader),
+				Content: req.Content, Attachments: req.Attachments}
+			if c := req.Change; c != nil {
+				msg.Change = &workflows.Change{Before: choiceOf(c.Before), Next: choiceOf(c.Next)}
+			}
+			m, err := mail.SendOwner(r.Context(), msg)
+			if errors.Is(err, team.ErrChanged) {
+				var current api.Member
+				if err = db.Read(r.Context(), func(tx *store.Tx) error {
+					who, err := ownerMember(tx, r)
+					if err != nil {
+						return err
+					}
+					current, err = memberView(tx, l, who)
 					return err
+				}); err == nil {
+					failStale(w, current)
+					return
 				}
-				m, err = workflows.Send(tx, mail, id.Project(r.PathValue("project")), to, key, req.Content)
-				return err
-			})
+			}
 			reply(w, r, messageView(m), err)
 		},
 		"GET " + memberPath + "/messages": func(w http.ResponseWriter, r *http.Request) {
@@ -77,22 +91,14 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, mail *messages.Ser
 				if err != nil {
 					return err
 				}
-				const limit = 50
 				var list []messages.Message
 				if q.Has("after") {
-					list, err = messages.WithHuman(tx, who.Member, after, limit+1)
+					list, page.More, err = messages.After(tx, who.Member, after)
 				} else {
-					list, err = messages.Before(tx, who.Member, before, limit+1)
+					list, page.More, err = messages.Before(tx, who.Member, before)
 				}
 				if err != nil {
 					return err
-				}
-				if page.More = len(list) > limit; page.More {
-					if q.Has("after") {
-						list = list[:limit]
-					} else {
-						list = list[1:]
-					}
 				}
 				for _, m := range list {
 					page.Messages = append(page.Messages, messageView(m))
@@ -106,7 +112,25 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, mail *messages.Ser
 			}
 			replyAt(w, r, head, page)
 		},
+		"PUT " + memberPath + "/read": func(w http.ResponseWriter, r *http.Request) {
+			var req api.MarkRead
+			if err := decode(w, r, &req); err != nil {
+				fail(w, r, err)
+				return
+			}
+			reply(w, r, nil, db.Write(r.Context(), func(tx *store.Tx) error {
+				who, err := ownerMember(tx, r)
+				if err != nil {
+					return err
+				}
+				return mail.Messages.MarkRead(tx, who.Member, req.Number)
+			}))
+		},
 	}
+}
+
+func choiceOf(c api.Choice) accounts.Choice {
+	return accounts.Choice{Account: c.Account, Model: c.Model, Reasoning: provider.Reasoning(c.Reasoning), Persistent: c.Persistent}
 }
 
 func position(raw string) (int64, bool) {
@@ -124,6 +148,9 @@ func messageView(m messages.Message) api.Message {
 	}
 	if m.ReplyTo > 0 {
 		v.Reply = &api.Reply{Number: m.ReplyTo, Excerpt: m.Excerpt}
+	}
+	for _, a := range m.Attachments {
+		v.Attachments = append(v.Attachments, attachmentView(a))
 	}
 	return v
 }
