@@ -88,10 +88,5 @@
     "name": "bad-op-type",
     "hex": "0100000005a1624f7000",
     "error": "invalid"
-  },
-  {
-    "name": "unknown-error",
-    "hex": "0200000018a264436f646547756e6b6e6f776e674d6573736167654178",
-    "error": "invalid"
   }
 ]

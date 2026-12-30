@@ -52,13 +52,20 @@ func (r Result) Valid() bool {
 	return r.ExitCode >= 0 && r.ExitCode <= 255 && len(r.Stdout)+len(r.Stderr) <= MaxData
 }
 
-// Decode requires exactly one bounded JSON document.
-func Decode(body io.Reader, value any) bool {
+// Decode reads a request: exactly one bounded JSON document, without unknown fields.
+func Decode(body io.Reader, r *Request) bool { return decode(body, r, true) }
+
+// DecodeResult ignores fields that this version does not know, because Core can be newer.
+func DecodeResult(body io.Reader, r *Result) bool { return decode(body, r, false) }
+
+func decode(body io.Reader, value any, strict bool) bool {
 	data, err := io.ReadAll(io.LimitReader(body, MaxWire+1))
 	if err != nil || len(data) > MaxWire || !utf8.Valid(data) {
 		return false
 	}
 	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields()
+	if strict {
+		d.DisallowUnknownFields()
+	}
 	return d.Decode(value) == nil && d.Decode(new(any)) == io.EOF
 }

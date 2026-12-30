@@ -186,7 +186,7 @@ func TestOutdatedHostStatus(t *testing.T) {
 	}
 	status, err := s.Status(host)
 	check(t, err)
-	if status.Online || status.Ready || !strings.Contains(status.Problem, "unsupported Host protocol 0") {
+	if status.Online || status.Ready || status.Problem != Outdated {
 		t.Fatal(status)
 	}
 }

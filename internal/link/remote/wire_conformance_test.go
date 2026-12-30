@@ -124,8 +124,10 @@ func TestConformanceInvalid(t *testing.T) {
 	}
 	for _, v := range cases {
 		t.Run(v.Name, func(t *testing.T) {
-			r := bytes.NewReader(conformancetest.Hex(t, v.Hex))
-			err := readValue(r, &request{})
+			_, data, err := new(frameReader).reply(bytes.NewReader(conformancetest.Hex(t, v.Hex)))
+			if err == nil {
+				err = decodeRequest(data, &request{})
+			}
 			switch v.Error {
 			case "invalid":
 				expect(t, err, m.ErrInvalid)
@@ -135,5 +137,29 @@ func TestConformanceInvalid(t *testing.T) {
 				t.Fatal(v.Error)
 			}
 		})
+	}
+}
+
+// A newer Host may say more than this version of Core knows.
+func TestReplyOfNewerHost(t *testing.T) {
+	type newer struct {
+		m.TerminalInfo
+		Later string
+	}
+	var buf bytes.Buffer
+	check(t, writeValue(&buf, newer{m.TerminalInfo{ID: "one"}, "new"}))
+	var got m.TerminalInfo
+	check(t, readValue(&buf, &got))
+	if got.ID != "one" {
+		t.Fatal(got)
+	}
+
+	data, err := enc.Marshal(failure{Code: "later", Message: "a new reason"})
+	check(t, err)
+	check(t, writeFrame(&buf, errorFrame, data))
+	err = readValue(&buf, &got)
+	expect(t, err, m.ErrUnavailable)
+	if err.Error() != "a new reason" {
+		t.Fatal(err)
 	}
 }
