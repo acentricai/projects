@@ -47,6 +47,12 @@ export class CallError extends Error {
   }
 }
 
+/** Core words its messages for a log line, such as "the Machine is offline". */
+function sentence(message: string) {
+  const text = message.trim();
+  return text[0]?.toUpperCase() + text.slice(1) + (/[.!?…]$/.test(text) ? "" : ".");
+}
+
 /** The text for a failure. A screen can say it in its own words by code. */
 export function explain(error: unknown, words: Partial<Record<FailureCode, string>> = {}) {
   if (!(error instanceof CallError)) return unreachable;
@@ -116,5 +122,6 @@ async function failure(response: Response) {
   if (!code && response.status === 404) return new CallError("not_found", "This does not exist.");
   // Without a code, something in front of Core answered.
   if (!code) return new CallError("unreachable", unreachable);
-  return new CallError(code, gatewayErrors[code as keyof typeof gatewayErrors] ?? message ?? unreachable, current);
+  const known = code === "internal" ? "Something went wrong in your core. Try again." : gatewayErrors[code as keyof typeof gatewayErrors];
+  return new CallError(code, known ?? (message ? sentence(message) : unreachable), current);
 }
