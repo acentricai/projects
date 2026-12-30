@@ -283,6 +283,36 @@ func TestLoopOwnership(t *testing.T) {
 	equal(t, "states", states(w.inputs(a)), Delivered, Delivered)
 }
 
+// A reader whose transaction began before the turn was settled sees the whole agent as
+// it was then. Otherwise a pause would look like an unknown outcome for a moment.
+func TestStatusWhileSettling(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.send(a, "one", team.Direct)
+	receive(t, w.turns)
+	reached, release := faulttest.Block(t, "loop/settle/after-uncertain")
+	w.pause(a)
+	receive(t, reached)
+	w.read(func(tx *store.Tx) error {
+		look := func() Status {
+			all, err := w.loop.Status(tx, []id.Agent{a.Agent})
+			check(t, err)
+			return all[a.Agent]
+		}
+		before := look()
+		if before.Activity != Paused || before.Phase != Settling || before.Problem != "" || before.Waiting != "" || before.Inputs != 0 {
+			t.Fatal(before)
+		}
+		release()
+		w.wait(a, "settled", func(st Status) bool { return st.Phase == "" && st.Run == "" && st.Inputs == 1 })
+		if after := look(); after != before {
+			t.Fatal(after)
+		}
+		return nil
+	})
+}
+
 // The choice of the running turn is not the saved one. New inputs wait for the
 // turn with the new choice, and the running turn is not disturbed.
 func TestChoiceDuringTurn(t *testing.T) {
