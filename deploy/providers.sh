@@ -3,7 +3,7 @@
 # Claude bridge and the checksums go in every server release.
 set -euo pipefail
 [[ $(uname -sm) = 'Linux x86_64' ]] || { echo 'Build on Linux x86-64' >&2; exit 1; }
-work=$1
+work=$(realpath "$1")
 out=$work/release
 cli=$work/cli
 bridge=$out/providers/claude
@@ -17,8 +17,9 @@ fetch() {
     echo "$2  $work/download" | "$3" --check --quiet
 }
 
-node=node-v$(cat .node-version)-linux-x64
-fetch "https://nodejs.org/dist/v$(cat .node-version)/$node.tar.xz" \
+node_version=$(cat .node-version)
+node=node-v$node_version-linux-x64
+fetch "https://nodejs.org/dist/v$node_version/$node.tar.xz" \
     6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6 sha256sum
 tar -C "$cli/node" -xJf "$work/download" --strip-components=1 "$node/bin/node" "$node/LICENSE"
 
@@ -40,7 +41,7 @@ cp core/internal/provider/claude/{*.mjs,package.json,package-lock.json} "$bridge
 npm ci --prefix "$bridge" --include=optional --ignore-scripts --omit=dev --no-audit --no-fund
 mv "$bridge/node_modules" "$cli/claude"
 [[ -x $cli/claude/@anthropic-ai/claude-agent-sdk-linux-x64/claude ]]
-package_version() { "$cli/node/bin/node" -p 'require(process.argv[1]).version' "$PWD/$cli/claude/$1/package.json"; }
+package_version() { "$cli/node/bin/node" -p 'require(process.argv[1]).version' "$cli/claude/$1/package.json"; }
 [[ $(package_version @anthropic-ai/claude-agent-sdk) = "$(version ClaudeVersion)" ]]
 [[ $(package_version @modelcontextprotocol/sdk) = "$(version ClaudeMCPVersion)" ]]
 
@@ -49,4 +50,4 @@ for runtime in node codex agy claude; do
     tar -C "$cli/$runtime" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner \
         --mode='u+rwX,go+rX,go-w' -cf - . | gzip -n -1 > "$work/providers/$runtime.tar.gz"
 done
-(cd "$work/providers" && sha256sum ./*.tar.gz) > "$out/providers.sha256"
+(cd "$work/providers" && sha256sum -- *.tar.gz) > "$out/providers.sha256"
