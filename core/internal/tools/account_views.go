@@ -77,11 +77,11 @@ func currentAccount(tx *store.Tx, c accounts.Choice, status loop.Status) (accoun
 }
 
 type accountModel struct {
-	ID               string               `json:"id"`
-	Name             string               `json:"name"`
-	Description      string               `json:"description,omitempty"`
-	Reasoning        []provider.Reasoning `json:"reasoning,format:emitnull"`
-	DefaultReasoning provider.Reasoning   `json:"default_reasoning,omitempty"`
+	ID               string                `json:"id"`
+	Name             string                `json:"name"`
+	Description      string                `json:"description,omitempty"`
+	Reasoning        *[]provider.Reasoning `json:"reasoning"` // nil is unknown, not an empty set.
+	DefaultReasoning provider.Reasoning    `json:"default_reasoning,omitempty"`
 }
 
 func accountModels(rows []accounts.Model) []accountModel {
@@ -91,7 +91,11 @@ func accountModels(rows []accounts.Model) []accountModel {
 		if m.Persistent != nil && *m.Persistent {
 			levels = append(slices.Clone(levels), "persistent")
 		}
-		out = append(out, accountModel{ID: m.ID, Name: m.Name, Description: m.Description, Reasoning: levels, DefaultReasoning: accountReasoning(m.Initial(""))})
+		row := accountModel{ID: m.ID, Name: m.Name, Description: m.Description, DefaultReasoning: accountReasoning(m.Initial(""))}
+		if levels != nil {
+			row.Reasoning = &levels
+		}
+		out = append(out, row)
 	}
 	return out
 }

@@ -30,17 +30,18 @@ func registerAccounts(r *Registry, db *store.DB, ac *accounts.Service, engine *l
 	} {
 		// Help and invocation use the same policy. Sharing the Machine does
 		// not grant a subagent access to its parent's subscription.
-		caller := func(ctx context.Context, h id.Host) func(*store.Tx) (team.Subject, error) {
-			return func(tx *store.Tx) (team.Subject, error) {
-				who, err := resolve(tx, h, Invocation(ctx))
-				if err != nil || who.Archived || !(who.Role == team.Manager || who.Role == team.Member && cmd.Path != "account list") {
-					return team.Subject{}, problem.Denied
-				}
+		caller := func(tx *store.Tx, h id.Host, invocation string) (team.Subject, error) {
+			who, err := resolve(tx, h, invocation)
+			if err != nil || who.Archived {
+				return team.Subject{}, problem.Denied
+			}
+			if who.Role == team.Manager || who.Role == team.Member && cmd.Path != "account list" {
 				return who, nil
 			}
+			return team.Subject{}, problem.Denied
 		}
 		lookup := func(ctx context.Context, h id.Host) (who team.Subject, err error) {
-			err = db.Read(ctx, func(tx *store.Tx) (err error) { who, err = caller(ctx, h)(tx); return err })
+			err = db.Read(ctx, func(tx *store.Tx) (err error) { who, err = caller(tx, h, Invocation(ctx)); return err })
 			return
 		}
 		cmd.Allowed = func(ctx context.Context, h id.Host) bool { _, err := lookup(ctx, h); return err == nil }
@@ -55,7 +56,8 @@ func registerAccounts(r *Registry, db *store.DB, ac *accounts.Service, engine *l
 			}
 		}
 		cmd.Run = func(ctx context.Context, c Call) (protocol.Result, error) {
-			out, err := accountOperation(ctx, db, ac, engine, caller(ctx, c.Host), cmd.Path, c.Args)
+			lookup := func(tx *store.Tx) (team.Subject, error) { return caller(tx, c.Host, Invocation(ctx)) }
+			out, err := accountOperation(ctx, db, ac, engine, lookup, cmd.Path, c.Args)
 			switch {
 			case err == nil:
 				return jsonResult(out)
