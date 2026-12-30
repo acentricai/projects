@@ -67,3 +67,7 @@ var programs = []struct{ part, uses string }{
 
 // Only tests and core-dev may import these, and packages whose name ends in "test".
 var testOnly = []string{"provider/scripted"}
+
+// The adapters share the tests in this package. It stops the process at points of
+// package fault, which other modules do in their _test.go files.
+const contractSuite = "core/internal/provider/internal/adaptertest"
