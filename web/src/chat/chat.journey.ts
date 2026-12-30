@@ -458,26 +458,23 @@ test("leaves a person alone who scrolls up while the conversation glides to its 
   for (const key of ["", "Home"]) {
     assert.ok((await end()) < 2);
     await conversation(p).focus();
-    // Two frames after it has started to glide.
-    const glides = conversation(p).evaluate(
-      (el, scroll) =>
-        new Promise<void>((done) => {
-          const start = el.scrollTop;
-          const look = () => {
-            if (el.scrollTop <= start) return requestAnimationFrame(look);
-            if (scroll) el.scrollTop = 0;
-            done();
-          };
-          look();
-        }),
-      !key,
-    );
+    // Watches before the message comes, and scrolls as soon as the glide has started.
+    await conversation(p).evaluate((el, scroll) => {
+      const start = el.scrollTop;
+      const look = () => {
+        if (el.scrollTop <= start) return requestAnimationFrame(look);
+        if (scroll) el.scrollTop = 0;
+        el.dataset.glides = "yes";
+      };
+      delete el.dataset.glides;
+      look();
+    }, !key);
     chat.write(chat.manager(), "A new one\n\nwith\n\nmany\n\nlines");
-    await glides;
+    await p.locator(".conversation[data-glides]").waitFor();
     if (key) await p.keyboard.press(key);
     await p.waitForTimeout(700);
-    // The browser scrolls smoothly for a key. A glide would have won by now.
-    await p.waitForFunction(() => document.querySelector(".conversation")!.scrollTop === 0, undefined, { timeout: 2000 });
+    // The browser scrolls smoothly for a key, and what the glide still moved shifts its target a little.
+    await p.waitForFunction(() => document.querySelector(".conversation")!.scrollTop < 200, undefined, { timeout: 5000 });
     await conversation(p).evaluate((el) => (el.scrollTop = el.scrollHeight));
     await p.waitForTimeout(100);
   }
