@@ -196,7 +196,9 @@ func (a Access) replace(ctx context.Context, ref Ref, e Edits, refresh bool) (Re
 		return Resource{}, ErrInvalid
 	}
 	if moved || e.BearerToken != nil {
-		auth.ownerEndpoint = who.Role == team.Human
+		if moved {
+			auth.ownerEndpoint = who.Role == team.Human
+		}
 		r.Policy.ManagedBy = who.Role
 		refresh = true
 	}
