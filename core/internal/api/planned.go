@@ -10,13 +10,6 @@ import (
 // can use them. Whoever adds a handler removes the line here. Core does not start
 // with both. The list must be empty before the first real installation.
 var planned = []string{
-	"GET /v1/hosts/{host}",
-	"POST /v1/hosts/{host}/refresh",
-	"GET /v1/personal-machines",
-	"DELETE /v1/personal-machines/{machine}",
-	"GET /v1/machine-links",
-	"POST /v1/machine-links",
-	"DELETE /v1/machine-links/{link}",
 	"GET /v1/machines",
 	"GET /v1/machines/{machine}",
 	"DELETE /v1/machines/{machine}",
@@ -25,16 +18,7 @@ var planned = []string{
 	"POST /v1/machines/{machine}/setup/retry",
 	"GET /v1/machines/{machine}/network",
 	"PUT /v1/machines/{machine}/network",
-	"GET /v1/accounts",
-	"POST /v1/accounts",
-	"GET /v1/accounts/{account}",
-	"PATCH /v1/accounts/{account}",
 	"DELETE /v1/accounts/{account}",
-	"PUT /v1/accounts/{account}/compaction",
-	"POST /v1/accounts/{account}/sign-out",
-	"POST /v1/account-logins",
-	"POST /v1/account-logins/{login}",
-	"DELETE /v1/account-logins/{login}",
 	"GET /v1/accounts/{account}/models",
 	"GET /v1/accounts/{account}/models/{model}",
 	"GET /v1/projects/{project}/accounts",
@@ -63,12 +47,6 @@ var planned = []string{
 	"PUT /v1/projects/{project}/members/{member}/read",
 	"POST /v1/projects/{project}/attachments",
 	"GET /v1/projects/{project}/attachments/{attachment}",
-	"DELETE /v1/projects/{project}/manager/terminals/{terminal}",
-	"GET /v1/projects/{project}/manager/ports",
-	"GET /v1/projects/{project}/manager/previews/{port}",
-	"GET /v1/projects/{project}/manager/terminal",
-	"GET /v1/projects/{project}/manager/terminals",
-	"POST /v1/projects/{project}/manager/previews",
 	"GET /v1/setup",
 }
 

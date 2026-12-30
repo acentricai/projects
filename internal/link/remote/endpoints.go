@@ -10,7 +10,7 @@ import (
 	"time"
 
 	m "github.com/acentricai/projects/internal/link"
-	"github.com/acentricai/projects/internal/link/internal/forward"
+	"github.com/acentricai/projects/internal/link/netstream"
 	"github.com/acentricai/projects/internal/link/transport"
 )
 
@@ -204,6 +204,6 @@ func (s *server) accept(ctx context.Context, st transport.Stream, handle string)
 		return nil
 	}
 	defer conn.Close()
-	forward.Bridge(ctx, st, conn)
+	netstream.Bridge(ctx, st, conn)
 	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/host/internal/host"
+	"github.com/acentricai/projects/host/internal/network"
 	"github.com/acentricai/projects/internal/link/protocol"
 )
 
@@ -22,6 +23,9 @@ func toolsCLI() {
 }
 
 func runTools(ctx context.Context, args []string, in io.Reader, stdout, stderr io.Writer) int {
+	if len(args) >= 2 && args[0] == "network" && args[1] == "forward" && !slices.Contains(args, "--help") && !slices.Contains(args, "-h") {
+		return network.Forward(ctx, args, stdout, stderr)
+	}
 	input := protocol.Request{Args: args, Invocation: os.Getenv(protocol.InvocationEnv)}
 	if len(args) > 0 && args[0] == "--stdin" {
 		if len(args) == 1 {

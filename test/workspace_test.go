@@ -1,0 +1,125 @@
+package test
+
+import (
+	"context"
+	"database/sql"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	_ "modernc.org/sqlite"
+
+	"github.com/acentricai/projects/core/api"
+)
+
+// A shell on a real Host outlives the connection to it, and Core.
+func TestTerminalOutlivesCore(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.boot(t, "core")
+	path := "/machines/" + string(l.attach(t, l.install(t)).ID) + "/terminal"
+
+	connect := func(open string) *websocket.Conn {
+		t.Helper()
+		conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: onSocket(l.dir + "/operator.sock")})
+		check(t, err)
+		t.Cleanup(func() { conn.CloseNow() })
+		check(t, conn.Write(t.Context(), websocket.MessageText, []byte(open)))
+		return conn
+	}
+	var seen strings.Builder
+	until := func(conn *websocket.Conn, text string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		for seen.Reset(); !strings.Contains(seen.String(), text); {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("waiting for %q: %v after %q", text, err, seen.String())
+			}
+			seen.Write(data)
+		}
+	}
+	first := connect(`{"command":"stty -echo; echo up; while read -r l; do last=\"$last$l\"; echo \"got $last\"; done"}`)
+	until(first, "up")
+	check(t, first.Write(t.Context(), websocket.MessageBinary, []byte("a\n")))
+	until(first, "got a")
+
+	l.crash(t)
+	l.boot(t, "core")
+	l.waitForHost(t)
+	var list []api.MachineTerminal
+	check(t, l.request(t, "GET", path+"s", "", nil, &list))
+	if len(list) != 1 {
+		t.Fatal(list)
+	}
+	again := connect(`{"id":"` + list[0].ID + `"}`)
+	until(again, "got a") // From the scrollback.
+	check(t, again.Write(t.Context(), websocket.MessageBinary, []byte("b\n")))
+	until(again, "got ab")
+	check(t, l.request(t, "DELETE", path+"s/"+list[0].ID, "", nil, nil))
+	until(again, `"exit"`)
+	check(t, l.request(t, "GET", path+"s", "", nil, &list))
+	if len(list) != 0 {
+		t.Fatal(list)
+	}
+}
+
+// addProject gives a Machine to the Manager of a new project. Core must be stopped.
+// Projects cannot be created through the API yet.
+func (l *lab) addProject(t *testing.T, m api.AttachedMachine) (project string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(l.dir, "core.db"))
+	check(t, err)
+	defer db.Close()
+	letters := strings.TrimPrefix(string(m.ID), "m-") // As good as any.
+	project = "pr-" + letters
+	for _, q := range []string{
+		`INSERT INTO projects(id, name, timezone, created) VALUES('` + project + `', 'Test', 'UTC', 1)`,
+		`INSERT INTO members(id, project, role, name, creator, machine, account, created) VALUES('mb-` + letters + `', '` + project + `', 'manager', 'Manager', 'human', '` + string(m.ID) + `', 'a-1', 1)`,
+		`INSERT INTO agents(id, member, model, reasoning, persistent, instructions, cwd, created) VALUES('ag-` + letters + `', 'mb-` + letters + `', 'm', '', 0, '', '` + l.dir + `', 1)`,
+	} {
+		_, err := db.Exec(q)
+		check(t, err)
+	}
+	return project
+}
+
+// The routes for browsers reach the Machine of the project's Manager.
+func TestManagerMachine(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.boot(t, "core")
+	m := l.attach(t, l.install(t))
+	app := httptest.NewServer(http.NotFoundHandler())
+	defer app.Close()
+	port := app.Listener.Addr().(*net.TCPAddr).Port
+	l.crash(t)
+	path := "/projects/" + l.addProject(t, m) + "/manager/"
+	l.boot(t, "core")
+	l.waitForHost(t)
+
+	var ports []api.Port
+	check(t, l.request(t, "GET", path+"ports", "", nil, &ports))
+	if !slices.ContainsFunc(ports, func(p api.Port) bool { return int(p.Port) == port }) {
+		t.Fatal(ports)
+	}
+	var preview api.Preview
+	check(t, l.request(t, "POST", path+"previews", "", api.CheckPreview{Port: uint16(port)}, &preview))
+	if preview.Machine != m.ID {
+		t.Fatal(preview)
+	}
+	conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path+"terminal", &websocket.DialOptions{HTTPClient: onSocket(filepath.Join(l.dir, "client.sock"))})
+	check(t, err)
+	defer conn.CloseNow()
+	check(t, conn.Write(t.Context(), websocket.MessageText, []byte(`{"cols":80,"rows":24}`)))
+	if _, data, err := conn.Read(t.Context()); err != nil || !strings.Contains(string(data), `"ready"`) {
+		t.Fatal(string(data), err)
+	}
+}
