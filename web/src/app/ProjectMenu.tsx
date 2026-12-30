@@ -28,7 +28,7 @@ export function ProjectMenu({ projects, current, choose, open }: Props) {
     <div className="sidebar-bar">
       <Menu.Root modal={false} onOpenChange={(shown) => shown && live.refresh(projectList)}>
         <Menu.Trigger className="sidebar-trigger flex" aria-label={"Project, " + current.name}>
-          <Avatar {...current} />
+          <Avatar {...current?.avatar} />
           <span className="sidebar-name grow">{current.name}</span>
           <ChevronsUpDown aria-hidden="true" />
         </Menu.Trigger>
@@ -38,7 +38,7 @@ export function ProjectMenu({ projects, current, choose, open }: Props) {
             <Menu.RadioGroup aria-label="Switch project" value={current.id} onValueChange={choose}>
               {projects.map((project) => (
                 <Menu.RadioItem key={project.id} value={project.id} className="sidebar-item">
-                  <Avatar {...project} />
+                  <Avatar {...project.avatar} />
                   <span className="sidebar-name grow">{project.name}</span>
                   {current.id === project.id && <Check aria-hidden="true" />}
                 </Menu.RadioItem>

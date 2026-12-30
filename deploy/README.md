@@ -4,12 +4,11 @@ Target: a dedicated Ubuntu 24.04 x86-64 server with systemd. The server needs
 no repository access, build tools or provider credentials to start. The
 installer adds curl with apt if missing.
 
-**The current skeleton is private.** Gateway listens on `127.0.0.1:8788` and
-trusts anyone who can reach it. Use a server with trusted local users only.
-Don't expose that port, put a proxy in front of it or enable the included
-[Caddyfile](Caddyfile) until Gateway has pairing. The bundle includes the web
-build and four Host binaries; serving the web files and enrolling Machines
-come with Gateway and hosts respectively. No providers run yet.
+**There is no public address yet.** Gateway pairs browsers, but it is set up for
+`http://127.0.0.1:8788` only, and the included [Caddyfile](Caddyfile) is not in
+use. Reach it with `ssh -L 8788:127.0.0.1:8788 SERVER`. The bundle includes the
+web build and four Host binaries; enrolling Machines comes with hosts. No
+providers run yet.
 
 1. On GitHub, run the **release** workflow on `main` and download its artifact.
    Tags starting with `v` run it too. Or run `./deploy/build.sh` in a clean
@@ -23,11 +22,18 @@ come with Gateway and hosts respectively. No providers run yet.
    sudo bash projects.run
    ```
 
-The installer prints the commit after checking Core's operator socket and
-Gateway's connection through `client.sock`. Check again on the server:
+4. Pair the first browser. The key works once, for ten minutes:
+
+   ```sh
+   sudo /opt/projects/current/gateway pair
+   ```
+
+The installer prints the commit after checking Core's operator socket and that
+Gateway answers. Check again on the server:
 
 ```sh
-curl -fsS http://127.0.0.1:8788/v1/status
+sudo curl -fsS --unix-socket /var/lib/projects-core/operator.sock http://localhost/v1/status
+curl -fsS -o /dev/null http://127.0.0.1:8788/pair && echo Gateway runs
 sudo journalctl -u projects-core -u projects-gateway -n 50
 ```
 
