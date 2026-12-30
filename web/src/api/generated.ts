@@ -276,6 +276,12 @@ export interface EditMachineDefaults {
   script?: string;
 }
 
+/** EditMember changes what it has. A new account is for the subagents too. */
+export interface EditMember {
+  name?: string;
+  choice?: Choice;
+}
+
 /**
  * EditOwner changes what is set. Revision is the one that the person saw. If it is
  * not the current one, nothing changes, and Error.Current is the Owner.
@@ -599,6 +605,8 @@ export interface MemberMachine {
   reason?: string;
   /** Only for managed Boat sandboxes. */
   restartable: boolean;
+  /** Setting it up has failed, and can be tried again. */
+  retryable: boolean;
 }
 
 export type MemberRole = "manager" | "member";
@@ -880,6 +888,14 @@ export interface RetryMachineSetup {
   use_project_setup: boolean;
 }
 
+/**
+ * RetrySetup keeps the Machine. UseProjectSetup runs the script that the project has now
+ * instead of the one that failed, and is "invalid" if no script has failed.
+ */
+export interface RetrySetup {
+  use_project_setup: boolean;
+}
+
 /** SavedMachineDefaults never echoes the script, even on a conflict. */
 export interface SavedMachineDefaults {
   revision: number;
@@ -1082,6 +1098,7 @@ export interface Routes {
   "POST /v1/projects/{project}/members/{member}/machine/restart": { key: true; request: RestartMachine; response: MemberMachine };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };
+  "POST /v1/projects/{project}/members/{member}/provision": { key: true; request: RetrySetup; response: MemberMachine };
   "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
   "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
   "GET /v1/projects/{project}/members": { key: false; response: Member[] };

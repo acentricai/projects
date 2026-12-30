@@ -16,6 +16,7 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -25,7 +26,7 @@ import (
 )
 
 func TestOwnerMembers(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	log := events.New()
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
@@ -159,4 +160,48 @@ func TestOwnerMembers(t *testing.T) {
 		}
 	}
 	call(client, "POST", path+"/"+string(first.ID)+"/resume", "", nil, 409, nil)
+
+	// The rest is for the operator.
+	one := path + "/" + string(first.ID)
+	for _, r := range []struct{ method, path string }{{"GET", one}, {"DELETE", one}, {"POST", one + "/archive"}, {"POST", one + "/unarchive"}, {"GET", one + "/setup/logs"}, {"PATCH", one}} {
+		call(client, r.method, r.path, "", nil, 404, nil)
+	}
+	var now, edited api.Member
+	call(operator, "POST", one+"/unarchive", "", nil, 200, &now)
+	if now.Archived {
+		t.Fatal(now)
+	}
+	next := api.Choice{Account: account.ID, Model: scripted.Model, Reasoning: "high"}
+	call(operator, "PATCH", one, "", api.EditMember{Name: "Else", Choice: &next}, 200, &edited)
+	if edited.Name != "Else" || edited.Choice != next {
+		t.Fatal(edited)
+	}
+	call(operator, "PATCH", one, "", api.EditMember{Name: "Not", Choice: &api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
+	call(operator, "GET", one, "", nil, 200, &now)
+	if now.Name != "Else" {
+		t.Fatal("changed only a part", now)
+	}
+	call(operator, "GET", one+"/setup/logs", "", nil, 404, nil)
+	if !now.Machine.Retryable {
+		t.Fatal(now.Machine)
+	}
+	call(client, "POST", one+"/provision", "a", api.RetrySetup{UseProjectSetup: true}, 400, nil)
+	for range 2 {
+		var retried api.MemberMachine
+		call(client, "POST", one+"/provision", "a", api.RetrySetup{}, 200, &retried)
+		if retried != (api.MemberMachine{State: api.MachineStarting}) {
+			t.Fatal(retried)
+		}
+	}
+	call(client, "POST", one+"/provision", "b", api.RetrySetup{}, 409, nil)
+
+	call(operator, "DELETE", one, "", nil, 409, nil) // Its Machine is being prepared.
+	write(func(tx *store.Tx) error { _, err := tx.Exec(`UPDATE machines SET problem='allocation'`); return err })
+	for range 2 {
+		call(operator, "DELETE", one, "", nil, 204, nil)
+	}
+	call(operator, "GET", one, "", nil, 404, nil)
+	call(operator, "DELETE", path+"/"+string(manager.Member), "", nil, 403, nil)
+	call(operator, "DELETE", "/v1/projects/p-other/members/"+string(second.ID), "", nil, 404, nil)
+	call(operator, "GET", path+"/"+string(second.ID), "", nil, 200, nil)
 }

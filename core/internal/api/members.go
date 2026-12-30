@@ -3,11 +3,13 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
@@ -31,16 +33,98 @@ func Members(work workflows.Members) Handlers {
 				if err = change(tx, who); err != nil {
 					return err
 				}
+				if who, err = ownerMember(tx, r); err != nil {
+					return err
+				}
 				m, err = v.member(tx, who)
 				return err
 			})
 			reply(w, r, m, err)
 		}
 	}
+	target := func(r *http.Request) workflows.Who {
+		return func(tx *store.Tx) (team.Subject, error) { return ownerMember(tx, r) }
+	}
+	// answer shows how the member is after a change.
+	answer := func(w http.ResponseWriter, r *http.Request, err error) {
+		var m api.Member
+		if err == nil {
+			err = db.Read(r.Context(), func(tx *store.Tx) error {
+				who, err := ownerMember(tx, r)
+				if err == nil {
+					m, err = v.member(tx, who)
+				}
+				return err
+			})
+		}
+		reply(w, r, m, err)
+	}
 	const path = "/v1/projects/{project}/members"
 	return Handlers{
-		"POST " + memberPath + "/pause":  control(work.Pause),
-		"POST " + memberPath + "/resume": control(work.Resume),
+		"POST " + memberPath + "/pause":     control(work.Pause),
+		"POST " + memberPath + "/resume":    control(work.Resume),
+		"POST " + memberPath + "/archive":   control(work.Archive),
+		"POST " + memberPath + "/unarchive": control(work.Reopen),
+		"DELETE " + memberPath: func(w http.ResponseWriter, r *http.Request) {
+			err := db.Write(r.Context(), func(tx *store.Tx) error {
+				if _, err := team.Resolve(tx, team.Owner(id.Project(r.PathValue("project")))); err != nil {
+					return err
+				}
+				who, err := ownerMember(tx, r)
+				if errors.Is(err, problem.NotFound) {
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				return work.Delete(tx, who)
+			})
+			reply(w, r, nil, err)
+		},
+		"GET " + memberPath: func(w http.ResponseWriter, r *http.Request) { answer(w, r, nil) },
+		"PATCH " + memberPath: func(w http.ResponseWriter, r *http.Request) {
+			var in api.EditMember
+			if err := decode(w, r, &in); err != nil {
+				fail(w, r, err)
+				return
+			}
+			e := workflows.Edit{Name: in.Name}
+			if c := in.Choice; c != nil {
+				e.Account, e.Model = c.Account, c.Model
+				e.Reasoning = func(accounts.Choice) accounts.Choice { return choiceOf(*c) }
+			}
+			_, _, err := work.Update(r.Context(), target(r), e)
+			answer(w, r, err)
+		},
+		"POST " + memberPath + "/provision": func(w http.ResponseWriter, r *http.Request) {
+			var in api.RetrySetup
+			if err := decode(w, r, &in); err != nil {
+				fail(w, r, err)
+				return
+			}
+			who, err := work.RetrySetup(r.Context(), target(r), r.Header.Get(api.KeyHeader), in.UseProjectSetup)
+			var m api.MemberMachine
+			if err == nil {
+				err = db.Read(r.Context(), func(tx *store.Tx) (err error) { m, err = v.machine(tx, who.Machine); return err })
+			}
+			reply(w, r, m, err)
+		},
+		"GET " + memberPath + "/setup/logs": func(w http.ResponseWriter, r *http.Request) {
+			var who team.Subject
+			err := db.Read(r.Context(), func(tx *store.Tx) (err error) { who, err = ownerMember(tx, r); return err })
+			var text string
+			if err == nil {
+				text, err = work.Machines.SetupLogs(r.Context(), who.Machine)
+			}
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			_, _ = io.WriteString(w, text)
+		},
 		"GET " + path: func(w http.ResponseWriter, r *http.Request) {
 			var out []api.Member
 			var head int64
@@ -163,7 +247,7 @@ func (v views) machine(tx *store.Tx, m id.Machine) (api.MemberMachine, error) {
 	}
 	out := api.MemberMachine{State: api.MachineState(h.State), Reason: h.Reason, Restartable: h.Restartable}
 	if _, err := v.machines.Ready(tx, m); errors.Is(err, problem.Unavailable) && out.State == api.MachineStarting {
-		out.Reason = "The Machine could not be set up."
+		out.Reason, out.Retryable = "The Machine could not be set up.", true
 	}
 	return out, nil
 }

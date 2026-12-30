@@ -18,9 +18,11 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/resources"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
@@ -126,7 +128,7 @@ func newDesk(t *testing.T) *desk {
 	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine, nil}
 	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine, nil}
 	homes := map[string]*shop{}
-	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema, hosts.Schema, machines.Schema)
+	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema, hosts.Schema, machines.Schema, network.Schema, resources.Schema)
 	d.Log = events.New()
 	d.Accounts = accounts.New(d.DB, d.Log, map[string]accounts.Factory{"scripted": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 		s := homes[p.Home]
@@ -149,7 +151,7 @@ func newDesk(t *testing.T) *desk {
 	check(t, err)
 	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, d.machines, storetest.Dir(t))
 	check(t, err)
-	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
+	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, d.machines.Ready)
 	member := team.NewMember{Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
 	grants := accounts.Grants{d.one: {scripted.Model: {}, "both": {}, "old": {}}, d.two: {scripted.Model: {}, "both": {}, "old": {}}}
 	check(t, d.write(func(tx *store.Tx) error {

@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,8 @@ func TestCreateMemberLeavesNothing(t *testing.T) {
 		"long message":      {team.Manager, func(n *NewMember) { n.Message = strings.Repeat("x", 2<<20+1) }, problem.TooLarge},
 		"file is gone":      {team.Human, func(n *NewMember) { n.Uploads = []id.Attachment{"at-gone"} }, problem.Invalid},
 		"file, no message":  {team.Human, func(n *NewMember) { n.Uploads, n.Message = []id.Attachment{"at-gone"}, "" }, problem.Invalid},
+		"path, no message":  {team.Manager, func(n *NewMember) { n.Attach, n.Message = []string{"~/a"}, "" }, problem.Invalid},
+		"path is invalid":   {team.Manager, func(n *NewMember) { n.Attach = []string{"~/a", "b"} }, messages.ErrCapture},
 		"unknown reasoning": {team.Manager, func(n *NewMember) { n.Choice.Reasoning = "bogus" }, problem.Invalid},
 	} {
 		n := good
@@ -187,6 +190,114 @@ func TestCreateMemberLeavesNothing(t *testing.T) {
 	}))
 	_, err := s.Create(t.Context(), d.as(team.Manager), "k", good)
 	want(t, err, problem.Busy)
+}
+
+// The Manager passes on what it may delegate, and that counts when the member is
+// saved. A repeated request asks for nothing.
+func TestCreateMemberResources(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	set := func(sql string, args ...any) {
+		t.Helper()
+		check(t, d.write(func(tx *store.Tx) error { _, err := tx.Exec(sql, args...); return err }))
+	}
+	granted := func() (out []string) {
+		t.Helper()
+		check(t, d.DB.Read(t.Context(), func(tx *store.Tx) (err error) {
+			rows, err := tx.Query(`SELECT r.name||' '||m.name FROM resource_grants g JOIN resources r ON r.id=g.resource JOIN members m ON m.id=g.member ORDER BY 1`)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var x string
+				if err := rows.Scan(&x); err != nil {
+					return err
+				}
+				out = append(out, x)
+			}
+			return rows.Err()
+		}))
+		return out
+	}
+	for name, delegate := range map[string]bool{"files": true, "mail": true, "bank": false} {
+		set(`INSERT INTO resources(id,project,name,description,endpoint,bearer,tools,managed_by,delegate) VALUES(?,?,?,'','','','[]','human',?)`, "r-"+name, d.member.Project, name, delegate)
+	}
+	n := NewMember{Name: "New", Resources: []string{"mail", "files"}, Choice: accounts.Choice{Account: d.one, Model: "both"}}
+	before := d.facts()
+	for name, x := range map[string]error{"bank": problem.Denied, "gone": problem.NotFound, "files": problem.Invalid} {
+		bad := n
+		bad.Resources = []string{"files", name}
+		_, err := s.Create(t.Context(), d.as(team.Manager), "k", bad)
+		want(t, err, x)
+	}
+	d.old.check = func() error { set(`UPDATE resources SET delegate=0 WHERE name='files'`); return nil }
+	_, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
+	want(t, err, problem.Denied)
+	if d.facts() != before || granted() != nil {
+		t.Fatal(d.facts(), granted())
+	}
+
+	d.old.check = func() error { return nil }
+	set(`UPDATE resources SET delegate=1 WHERE name='files'`)
+	first, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
+	check(t, err)
+	if got := granted(); !slices.Equal(got, []string{"files New", "mail New"}) {
+		t.Fatal(got)
+	}
+	set(`DELETE FROM resources WHERE name='files'`)
+	again, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
+	if err != nil || again.Member != first.Member || len(granted()) != 1 {
+		t.Fatal(again, err, granted())
+	}
+	n.Resources = []string{"files", "mail"}
+	_, err = s.Create(t.Context(), d.as(team.Manager), "k", n)
+	want(t, err, store.ErrConflict)
+}
+
+// The Manager sends files from its own Machine with the brief. They are read only
+// once, and nothing stays of them without a member.
+func TestCreateMemberAttach(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	files := func() (n int) {
+		t.Helper()
+		check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
+			return tx.QueryRow(`SELECT count(*) FROM attachments`).Scan(&n)
+		}))
+		return n
+	}
+	n := NewMember{Name: "New", Message: "Read these", Attach: []string{"~/b", "/a"}, Choice: accounts.Choice{Account: d.one, Model: "both"}}
+	before := d.facts()
+	d.disk.read = func() { check(t, d.grant(accounts.Grants{d.two: {"both": {}}})) }
+	_, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
+	want(t, err, problem.Denied)
+	if d.facts() != before || files() != 0 {
+		t.Fatal(d.facts(), files())
+	}
+
+	d.disk.read = nil
+	check(t, d.grant(accounts.Grants{d.one: {"both": {}}}))
+	first, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
+	check(t, err)
+	reads := d.disk.reads
+	again, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
+	if err != nil || again.Member != first.Member || d.disk.reads != reads {
+		t.Fatal(again, err, d.disk.reads)
+	}
+	check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
+		list, err := messages.List(tx, first, messages.Filter{Limit: 10})
+		if err == nil && (len(list) != 1 || len(list[0].Attachments) != 2 || list[0].Attachments[0].Name != "b" || list[0].Attachments[1].Name != "a") {
+			t.Errorf("%+v", list)
+		}
+		return err
+	}))
+	n.Attach = []string{"/a", "~/b"}
+	_, err = s.Create(t.Context(), d.as(team.Manager), "k", n)
+	want(t, err, store.ErrConflict)
+	if files() != 2 {
+		t.Fatal(files())
+	}
 }
 
 // A grant that is taken away while the provider checks the choice counts.

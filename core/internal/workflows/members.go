@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/resources"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 )
@@ -34,6 +36,9 @@ type NewMember struct {
 	Size    string          // Of the sandbox. Empty is what the project uses.
 	Message string          // The first message. Empty leaves the member idle.
 	Uploads []id.Attachment // Files of the owner that go with the message.
+	Attach  []string        // Or paths on the Machine of the Manager.
+
+	Resources []string // Names of what it may use from the start.
 }
 
 // Create adds a member with a sandbox of its own, and returns before the sandbox is
@@ -44,60 +49,72 @@ func (s Members) Create(ctx context.Context, who Who, key string, n NewMember) (
 	if err != nil {
 		return team.Subject{}, err
 	}
-	if len(n.Uploads) > 0 && n.Message == "" {
+	if len(n.Uploads)+len(n.Attach) > 0 && n.Message == "" {
 		return team.Subject{}, problem.Invalid.Errorf("files need a message")
 	}
 	request := store.Request{Operation: "members.create", Key: key, Digest: sha256.Sum256(raw)}
-	asked := n.Choice
 	for range 3 { // The grants can change while the choice is checked.
-		var prior team.Subject
-		var found bool
-		var project id.Project
-		var grants accounts.Grants
-		var revision int64
-		err := s.DB.Read(ctx, func(tx *store.Tx) error {
-			by, err := creator(tx, who, &request)
-			if err != nil {
-				return err
-			}
-			project = by.Project
-			if prior, found, err = replayed(tx, project, request); err != nil || found {
-				return err
-			}
-			if err := s.settled(tx, project); err != nil {
-				return err
-			}
-			if grants, err = team.Grants(tx, project); err != nil {
-				return err
-			}
-			revision, err = team.Revision(tx, project)
-			return err
-		})
-		if err != nil || found {
-			return prior, err
-		}
-		// The provider may have to be asked, which can take long.
-		choice := asked
-		if n.Prefer {
-			choice, err = s.Accounts.InitialChoice(ctx, asked.Account, asked.Model, grants)
-		} else {
-			choice, err = s.Accounts.ValidateChoice(ctx, asked, grants)
-		}
-		if err != nil {
-			return team.Subject{}, unchecked(ctx, err)
-		}
-		n.Choice = choice
-		files := s.Messages.Uploads(ctx, project, n.Uploads)
-		var member team.Subject
-		err = s.DB.Write(ctx, func(tx *store.Tx) (err error) {
-			member, err = s.create(tx, who, request, revision, n, files)
-			return err
-		})
+		member, err := s.tryCreate(ctx, who, request, n)
 		if !errors.Is(err, team.ErrChanged) {
 			return member, err
 		}
 	}
 	return team.Subject{}, team.ErrChanged
+}
+
+func (s Members) tryCreate(ctx context.Context, who Who, request store.Request, n NewMember) (team.Subject, error) {
+	var by, prior team.Subject
+	var found bool
+	var grants accounts.Grants
+	var revision int64
+	var use []id.Resource
+	err := s.DB.Read(ctx, func(tx *store.Tx) (err error) {
+		if by, err = creator(tx, who, &request); err != nil {
+			return err
+		}
+		if prior, found, err = replayed(tx, by.Project, request); err != nil || found {
+			return err
+		}
+		if err := s.settled(tx, by.Project); err != nil {
+			return err
+		}
+		if use, err = resources.PrepareGrants(tx, by, n.Resources); err != nil {
+			return err
+		}
+		if grants, err = team.Grants(tx, by.Project); err != nil {
+			return err
+		}
+		revision, err = team.Revision(tx, by.Project)
+		return err
+	})
+	if err != nil || found {
+		return prior, err
+	}
+	// The provider may have to be asked, which can take long.
+	if n.Prefer {
+		n.Choice, err = s.Accounts.InitialChoice(ctx, n.Choice.Account, n.Choice.Model, grants)
+	} else {
+		n.Choice, err = s.Accounts.ValidateChoice(ctx, n.Choice, grants)
+	}
+	if err != nil {
+		return team.Subject{}, unchecked(ctx, err)
+	}
+	first := messages.Draft{From: by, Content: n.Message, Key: "create:" + rand.Text(), Attachments: n.Attach}
+	if len(n.Attach) > 0 {
+		first.Files = s.Messages.Capture(ctx, first)
+		defer s.discard(ctx, first.Files)
+	} else {
+		first.Files = s.Messages.Uploads(ctx, by.Project, n.Uploads)
+		for _, a := range n.Uploads {
+			first.Attachments = append(first.Attachments, string(a))
+		}
+	}
+	var member team.Subject
+	err = s.DB.Write(ctx, func(tx *store.Tx) (err error) {
+		member, err = s.create(tx, who, request, revision, n, use, first)
+		return err
+	})
+	return member, err
 }
 
 // creator returns who asks and completes the request with it. Each creator has keys
@@ -138,7 +155,7 @@ func (s Members) settled(tx *store.Tx, p id.Project) error {
 	return err
 }
 
-func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, n NewMember, files messages.Files) (team.Subject, error) {
+func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, n NewMember, use []id.Resource, first messages.Draft) (team.Subject, error) {
 	by, err := creator(tx, who, &r)
 	if err != nil {
 		return team.Subject{}, err
@@ -148,7 +165,7 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 	}
 	if now, err := team.Revision(tx, by.Project); err != nil {
 		return team.Subject{}, err
-	} else if now != revision {
+	} else if now != revision || by.Agent != first.From.Agent || by.Machine != first.From.Machine {
 		return team.Subject{}, team.ErrChanged
 	}
 	if err := s.settled(tx, by.Project); err != nil {
@@ -169,11 +186,11 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 	if err != nil {
 		return team.Subject{}, err
 	}
+	if err := resources.InitialGrants(tx, by, member.Member, use); err != nil {
+		return team.Subject{}, err
+	}
 	if n.Message != "" {
-		first := messages.Draft{From: by, To: string(member.Member), Content: n.Message, Files: files, Key: "create:" + string(member.Member)}
-		for _, a := range n.Uploads {
-			first.Attachments = append(first.Attachments, string(a))
-		}
+		first.From, first.To = by, string(member.Member)
 		if _, err := s.Deliver(tx, first); err != nil {
 			return team.Subject{}, err
 		}

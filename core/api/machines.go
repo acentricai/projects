@@ -23,6 +23,7 @@ type MemberMachine struct {
 	State       MachineState `json:"state"`
 	Reason      string       `json:"reason,omitempty"` // Safe for display, including the last failed restart.
 	Restartable bool         `json:"restartable"`      // Only for managed Boat sandboxes.
+	Retryable   bool         `json:"retryable"`        // Setting it up has failed, and can be tried again.
 }
 
 type MachineState string

@@ -7,8 +7,10 @@ import (
 	"strings"
 
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/protocol"
 )
 
@@ -73,8 +75,13 @@ func reasoning(c accounts.Choice) string {
 // Other errors can contain something private.
 func refused(err error) protocol.Result {
 	text := "The outcome is unknown. Check before you retry."
-	if _, ok := problem.Of(err); ok {
+	switch _, ok := problem.Of(err); {
+	case errors.Is(err, messages.ErrCapture): // With the reason, which is not for agents.
+		text = messageError(err)
+	case ok:
 		text = err.Error()
+	case errors.Is(err, link.ErrOffline):
+		text = "Your Machine does not answer. Nothing was changed."
 	}
 	code := 1
 	if errors.Is(err, errUsage) {
