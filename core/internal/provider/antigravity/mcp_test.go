@@ -3,6 +3,7 @@ package antigravity
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,7 +12,8 @@ import (
 func TestMCPListener(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(nil)
-	b, err := startTools(&client{ctx: ctx, fail: cancel}, nil, fixtureRequest("run").Tools, nil)
+	p := &Provider{listen: net.Listen}
+	b, err := p.startTools(&client{ctx: ctx, fail: cancel}, nil, fixtureRequest("run").Tools, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

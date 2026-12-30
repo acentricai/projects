@@ -24,14 +24,15 @@ var transcriptRoutes = []Route{
 // Entry belongs to one turn, including turns that rolled back. Use its
 // position as ?after= to read the next page.
 type Entry struct {
-	Position int64           `json:"position"` // Grows across all agents, with gaps.
-	At       time.Time       `json:"at"`
-	Run      id.Run          `json:"run"`
-	Provider string          `json:"provider"`
-	Session  string          `json:"session"`           // Of the provider.
-	Choice   Choice          `json:"choice"`            // Of the turn, not the one saved now.
-	Outcome  string          `json:"outcome"`           // active, uncertain, committed, adopted or rolled_back
-	Final    int64           `json:"final,omitzero"`    // The sequence of the last message of the turn, once known.
-	Event    json.RawMessage `json:"event"`             // Its sequence counts within the turn.
-	Origins  json.RawMessage `json:"origins,omitempty"` // The inputs that a user or steer message was made of.
+	Position   int64           `json:"position"` // Grows across all agents, with gaps.
+	At         time.Time       `json:"at"`
+	Run        id.Run          `json:"run"`
+	Provider   string          `json:"provider"`
+	Session    string          `json:"session"`             // Of the provider.
+	Choice     Choice          `json:"choice"`              // Of the turn, not the one saved now.
+	Outcome    string          `json:"outcome"`             // active, uncertain, committed, adopted or rolled_back
+	Final      int64           `json:"final,omitzero"`      // The sequence of the last message of the turn, once known.
+	Event      json.RawMessage `json:"event"`               // Its sequence counts within the turn.
+	Origins    json.RawMessage `json:"origins,omitempty"`   // The inputs that a user or steer message was made of.
+	Compaction bool            `json:"compaction,omitzero"` // After this event the provider summarized what came before.
 }

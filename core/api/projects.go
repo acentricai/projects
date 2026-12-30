@@ -27,6 +27,7 @@ type Project struct {
 	Timezone    string        `json:"timezone"` // Such as "Europe/Berlin". Never empty.
 	Avatar      Avatar        `json:"avatar"`
 	Manager     id.Member     `json:"manager"`
+	MemberCount int           `json:"member_count"`          // Includes archived members. Excludes the Manager and subagents.
 	Revision    int64         `json:"revision"`              // Goes up with every edit.
 	Setup       *ProjectSetup `json:"setup,omitzero"`        // Left out once the Manager's Machine is ready.
 	Description string        `json:"description,omitempty"` // Markdown, only on GET of one project.

@@ -42,8 +42,8 @@ func agentFailure(st loop.Status) *failure {
 		text = "The provider could not complete the turn."
 	case loop.ReconciliationRequired:
 		text = "Core could not confirm the outcome of the last provider turn."
-	case loop.HandoffUnsupported:
-		text = "The conversation could not move to the new selection."
+	case loop.ArchiveUnavailable:
+		text = "The conversation could not be saved before moving to the new selection."
 	case loop.ImagesUnavailable:
 		text = "The agent could not load the images for this turn."
 	}
@@ -95,10 +95,7 @@ type activity struct {
 func (m Members) activity(tx *store.Tx, list []team.Family) (a activity, err error) {
 	var agents []id.Agent
 	for _, p := range list {
-		agents = append(agents, p.Agent)
-		for _, s := range p.Subagents {
-			agents = append(agents, s.Agent)
-		}
+		agents = append(agents, p.Agents()...)
 	}
 	if a.loops, err = m.Work.Loop.Status(tx, agents); err != nil {
 		return a, err

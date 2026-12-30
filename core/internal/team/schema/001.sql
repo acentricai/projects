@@ -3,6 +3,9 @@ CREATE TABLE owner (
  id INTEGER PRIMARY KEY CHECK (id = 1),
  name TEXT NOT NULL DEFAULT '',
  timezone TEXT NOT NULL DEFAULT 'UTC',
+ gradient INTEGER NOT NULL DEFAULT 0 CHECK(gradient BETWEEN 0 AND 5),
+ avatar TEXT NOT NULL DEFAULT '',
+ picture BLOB CHECK((avatar='')=(picture IS NULL)),
  revision INTEGER NOT NULL DEFAULT 1 -- Of all settings in this row.
 ) STRICT;
 INSERT INTO owner(id) VALUES(1);
@@ -37,6 +40,7 @@ CREATE TABLE members (
  account TEXT NOT NULL,
  archived INTEGER NOT NULL DEFAULT 0,
  created INTEGER NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1, -- Of its name and of the choices of all its agents.
  updated INTEGER NOT NULL DEFAULT 0 -- With anything about it in this module, also a new subagent.
 ) STRICT;
 CREATE INDEX members_project ON members (project);

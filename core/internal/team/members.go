@@ -1,9 +1,12 @@
 package team
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
@@ -16,6 +19,15 @@ type Family struct {
 	Created   time.Time
 	Updated   time.Time // Its name, choice or archive, or with a new subagent.
 	Subagents []Subject // The oldest first.
+}
+
+// Agents returns the first agent and the subagents.
+func (f Family) Agents() []id.Agent {
+	all := []id.Agent{f.Agent}
+	for _, s := range f.Subagents {
+		all = append(all, s.Agent)
+	}
+	return all
 }
 
 // Members returns the Manager of a project and then all members, the oldest first.
@@ -63,6 +75,12 @@ func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 	return all, rows.Err()
 }
 
+// MemberRevision changes with the name of a member and with the choices of its agents.
+func MemberRevision(tx *store.Tx, m id.Member) (revision int64, err error) {
+	err = tx.QueryRow(`SELECT revision FROM members WHERE id=?`, m).Scan(&revision)
+	return revision, err
+}
+
 // Revision changes with the grants of a project. Compare it after slow work.
 func Revision(tx *store.Tx, p id.Project) (int64, error) { return projectRevision(tx, p) }
 
@@ -71,8 +89,28 @@ func (s *Service) Rename(tx *store.Tx, m id.Member, name string) error {
 	if !validName(name) {
 		return errName
 	}
-	if _, err := tx.Exec(`UPDATE members SET name=? WHERE id=?`, strings.TrimSpace(name), m); err != nil {
+	if _, err := tx.Exec(`UPDATE members SET name=?, revision=revision+1 WHERE id=?`, strings.TrimSpace(name), m); err != nil {
 		return err
 	}
 	return s.touch(tx, m)
+}
+
+// DeleteMember removes a member for good, with everything that is stored for its
+// agents. The Manager lives as long as the project.
+func (s *Service) DeleteMember(tx *store.Tx, who Subject) error {
+	if who.Role != Member {
+		return problem.Denied.Errorf("only members can be deleted")
+	}
+	if _, err := tx.Exec(`DELETE FROM members WHERE id=?`, who.Member); err != nil {
+		return err
+	}
+	data, err := json.Marshal(map[string]string{"name": who.Name})
+	if err != nil {
+		return err
+	}
+	return errors.Join(
+		s.log.Record(tx, events.Event{Project: who.Project, Member: who.Member, Type: events.MemberDeleted, Data: data}),
+		s.log.Touch(tx, events.Project, string(who.Project)),
+		s.touch(tx, who.Member),
+	)
 }

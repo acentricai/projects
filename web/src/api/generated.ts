@@ -277,6 +277,17 @@ export interface EditMachineDefaults {
 }
 
 /**
+ * EditMember changes what it has. A new account is for the subagents too. Revision is
+ * the one that the person saw. If it is not the current one, nothing changes, and
+ * Error.Current is the Member.
+ */
+export interface EditMember {
+  revision: number;
+  name?: string;
+  choice?: Choice;
+}
+
+/**
  * EditOwner changes what is set. Revision is the one that the person saw. If it is
  * not the current one, nothing changes, and Error.Current is the Owner.
  */
@@ -358,6 +369,8 @@ export interface Entry {
   event: unknown;
   /** The inputs that a user or steer message was made of. */
   origins?: unknown;
+  /** After this event the provider summarized what came before. */
+  compaction?: boolean;
 }
 
 /** Error is the body of every response that is not a success. */
@@ -579,6 +592,8 @@ export interface Member {
   archived: boolean;
   /** For the next turn. */
   choice: Choice;
+  /** Of the name and the choice, see EditMember. */
+  revision: number;
   /** A turn runs, or something waits to start one. */
   busy: boolean;
   /** Left out if nothing keeps it from working. */
@@ -599,6 +614,8 @@ export interface MemberMachine {
   reason?: string;
   /** Only for managed Boat sandboxes. */
   restartable: boolean;
+  /** Setting it up has failed, and can be tried again. */
+  retryable: boolean;
 }
 
 export type MemberRole = "manager" | "member";
@@ -742,6 +759,8 @@ export interface Project {
   timezone: string;
   avatar: Avatar;
   manager: string;
+  /** Includes archived members. Excludes the Manager and subagents. */
+  member_count: number;
   /** Goes up with every edit. */
   revision: number;
   /** Left out once the Manager's Machine is ready. */
@@ -880,6 +899,14 @@ export interface RetryMachineSetup {
   use_project_setup: boolean;
 }
 
+/**
+ * RetrySetup keeps the Machine. UseProjectSetup runs the script that the project has now
+ * instead of the one that failed, and is "invalid" if no script has failed.
+ */
+export interface RetrySetup {
+  use_project_setup: boolean;
+}
+
 /** SavedMachineDefaults never echoes the script, even on a conflict. */
 export interface SavedMachineDefaults {
   revision: number;
@@ -977,7 +1004,7 @@ export interface Terminal {
 }
 
 /** TerminalEnd says why the connection to a terminal was closed. */
-export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "unavailable" | "invalid";
+export type TerminalEnd = "exited" | "gone" | "detached" | "reassigned" | "disconnected" | "busy" | "unavailable" | "invalid";
 
 export interface TerminalMessage {
   type: TerminalMessageType;
@@ -1082,6 +1109,7 @@ export interface Routes {
   "POST /v1/projects/{project}/members/{member}/machine/restart": { key: true; request: RestartMachine; response: MemberMachine };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };
+  "POST /v1/projects/{project}/members/{member}/provision": { key: true; request: RetrySetup; response: MemberMachine };
   "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
   "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
   "GET /v1/projects/{project}/members": { key: false; response: Member[] };

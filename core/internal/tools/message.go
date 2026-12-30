@@ -148,7 +148,7 @@ func parse(f *flag.FlagSet, args []string) bool {
 	return ok
 }
 
-// paths collects the values of a flag that can be repeated.
+// paths collects the values of a flag that can be repeated, not only paths.
 type paths []string
 
 func (p *paths) String() string { return strings.Join(*p, " ") }

@@ -11,6 +11,16 @@ var memberRoutes = []Route{
 	{Method: "GET", Path: "/v1/projects/{project}/members", For: Browser, Response: []Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members", For: Browser, Key: true, Request: CreateMember{}, Response: Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/resume", For: Browser, Response: Member{}},
+	// Prepares the Machine again after a failure, see MemberMachine.Retryable.
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/provision", For: Browser, Key: true, Request: RetrySetup{}, Response: MemberMachine{}},
+	{Method: "GET", Path: "/v1/projects/{project}/members/{member}", For: Operator, Response: Member{}},
+	{Method: "PATCH", Path: "/v1/projects/{project}/members/{member}", For: Operator, Request: EditMember{}, Response: Member{}},
+	// For good, with the Machine and the conversation. "busy" or "conflict" while
+	// something of the member runs. Deleting it again is fine.
+	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}", For: Operator},
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/archive", For: Operator, Response: Member{}},
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/unarchive", For: Operator, Response: Member{}},
+	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/setup/logs", For: Operator}, // Text.
 }
 
 // Member is a Member or the Manager of a project. The Manager has an ID of its own
@@ -21,6 +31,7 @@ type Member struct {
 	Name     string     `json:"name"`
 	Archived bool       `json:"archived"`
 	Choice   Choice     `json:"choice"`        // For the next turn.
+	Revision int64      `json:"revision"`      // Of the name and the choice, see EditMember.
 	Busy     bool       `json:"busy"`          // A turn runs, or something waits to start one.
 	Stop     *Stop      `json:"stop,omitzero"` // Left out if nothing keeps it from working.
 	// How its Machine is. A member can think and answer while it is not ready.
@@ -69,4 +80,19 @@ type CreateMember struct {
 	Content     string          `json:"content"`               // Up to 2 MiB.
 	Attachments []id.Attachment `json:"attachments,omitempty"` // Up to 256.
 	Choice      Choice          `json:"choice"`
+}
+
+// EditMember changes what it has. A new account is for the subagents too. Revision is
+// the one that the person saw. If it is not the current one, nothing changes, and
+// Error.Current is the Member.
+type EditMember struct {
+	Revision int64   `json:"revision"`
+	Name     string  `json:"name,omitempty"`
+	Choice   *Choice `json:"choice,omitempty"`
+}
+
+// RetrySetup keeps the Machine. UseProjectSetup runs the script that the project has now
+// instead of the one that failed, and is "invalid" if no script has failed.
+type RetrySetup struct {
+	UseProjectSetup bool `json:"use_project_setup"`
 }

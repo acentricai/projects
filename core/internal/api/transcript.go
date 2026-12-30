@@ -48,7 +48,51 @@ func Transcript(db *store.DB, l *loop.Service) Handlers {
 			}
 			reply(w, r, out, nil)
 		},
+		"GET " + memberPath + "/transcript/export": func(w http.ResponseWriter, r *http.Request) {
+			q := r.URL.Query()
+			window, _, err := transcriptWindow(q)
+			format := loop.Format(q.Get("format"))
+			if err == nil && format != loop.Markdown && format != loop.JSONL {
+				err = problem.Invalid.Errorf("format must be markdown or jsonl")
+			}
+			if err == nil && (q.Has("kind") || q.Has("limit")) {
+				err = problem.Invalid.Errorf("an export has all kinds of events and no limit")
+			}
+			var agent id.Agent
+			if err == nil {
+				err = db.Read(r.Context(), func(tx *store.Tx) (err error) { agent, err = transcriptAgent(tx, r); return err })
+			}
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Content-Type-Options", "nosniff")
+			w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
+			if format == loop.JSONL {
+				w.Header().Set("Content-Type", "application/x-ndjson")
+			}
+			d := &download{ResponseWriter: w}
+			err = l.Export(r.Context(), agent, window, 0, format, d)
+			if err != nil && d.begun {
+				panic(http.ErrAbortHandler) // The status is sent. Only a broken transfer can still say it.
+			}
+			if err != nil {
+				fail(w, r, err)
+			}
+		},
 	}
+}
+
+// download remembers whether a part of the response has left.
+type download struct {
+	http.ResponseWriter
+	begun bool
+}
+
+func (d *download) Write(p []byte) (int, error) {
+	d.begun = true
+	return d.ResponseWriter.Write(p)
 }
 
 // transcriptAgent is the member, or the one of its subagents that ?agent= names.
@@ -97,7 +141,7 @@ func entryView(e loop.Entry) (api.Entry, error) {
 		return api.Entry{}, err
 	}
 	out := api.Entry{
-		Position: e.Position, At: e.At, Run: id.Run(e.Event.RunID), Provider: e.Provider, Session: e.Session, Outcome: e.Outcome, Final: int64(e.Final), Event: event,
+		Position: e.Position, At: e.At, Run: id.Run(e.Event.RunID), Provider: e.Provider, Session: e.Session, Outcome: e.Outcome, Final: int64(e.Final), Event: event, Compaction: e.Compaction,
 		Choice: api.Choice{Account: e.Choice.Account, Model: e.Choice.Model, Reasoning: string(e.Choice.Reasoning), Persistent: e.Choice.Persistent},
 	}
 	if len(e.Origins) > 0 {

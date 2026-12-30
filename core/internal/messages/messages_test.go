@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -164,6 +165,10 @@ func (o *office) Call(ctx context.Context, at loop.Attempt, c provider.ToolCall,
 	}
 	<-ctx.Done() // The answer never arrives.
 	return provider.ToolResult{}, ctx.Err()
+}
+
+func (*office) SaveTranscript(_ context.Context, _ team.Subject, write func(io.Writer) error) error {
+	return write(io.Discard)
 }
 
 func (o *office) Evidence(ctx context.Context, at loop.Attempt, c provider.ToolCall) (e loop.Evidence, err error) {

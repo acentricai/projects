@@ -272,9 +272,7 @@ func TestACPProcess(t *testing.T) {
 				must(strings.Contains(fmt.Sprint(params["_meta"]), "append:custom"))
 				srv := servers[0].(map[string]any)
 				url = srv["url"].(string)
-				if os.Getenv("TRACK_ACP_LISTENERS") == "1" {
-					must(os.WriteFile(fmt.Sprintf("listener-%d", os.Getpid()), []byte(url), 0600) == nil)
-				}
+				must(strings.HasPrefix(url, "http://127.0.0.1:") && strings.HasSuffix(url, "/mcp"))
 				token = srv["headers"].([]any)[0].(map[string]any)["value"].(string)
 				tools := post("tools/list", obj{})["tools"].([]any)
 				must(len(tools) == 1 && tools[0].(map[string]any)["name"] == "lookup")

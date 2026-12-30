@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"io"
 	"slices"
 	"sync"
 	"time"
@@ -37,6 +38,9 @@ type Tools interface {
 	// Evidence says what is known about a call whose result was lost. It only
 	// looks and never acts. Finding nothing does not prove that nothing happened.
 	Evidence(ctx context.Context, at Attempt, c provider.ToolCall) (Evidence, error)
+	// SaveTranscript replaces the file at ArchivePath on the Machine of the agent.
+	// Whatever happens, that is the old file, no file or all that write writes.
+	SaveTranscript(ctx context.Context, who team.Subject, write func(io.Writer) error) error
 }
 
 // Attempt is the turn that a tool call belongs to. Its run and the ID of the call
@@ -57,7 +61,7 @@ var (
 
 	errChanged = errors.New("the agent changed before the turn was sent") // Look again.
 	errImages  = errors.New("the stored images of an input are not the ones that arrived")
-	errHandoff = errors.New("continuing with another account, model or tools is not supported yet")
+	errTools   = errors.New("the session has other tools")
 )
 
 type Service struct {
@@ -69,10 +73,13 @@ type Service struct {
 	accounts Accounts
 	tools    Tools
 	changed  chan struct{}
+	archives chan struct{} // An archive is due.
 
-	mu    sync.Mutex // Only for the fields below. Never held while anything else happens.
-	slots map[id.Agent]*slot
-	ended map[id.Agent]ended
+	mu         sync.Mutex // Only for the fields below. Never held while anything else happens.
+	slots      map[id.Agent]*slot
+	ended      map[id.Agent]ended
+	archivists map[id.Agent]chan struct{} // Who writes the archive of an agent. Closed when done.
+	exports    map[*team.Subject]struct{} // See CheckExports.
 }
 
 // ended is the last turn of an agent that was settled, and the phase it was in then.
@@ -99,7 +106,8 @@ type slot struct {
 // New also marks the turns that the last process was running as uncertain. Run
 // looks at them.
 func New(ctx context.Context, db *store.DB, log *events.Log, a Accounts) (*Service, error) {
-	s := &Service{db: db, log: log, accounts: a, changed: make(chan struct{}, 1), slots: map[id.Agent]*slot{}, ended: map[id.Agent]ended{}}
+	s := &Service{db: db, log: log, accounts: a, changed: make(chan struct{}, 1), slots: map[id.Agent]*slot{}, ended: map[id.Agent]ended{},
+		archives: make(chan struct{}, 1), archivists: map[id.Agent]chan struct{}{}, exports: map[*team.Subject]struct{}{}}
 	return s, db.Write(ctx, func(tx *store.Tx) error {
 		left, err := runs(tx.Query(`SELECT run FROM turns WHERE state IN ('active', 'uncertain') AND state='active'`))
 		if err != nil {

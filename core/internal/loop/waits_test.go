@@ -567,7 +567,7 @@ func TestRepeatedProblem(t *testing.T) {
 // A new choice ends what the old one caused, and nothing else.
 func TestChoiceChanged(t *testing.T) {
 	w := newWorld(t, nil)
-	for _, p := range []Problem{SelectionDenied, AuthenticationRequired, ModelUnavailable, ProviderUnavailable, HandoffUnsupported, ReconciliationRequired, ImagesUnavailable} {
+	for _, p := range []Problem{SelectionDenied, AuthenticationRequired, ModelUnavailable, ProviderUnavailable, ArchiveUnavailable, ReconciliationRequired, ImagesUnavailable} {
 		a, b := w.member(), w.member()
 		w.write(func(tx *store.Tx) error {
 			return errors.Join(w.loop.halt(tx, a, p), w.loop.halt(tx, b, p), w.loop.ChoiceChanged(tx, []id.Agent{a.Agent}))

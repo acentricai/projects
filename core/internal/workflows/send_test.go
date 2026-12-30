@@ -18,9 +18,11 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/resources"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
@@ -126,7 +128,7 @@ func newDesk(t *testing.T) *desk {
 	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine, nil}
 	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine, nil}
 	homes := map[string]*shop{}
-	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema, hosts.Schema, machines.Schema)
+	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema, hosts.Schema, machines.Schema, network.Schema, resources.Schema)
 	d.Log = events.New()
 	d.Accounts = accounts.New(d.DB, d.Log, map[string]accounts.Factory{"scripted": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 		s := homes[p.Home]
@@ -149,7 +151,7 @@ func newDesk(t *testing.T) *desk {
 	check(t, err)
 	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, d.machines, storetest.Dir(t))
 	check(t, err)
-	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
+	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, d.machines.Ready)
 	member := team.NewMember{Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
 	grants := accounts.Grants{d.one: {scripted.Model: {}, "both": {}, "old": {}}, d.two: {scripted.Model: {}, "both": {}, "old": {}}}
 	check(t, d.write(func(tx *store.Tx) error {
@@ -343,9 +345,9 @@ func TestGrantsChangeDuringSend(t *testing.T) {
 	}
 }
 
-// Until loop-transfer, another account stops an agent that has a conversation. The
-// message still arrives, and is there when it can continue.
-func TestChangeStopsConversation(t *testing.T) {
+// A message with another account is answered there, by an agent that knows the
+// conversation so far.
+func TestChangeContinuesConversation(t *testing.T) {
 	d := newDesk(t)
 	d.run()
 	_, err := d.owner("a", nil)
@@ -355,7 +357,12 @@ func TestChangeStopsConversation(t *testing.T) {
 	next := accounts.Choice{Account: d.two, Model: scripted.Model}
 	m, err := d.owner("b", &Change{accounts.Choice{Account: d.one, Model: scripted.Model}, next})
 	check(t, err)
-	d.await(d.member, func(st loop.Status) bool { return st.Problem == loop.HandoffUnsupported && st.Inputs == 1 })
+	x := d.turn()
+	if x.Request.Handoff == nil || !strings.Contains(x.Request.Handoff.Preview(), "done") {
+		t.Fatal("the other account does not know the conversation")
+	}
+	x.Finish("done again")
+	d.await(d.member, func(st loop.Status) bool { return st.Run == "" && st.Inputs == 0 && st.Activity == loop.Idle })
 	check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
 		list, _, err := messages.Before(tx, d.member.Member, 0)
 		if len(list) != 2 || list[1].ID != m.ID {
@@ -422,6 +429,9 @@ type silent struct{}
 func (silent) Definitions(team.Subject) []provider.Tool { return nil }
 func (silent) Call(context.Context, loop.Attempt, provider.ToolCall, <-chan struct{}) (provider.ToolResult, error) {
 	return provider.ToolResult{}, nil
+}
+func (silent) SaveTranscript(_ context.Context, _ team.Subject, write func(io.Writer) error) error {
+	return write(io.Discard)
 }
 func (silent) Evidence(context.Context, loop.Attempt, provider.ToolCall) (loop.Evidence, error) {
 	return "", nil
