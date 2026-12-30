@@ -304,3 +304,28 @@ test("coalesces bursts of signals, but reads immediately on subscribe, edit and 
   assert.equal(reads.length, 6);
   live.close();
 });
+
+test("seed supplies initial value without refetching and refreshAll respects match", async () => {
+  const live = new Live();
+  const a = slow();
+  const b = slow();
+  const qa: Query<string> = { ...a.query, key: "a" };
+  const qb: Query<string> = { ...b.query, key: "b" };
+
+  live.seed(qa, "seeded");
+  live.subscribe(qa, () => {});
+  live.subscribe(qb, () => {});
+  assert.equal(live.snapshot(qa).value, "seeded");
+  assert.equal(a.reads.length, 0);
+  assert.equal(b.reads.length, 1);
+  b.reads[0]!.resolve("loaded");
+  await settle();
+
+  live.refreshAll({ certain: true, match: (q) => q !== qa });
+  assert.equal(a.reads.length, 0);
+  assert.equal(b.reads.length, 2);
+
+  live.refresh(qa);
+  assert.equal(a.reads.length, 1);
+  live.close();
+});

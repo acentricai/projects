@@ -17,12 +17,15 @@ export function Connected({ device, onExit }: { device: Device; onExit: () => vo
 
   useEffect(() => {
     const live = new Live(() => !document.hidden);
+    live.seed(session, device);
     // A failing stream can mean that this browser was removed.
     const lost = () => live.refresh(session);
+    let connected = false;
     const closeChanges = followChanges({
       started: () => {
         setDown(false);
-        live.refreshAll({ certain: true });
+        if (connected) live.refreshAll({ certain: true, match: (q) => q !== session });
+        connected = true;
       },
       change: (change) => live.signal(change),
       lost: () => {
@@ -30,8 +33,12 @@ export function Connected({ device, onExit }: { device: Device; onExit: () => vo
         lost();
       },
     });
+    let devicesConnected = false;
     const closeDevices = followDevices({
-      changed: () => live.signal({ kind: deviceKind, id: "" }),
+      changed: () => {
+        if (devicesConnected) live.signal({ kind: deviceKind, id: "" });
+        devicesConnected = true;
+      },
       signedOut: onExit,
       lost,
     });

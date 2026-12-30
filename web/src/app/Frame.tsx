@@ -1,11 +1,13 @@
 import { PanelLeft } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { AccountSettings, type AccountPage } from "../account/index.tsx";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import type { AccountPage } from "../account/index.tsx";
 import { useLive } from "../api/useLive.ts";
 import { Chat, Sidebar } from "../chat/index.tsx";
 import { projectList } from "../data/projects.ts";
 import { Pane } from "../pane/index.tsx";
-import { ProjectSettings } from "../project/index.tsx";
+
+const AccountSettings = lazy(() => import("../account/index.tsx").then((m) => ({ default: m.AccountSettings })));
+const ProjectSettings = lazy(() => import("../project/index.tsx").then((m) => ({ default: m.ProjectSettings })));
 import { NewProject } from "../start/index.tsx";
 import { Button } from "../ui/index.ts";
 import "./frame.css";
@@ -37,6 +39,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
   const [desktopOpen, setDesktopOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [accountLoaded, setAccountLoaded] = useState(false);
   const [accountPage, setAccountPage] = useState<AccountPage>("general");
   const { leaving, leave } = useLogout(onExit);
   const sidebarOpen = mobile ? drawerOpen : desktopOpen;
@@ -68,6 +71,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
 
   function openAccount(page: AccountPage) {
     setAccountPage(page);
+    setAccountLoaded(true);
     setAccountOpen(true);
   }
 
@@ -125,19 +129,25 @@ export function Frame({ onExit }: { onExit: () => void }) {
         {route.at === "manager" && current && <Pane key={current.id} project={current} blocked={blocked} />}
         {settings && current && (
           <div key={current.id + route.page} className="settings-scroll" inert={drawerOpen}>
-            <ProjectSettings project={current} page={route.page} last={projects?.length === 1} />
+            <Suspense fallback={null}>
+              <ProjectSettings project={current} page={route.page} last={projects?.length === 1} />
+            </Suspense>
           </div>
         )}
         {drawerOpen && <div aria-hidden="true" className="sidebar-shade" onClick={dismissDrawer} />}
       </main>
-      <AccountSettings
-        open={accountOpen}
-        first={accountPage}
-        onOpenChange={setAccountOpen}
-        onCloseFocus={() => (profile.current ?? toggle.current)?.focus({ preventScroll: true })}
-        signingOut={leaving}
-        signOut={leave}
-      />
+      {accountLoaded && (
+        <Suspense fallback={null}>
+          <AccountSettings
+            open={accountOpen}
+            first={accountPage}
+            onOpenChange={setAccountOpen}
+            onCloseFocus={() => (profile.current ?? toggle.current)?.focus({ preventScroll: true })}
+            signingOut={leaving}
+            signOut={leave}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

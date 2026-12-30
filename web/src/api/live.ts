@@ -78,6 +78,14 @@ export class Live {
     this.#invalidate(this.#entry(query), true);
   }
 
+  /** Stores an already-fetched value as the initial snapshot without refetching it at once. */
+  seed<T>(query: Query<T>, value: T) {
+    const entry = this.#entry(query);
+    if (entry.snapshot.value !== undefined || entry.reading) return;
+    entry.snapshot = { value };
+    entry.stale = false;
+  }
+
   /** Shows the result of a change at once. Reads that began earlier are ignored. */
   edit<T>(query: Query<T>, change: (value: T | undefined) => T | undefined) {
     const entry = this.#entry(query);
@@ -91,8 +99,9 @@ export class Live {
   }
 
   /** Reads everything on screen again. certain: something was missed, so a running read is not enough. */
-  refreshAll({ certain = false } = {}) {
+  refreshAll({ certain = false, match }: { certain?: boolean; match?: (query: Query<unknown>) => boolean } = {}) {
     for (const entry of this.#entries.values()) {
+      if (match && !match(entry.query)) continue;
       if (certain || !entry.reading) this.#invalidate(entry, true);
     }
   }

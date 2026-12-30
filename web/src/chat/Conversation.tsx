@@ -8,7 +8,8 @@ import { useFollow } from "./use-follow.ts";
 import { useRead } from "./use-read.ts";
 
 // A tab that was open during an upgrade can ask for a file that is gone. Then it shows plain text.
-const Reply = lazy(() => import("./Markdown.tsx").catch(() => ({ default: PlainText })));
+export const preloadMarkdown = () => import("./Markdown.tsx").catch(() => ({ default: PlainText }));
+const Reply = lazy(preloadMarkdown);
 
 const PlainText = ({ text }: { text: string }) => <p className="message-text">{text}</p>;
 
