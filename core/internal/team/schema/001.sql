@@ -1,0 +1,53 @@
+-- Revisions go up when something changes that decides how an agent may run: the
+-- grants of its project, its model, its account.
+CREATE TABLE projects (
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ timezone TEXT NOT NULL,
+ revision INTEGER NOT NULL DEFAULT 1,
+ created INTEGER NOT NULL
+) STRICT;
+
+-- The account and Machine of a member are also those of its subagents.
+CREATE TABLE members (
+ id TEXT PRIMARY KEY,
+ project TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+ role TEXT NOT NULL CHECK (role IN ('manager', 'member')),
+ name TEXT NOT NULL,
+ creator TEXT NOT NULL CHECK (creator IN ('human', 'manager')),
+ machine TEXT NOT NULL UNIQUE,
+ account TEXT NOT NULL,
+ archived INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL
+) STRICT;
+CREATE INDEX members_project ON members (project);
+CREATE UNIQUE INDEX members_manager ON members (project) WHERE role = 'manager';
+
+-- The first agent of a member has no parent.
+CREATE TABLE agents (
+ id TEXT PRIMARY KEY,
+ member TEXT NOT NULL REFERENCES members (id) ON DELETE CASCADE,
+ parent TEXT REFERENCES agents (id) ON DELETE CASCADE,
+ name TEXT, -- Only of a subagent. Unique among all subagents of the member.
+ model TEXT NOT NULL,
+ reasoning TEXT NOT NULL,
+ persistent INTEGER NOT NULL,
+ instructions TEXT NOT NULL,
+ cwd TEXT NOT NULL,
+ archived INTEGER NOT NULL DEFAULT 0,
+ revision INTEGER NOT NULL DEFAULT 1,
+ created INTEGER NOT NULL,
+ UNIQUE (member, name)
+) STRICT;
+CREATE UNIQUE INDEX agents_first ON agents (member) WHERE parent IS NULL;
+CREATE INDEX agents_parent ON agents (parent);
+
+-- The models that a project may use. Limits holds what is disabled.
+CREATE TABLE grants (
+ project TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+ account TEXT NOT NULL,
+ model TEXT NOT NULL,
+ limits TEXT NOT NULL CHECK (json_valid(limits)),
+ PRIMARY KEY (project, account, model)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX grants_account ON grants (account);
