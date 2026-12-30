@@ -31,7 +31,7 @@ export interface AccountLogin {
   url?: string;
   user_code?: string;
   expires_at?: string;
-  /** invalid_code (try again), expired or sign_in_failed. */
+  /** invalid_code (try again), expired, runtime_unavailable or sign_in_failed. */
   problem?: string;
 }
 
@@ -49,7 +49,7 @@ export interface AccountSettings {
   login?: AccountLogin;
 }
 
-/** AccountSignIn starts an attempt. Poll GET /v1/accounts for progress. */
+/** AccountSignIn starts an attempt. Read GET /v1/accounts on account changes for progress. */
 export interface AccountSignIn {
   provider: AccountProvider;
   /** Reconnect a signed-out account instead of creating one. */

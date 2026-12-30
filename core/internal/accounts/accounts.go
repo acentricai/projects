@@ -34,11 +34,13 @@ var (
 
 // Account is a subscription of the owner.
 type Account struct {
-	ID       id.Account
-	Provider string
-	Name     string
-	Home     string // The private directory that holds the native login and sessions.
-	Created  time.Time
+	ID         id.Account
+	Provider   string
+	Name       string
+	Home       string // The private directory that holds the native login and sessions.
+	Created    time.Time
+	Revision   int64
+	Compaction int64
 }
 
 // Factory opens the runtime of one signed-in profile.
@@ -49,28 +51,39 @@ type Service struct {
 	db        *store.DB
 	log       *events.Log
 	providers map[string]Factory
+	dir       string
+	auth      map[string]authenticator
 	life      context.Context
 	stop      context.CancelFunc
 	close     func()
 	ops       sync.WaitGroup // Startups, borrowers and unloads.
 
-	mu     sync.Mutex
-	closed bool
-	live   map[id.Account]*instance
-	held   map[key]*hold // Sessions that a lease has open.
+	mu        sync.Mutex
+	closed    bool
+	exclusive map[id.Account]bool
+	observed  map[id.Account]Observation
+	attempts  map[string]*attempt
+	live      map[id.Account]*instance
+	held      map[key]*hold // Sessions that a lease has open.
 }
 
 // New starts nothing. The first borrower of an account opens its runtime.
 func New(db *store.DB, log *events.Log, providers map[string]Factory) *Service {
 	s := &Service{db: db, log: log, providers: providers, live: map[id.Account]*instance{}, held: map[key]*hold{}}
+	s.exclusive = map[id.Account]bool{}
+	s.observed = map[id.Account]Observation{}
+	s.attempts = map[string]*attempt{}
 	s.life, s.stop = context.WithCancel(context.Background())
 	s.close = sync.OnceFunc(s.shut)
 	return s
 }
 
-// Register adds an account whose profile directory exists already. Registering
-// the same one again returns the first result.
+// Register adds an existing profile in scripted Core and tests. Managed
+// services choose their own profiles. Registering again returns the first result.
 func (s *Service) Register(ctx context.Context, kind, name, home string) (a Account, err error) {
+	if s.dir != "" {
+		return Account{}, errProfile
+	}
 	name = strings.TrimSpace(name)
 	if s.providers[kind] == nil {
 		return Account{}, problem.Invalid.Errorf("unknown provider %q", kind)
@@ -85,15 +98,15 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 		return Account{}, errProfile
 	}
 	err = s.db.Write(ctx, func(tx *store.Tx) error {
-		a, err = scan(tx.QueryRow(`SELECT id, provider, name, home, created_at FROM accounts WHERE home=?`, home))
+		a, err = scan(tx.QueryRow(`SELECT id, provider, name, home, created_at, revision, compaction FROM accounts WHERE home=?`, home))
 		switch {
 		case err == nil && (a.Provider != kind || a.Name != name):
 			return problem.Conflict.Errorf("another account uses this profile")
 		case !errors.Is(err, ErrMissing):
 			return err
 		}
-		a = Account{ID: id.New[id.Account](), Provider: kind, Name: name, Home: home, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
-		if _, err := tx.Exec(`INSERT INTO accounts(id, provider, name, home, created_at) VALUES(?, ?, ?, ?, ?)`,
+		a = Account{ID: id.New[id.Account](), Revision: 1, Provider: kind, Name: name, Home: home, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
+		if _, err := tx.Exec(`INSERT INTO accounts(id, provider, name, home, created_at, signed_in) VALUES(?, ?, ?, ?, ?, 1)`,
 			a.ID, a.Provider, a.Name, a.Home, a.Created.UnixMilli()); err != nil {
 			return err
 		}
@@ -107,12 +120,12 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 
 // Get returns one account, or ErrMissing.
 func Get(tx *store.Tx, account id.Account) (Account, error) {
-	return scan(tx.QueryRow(`SELECT id, provider, name, home, created_at FROM accounts WHERE id=?`, account))
+	return scan(tx.QueryRow(`SELECT id, provider, name, home, created_at, revision, compaction FROM accounts WHERE id=? AND lifecycle='ready'`, account))
 }
 
 // List returns all accounts in the order they were added.
 func List(tx *store.Tx) ([]Account, error) {
-	rows, err := tx.Query(`SELECT id, provider, name, home, created_at FROM accounts ORDER BY created_at, rowid`)
+	rows, err := tx.Query(`SELECT id, provider, name, home, created_at, revision, compaction FROM accounts WHERE lifecycle='ready' ORDER BY created_at, rowid`)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +144,7 @@ func List(tx *store.Tx) ([]Account, error) {
 func scan(row interface{ Scan(...any) error }) (Account, error) {
 	var a Account
 	var created int64
-	err := row.Scan(&a.ID, &a.Provider, &a.Name, &a.Home, &created)
+	err := row.Scan(&a.ID, &a.Provider, &a.Name, &a.Home, &created, &a.Revision, &a.Compaction)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, ErrMissing
 	}
