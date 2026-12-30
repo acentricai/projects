@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/accounts"
 	handlers "github.com/acentricai/projects/core/internal/api"
 	"github.com/acentricai/projects/core/internal/commands"
 	"github.com/acentricai/projects/core/internal/events"
@@ -27,9 +28,11 @@ import (
 // Config is what differs between installations.
 type Config struct {
 	MachineOrigin, HostReleases string
-	Inbound                     string // Optional loopback IP:port behind Caddy.
-	State                       string // Private directory with the database and operator.sock.
-	Client                      string // Path of client.sock. Its directory decides who can reach it.
+	// Only core-dev supplies a scripted account.
+	OpenAccounts func(context.Context, *store.DB, *events.Log, string) (*accounts.Service, error)
+	Inbound      string // Optional loopback IP:port behind Caddy.
+	State        string // Private directory with the database and operator.sock.
+	Client       string // Path of client.sock. Its directory decides who can reach it.
 }
 
 // Run starts Core and returns after ctx ends and everything has stopped.
@@ -38,12 +41,22 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema)
+	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	log := events.New()
+	var ac *accounts.Service
+	if c.OpenAccounts != nil {
+		ac, err = c.OpenAccounts(ctx, db, log, c.State)
+		if err != nil {
+			return err
+		}
+	} else {
+		ac = accounts.New(db, log, nil)
+	}
+	defer ac.Close()
 	links, err := hosts.New(db, c.State)
 	if err != nil {
 		return err

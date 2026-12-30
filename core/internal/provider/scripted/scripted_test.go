@@ -113,7 +113,7 @@ func TestRecovery(t *testing.T) {
 	}
 	report, err = s.InspectRecovery(t.Context())
 	check(t, err)
-	if !report.CanAdopt || len(report.Items) != 1 {
+	if !report.CanAdopt || len(report.Items) != 2 || report.Items[0] != (provider.UserMessage{Text: "hello"}) {
 		t.Fatal(report)
 	}
 	if _, err := s.Adopt(t.Context(), provider.Adoption{RunID: "completed", EvidenceID: "old", FinalSequence: 1, Reconciled: true}); !errors.Is(err, provider.ErrRecoveryChanged) {
