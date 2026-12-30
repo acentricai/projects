@@ -276,7 +276,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UnixNano()
+	now := time.Now().UnixMilli()
 	for _, a := range ids {
 		if _, err := team.Find(tx, a); errors.Is(err, problem.NotFound) {
 			continue

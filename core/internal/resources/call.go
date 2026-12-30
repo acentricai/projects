@@ -3,7 +3,6 @@ package resources
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"slices"
@@ -94,7 +93,7 @@ func (a Access) prepare(tx *store.Tx, ref Ref, in Input) (prepared, error) {
 	if in.Args == nil {
 		in.Args = []string{}
 	}
-	p.message = call{ID: "rc-" + rand.Text(), ResourceID: ref.ID, Caller: caller{who.Project, who.Member, who.Agent, who.Role}, GrantID: ref.grant, Tool: in.Tool, Args: in.Args}
+	p.message = call{ID: string(id.New[id.ResourceCall]()), ResourceID: ref.ID, Caller: caller{who.Project, who.Member, who.Agent, who.Role}, GrantID: ref.grant, Tool: in.Tool, Args: in.Args}
 	if in.Stdin != nil {
 		if utf8.Valid(in.Stdin) && bytes.IndexByte(in.Stdin, 0) < 0 {
 			p.message.Stdin = new(string(in.Stdin))

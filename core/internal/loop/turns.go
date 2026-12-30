@@ -81,7 +81,7 @@ func ready(tx *store.Tx, a id.Agent) error {
 	var unsettled, stopped bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM turns WHERE agent=?1 AND state IN ('active', 'uncertain')),
  EXISTS(SELECT 1 FROM loops WHERE agent=?1 AND (paused OR problem<>'')) OR EXISTS(SELECT 1 FROM waits WHERE agent=?1 AND (due>?2 OR reason='limit' AND due<>0))`,
-		a, time.Now().UnixNano()).Scan(&unsettled, &stopped)
+		a, time.Now().UnixMilli()).Scan(&unsettled, &stopped)
 	switch {
 	case err != nil:
 		return err
@@ -171,7 +171,7 @@ func insertEvent(tx *store.Tx, a id.Agent, e provider.Event, b batch) error {
 		head, origins = b.head(), string(list)
 	}
 	_, err = tx.Exec(`INSERT INTO transcript(agent, run, sequence, at, event, head, origins) VALUES(?, ?, ?, ?, ?, ?, ?)`,
-		a, e.RunID, e.Sequence, time.Now().UnixNano(), string(body), head, origins)
+		a, e.RunID, e.Sequence, time.Now().UnixMilli(), string(body), head, origins)
 	return err
 }
 

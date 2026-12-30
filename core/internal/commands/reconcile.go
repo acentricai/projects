@@ -246,8 +246,8 @@ func (s *Service) saveObservation(tx *store.Tx, st Status) error {
 	}
 	var finished int64
 	if st.Done() {
-		st.FinishedAt = time.Now().UTC()
-		finished = st.FinishedAt.UnixNano()
+		st.FinishedAt = time.Now().UTC().Truncate(time.Millisecond)
+		finished = st.FinishedAt.UnixMilli()
 		if err := s.machines.ReleaseCommand(tx, st.Machine); err != nil {
 			return err
 		}

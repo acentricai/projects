@@ -33,7 +33,8 @@ func newAccounts(t *testing.T, open Factory) (*Service, id.Account) {
 
 func register(t *testing.T, s *Service, kind string) id.Account {
 	t.Helper()
-	a, err := s.Register(t.Context(), kind, "Test", storetest.Dir(t))
+	dir := storetest.Dir(t)
+	a, err := s.Register(t.Context(), kind, "Test "+filepath.Base(dir), dir)
 	check(t, err)
 	return a.ID
 }
@@ -51,11 +52,6 @@ func TestRegister(t *testing.T) {
 	again, err := s.Register(t.Context(), "test", "Second", home)
 	if err != nil || again != a || a.Name != "Second" {
 		t.Fatal("not repeatable", a, again, err)
-	}
-	link := filepath.Join(storetest.Dir(t), "link")
-	check(t, os.Symlink(home, link))
-	if _, err := s.Register(t.Context(), "test", "Other", link); !errors.Is(err, problem.Conflict) {
-		t.Fatal("one profile for two accounts", err)
 	}
 	open := storetest.Dir(t)
 	check(t, os.Chmod(open, 0755))

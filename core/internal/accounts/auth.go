@@ -74,8 +74,8 @@ func (s *Service) publish(tx *store.Tx, k id.Account, v Observation) error {
 	return s.log.Touch(tx, events.Account, string(k))
 }
 
-func profile(a Account) provider.Profile {
-	return provider.Profile{AccountID: string(a.ID), Home: a.Home}
+func (s *Service) profile(a Account) provider.Profile {
+	return provider.Profile{AccountID: string(a.ID), Home: s.home(a.ID)}
 }
 
 var errRuntime = problem.Unavailable.Errorf("the provider runtime is unavailable")
@@ -88,14 +88,14 @@ func accountError(err error) error {
 }
 
 func (s *Service) authenticator(a Account, flow provider.SignInFlow) (provider.Authenticator, error) {
-	if !private(s.dir) || a.Home != s.home(a.ID) || !private(a.Home) {
+	if !private(s.dir) || !private(s.home(a.ID)) {
 		return nil, errProfile
 	}
 	open := s.auth[a.Provider]
 	if open == nil {
 		return nil, errRuntime
 	}
-	auth, err := open(profile(a), flow)
+	auth, err := open(s.profile(a), flow)
 	if err != nil {
 		return nil, errRuntime
 	}
@@ -223,10 +223,10 @@ func (s *Service) SignOut(ctx context.Context, k id.Account) (Account, error) {
 
 // Only affirmative evidence permits discarding nonempty native state.
 func (s *Service) signedOut(ctx context.Context, a Account) bool {
-	if !private(s.dir) || !private(a.Home) || a.Home != s.home(a.ID) {
+	if !private(s.dir) || !private(s.home(a.ID)) {
 		return false
 	}
-	files, err := os.ReadDir(a.Home)
+	files, err := os.ReadDir(s.home(a.ID))
 	if err != nil {
 		return false
 	}
