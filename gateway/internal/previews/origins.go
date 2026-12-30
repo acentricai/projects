@@ -9,6 +9,11 @@
 // What a preview shows is not trusted. It may be anything that runs on a Machine. It
 // must not see a secret of Gateway, and not get at another preview or at Core.
 //
+// One limit is accepted. A page that knows the hostname of another open preview can
+// load it in a frame or a window. It cannot read the answer, but the program there
+// gets this GET with the browser's access. For Gateway it looks just like the frame
+// of the web client. Hostnames are no secret, because certificates are public.
+//
 // A browser opens one in three steps:
 //
 //  1. POST /v1/projects/{project}/manager/previews with {"port": 3000}. Gateway answers
