@@ -6,8 +6,11 @@ import "slices"
 var Routes = slices.Concat(
 	statusRoutes,
 	changesRoutes,
+	attachmentRoutes,
 	clientRoutes,
 	hostRoutes,
+	memberRoutes,
+	messageRoutes,
 	ownerRoutes,
 	projectRoutes,
 )
