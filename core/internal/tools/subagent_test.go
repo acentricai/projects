@@ -104,7 +104,7 @@ func TestSubagentCLI(t *testing.T) {
 	}))
 	engine, err := loop.New(ctx, db, log, ac)
 	check(err)
-	mail, err := messages.Open(ctx, db, log, engine, storetest.Dir(t))
+	mail, err := messages.Open(ctx, db, log, engine, ms, storetest.Dir(t))
 	check(err)
 	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Loop: engine, Messages: mail}
 	jobs := commands.New(db, ms)
