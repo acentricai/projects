@@ -1,0 +1,179 @@
+/* Pages of settings: cards with rows. */
+.settings-scroll {
+  height: calc(100% - var(--toolbar));
+  overflow: auto;
+  overscroll-behavior: contain;
+  container-type: inline-size;
+  scrollbar-width: none;
+}
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 40px;
+  max-width: 820px;
+  margin-inline: auto;
+  padding: calc(48px - var(--toolbar)) 32px 96px;
+}
+.settings-page h1 {
+  margin: 0;
+  font: 440 26px/32px var(--sans);
+  letter-spacing: -0.01em;
+}
+.settings-page section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.settings-page h2 {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  font: 440 14px/21px var(--sans);
+}
+.settings-card {
+  border: var(--stroke);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 20px;
+}
+.settings-row + .settings-row {
+  border-top: 1px solid var(--line);
+}
+.setting-label {
+  line-height: 20px;
+}
+.setting-label p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.settings-field.ade-input {
+  width: 300px;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: 14px;
+  background: var(--app);
+}
+button.settings-field.ade-input {
+  height: 36px;
+  background: color-mix(in srgb, var(--ink) 3%, var(--surface));
+  padding: 0 12px;
+}
+.sidebar-menu.setting-menu {
+  width: var(--radix-dropdown-menu-trigger-width);
+}
+.setting-menu .sidebar-item {
+  height: 32px;
+}
+.setting-menu .sidebar-item[data-state="checked"] {
+  color: var(--ink);
+}
+button.settings-field {
+  text-align: left;
+}
+.setting-menu .sidebar-item:has(small) {
+  height: 48px;
+}
+.setting-menu small {
+  display: block;
+}
+.settings-field > svg.lucide {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+.avatar-picker svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.avatar-picker {
+  gap: 12px;
+}
+.avatar-options {
+  gap: 6px;
+}
+.avatar-options .avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  outline-offset: 2px;
+}
+.avatar-options .avatar:hover {
+  outline: 1px solid var(--muted);
+}
+.avatar-options .avatar:is(img, [aria-pressed="true"], :focus-visible) {
+  outline: 2px solid var(--ink);
+}
+.avatar-picker .ade-btn {
+  padding-inline: 10px;
+  background: var(--app);
+  color: var(--secondary);
+}
+body:has(.home[data-settings]) .ade-toasts {
+  right: 16px;
+  bottom: 16px;
+}
+body:has(.home[data-settings]) .ade-toast:not(:has(.red)) {
+  min-width: 0;
+  max-width: calc(100vw - 32px);
+  border-radius: 12px;
+  padding: 14px 16px;
+  gap: 12px;
+  line-height: 20px;
+  box-shadow: var(--shadow-menu);
+}
+body:has(.home[data-settings]) .ade-toast > svg {
+  color: var(--muted);
+}
+body:has(.home[data-settings]) .ade-toast:not(:has(.red)) .ade-btn {
+  display: none;
+}
+@container (width < 660px) {
+  .settings-page {
+    gap: 28px;
+    padding: 12px 16px 48px;
+  }
+  .settings-row {
+    padding-inline: 16px;
+  }
+  .settings-row:has(.avatar-picker) {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .settings-field.ade-input {
+    width: min(300px, 55cqw);
+  }
+}
+@container (width < 490px) {
+  .settings-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .settings-field.ade-input {
+    width: 100%;
+  }
+  .avatar-picker {
+    flex-wrap: wrap;
+    gap: 12px 8px;
+  }
+  .avatar-options {
+    margin-right: 4px;
+  }
+}
+@container (width < 410px) {
+  .avatar-options {
+    width: 100%;
+    gap: 12px;
+    margin: 6px 0 4px;
+  }
+  .avatar-options .avatar {
+    width: 24px;
+    height: 24px;
+  }
+}

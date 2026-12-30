@@ -1,0 +1,215 @@
+@import "@fontsource-variable/geist";
+@import "@fontsource-variable/geist-mono";
+@import "./tokens.css";
+@import "./motion.css";
+* {
+  box-sizing: border-box;
+}
+body {
+  font: 400 14px/21px var(--sans);
+  margin: 0;
+  background: var(--rail);
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+button {
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}
+button:disabled,
+[data-disabled] {
+  opacity: 0.4;
+  pointer-events: none;
+  cursor: default;
+}
+:focus-visible {
+  outline: 1px solid var(--muted);
+  outline-offset: 2px;
+}
+svg.lucide {
+  display: block;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.55;
+  flex: none;
+}
+small {
+  color: var(--muted);
+  font: 400 12px/16px var(--sans);
+}
+code,
+pre {
+  font: 12px/20px var(--mono);
+}
+.flex {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.between {
+  justify-content: space-between;
+}
+.red {
+  color: var(--danger) !important;
+}
+.muted {
+  color: var(--muted);
+}
+.secondary {
+  color: var(--secondary);
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ade-sep {
+  height: var(--hair);
+  background: var(--line);
+  margin: 5px 2px;
+}
+.ade-btn,
+.ade-input {
+  transition:
+    color var(--ui),
+    background-color var(--ui),
+    border-color var(--ui),
+    box-shadow var(--ui),
+    opacity var(--ui);
+}
+.ade-btn {
+  height: var(--control);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 12px;
+  color: var(--ink);
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  line-height: 1.5;
+  flex: none;
+}
+.ade-btn.outline,
+.ade-btn.chip {
+  border: var(--stroke);
+  box-shadow: var(--shadow-sm);
+}
+.ade-btn.primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: var(--shadow-sm);
+}
+.ade-btn.danger {
+  background: var(--danger);
+  color: #150807;
+}
+.ade-btn.soft {
+  background: var(--surface);
+}
+.ade-btn.chip {
+  border-radius: 99px;
+  color: var(--secondary);
+  font-size: 12px;
+  padding-inline: 11px;
+}
+.ade-btn.ghost {
+  padding: 0 8px;
+  color: var(--secondary);
+}
+.ade-btn.icon {
+  width: 28px;
+  padding: 0;
+  color: var(--muted);
+}
+.ade-btn.large {
+  height: 36px;
+  padding-inline: 14px;
+}
+.ade-btn.small {
+  font-size: 12px;
+  padding-inline: 10px;
+}
+.ade-btn:is(.primary, .danger):hover {
+  opacity: 0.88;
+}
+.ade-btn:not(.primary, .danger):is(
+    :hover,
+    [data-state="open"],
+    [aria-pressed="true"]
+  ) {
+  color: var(--ink);
+  background: var(--soft);
+}
+.ade-btn:active {
+  opacity: 0.7;
+}
+.ade-toast {
+  background: var(--app);
+  border: var(--stroke);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-menu);
+  font-size: 13px;
+}
+.ade-toasts {
+  position: fixed;
+  z-index: 160;
+  bottom: 20px;
+  right: 20px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  outline: none;
+}
+.ade-toast {
+  max-width: calc(100vw - 40px);
+  min-width: min(300px, calc(100vw - 40px));
+  padding: 8px 10px 8px 14px;
+  box-shadow: var(--shadow-modal);
+  animation: ade-rise var(--slide);
+}
+.ade-toast[data-state="closed"] {
+  animation: ade-leave var(--ui) forwards;
+}
+.ade-input {
+  width: 100%;
+  background: var(--app);
+  height: var(--input);
+  font-size: 13px;
+  line-height: 1.5;
+  border: var(--stroke);
+  padding: 0 11px;
+  border-radius: 6px;
+  outline: none;
+}
+.ade-input::placeholder {
+  color: var(--muted);
+}
+.ade-input:hover {
+  border-color: var(--ring);
+}
+.ade-input:is(:focus-visible, [data-state="open"]) {
+  border-color: var(--muted);
+  outline: 0;
+}
+.ade-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
