@@ -17,8 +17,6 @@ var planned = []string{
 	"GET /v1/machine-links",
 	"POST /v1/machine-links",
 	"DELETE /v1/machine-links/{link}",
-	"GET /v1/boat",
-	"PUT /v1/boat",
 	"GET /v1/machines",
 	"GET /v1/machines/{machine}",
 	"DELETE /v1/machines/{machine}",
@@ -65,6 +63,7 @@ var planned = []string{
 	"PUT /v1/projects/{project}/members/{member}/read",
 	"POST /v1/projects/{project}/attachments",
 	"GET /v1/projects/{project}/attachments/{attachment}",
+	"GET /v1/setup",
 }
 
 func notYet(patterns []string) Handlers {

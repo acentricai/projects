@@ -36,6 +36,12 @@ cp -R web/dist "$out/web"
 bash deploy/providers.sh "$work"
 cp deploy/{projects-*.service,Caddyfile,manage.sh} "$out/"
 
+# Caddy is also used on development servers without root or a package manager.
+curl -fsSL --retry 3 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz -o "$work/caddy.tgz"
+echo "5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb  $work/caddy.tgz" | sha256sum --check --quiet
+tar -C "$out" -xzf "$work/caddy.tgz" caddy LICENSE
+mv "$out/LICENSE" "$out/Caddy-LICENSE"
+
 tar -C "$out" -czf "$work/payload" .
 # The installer checks the compressed payload before it changes any services.
 sed "s/@DIGEST@/$(sha256sum "$work/payload" | cut -d' ' -f1)/" deploy/install.sh > "$work/projects.run"

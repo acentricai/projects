@@ -10,6 +10,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/machines/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -24,7 +25,14 @@ type Hosts interface {
 	Ready(id.Host) (generation int64, ok bool)
 }
 
+type provider interface {
+	Verify(context.Context, string) (string, error)
+	SetKey(string)
+}
+
 type Service struct {
+	keys  credentials
+	boat  provider
 	db    *store.DB
 	log   *events.Log
 	hosts Hosts
@@ -36,7 +44,7 @@ type Service struct {
 }
 
 func New(db *store.DB, log *events.Log, hosts Hosts) *Service {
-	return &Service{db: db, log: log, hosts: hosts, leases: make(map[id.Machine]int)}
+	return &Service{db: db, log: log, hosts: hosts, boat: boat.New(""), leases: make(map[id.Machine]int)}
 }
 
 // Attach binds a registered Host to one Machine until removal.

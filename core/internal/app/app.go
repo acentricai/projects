@@ -54,6 +54,14 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 
 	ms := machines.New(db, log, links)
+	// The key belongs only to Core. Do not pass it on to provider processes.
+	key := os.Getenv("BOAT_API_KEY")
+	if err := os.Unsetenv("BOAT_API_KEY"); err != nil {
+		return err
+	}
+	if err := ms.LoadBoat(ctx, key); err != nil {
+		return err
+	}
 	jobs := commands.New(db, ms)
 	registry := tools.New()
 	server, err := handlers.New(
@@ -63,6 +71,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.GitHub(git),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
+		handlers.Boat(ms),
 		handlers.Commands(jobs),
 	)
 	if err != nil {
@@ -94,6 +103,11 @@ func Run(ctx context.Context, c Config) (err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve}); err != nil {
+		// A stop can race with the initial registry read after the sockets
+		// have been created, before the service starts accepting requests.
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil
+		}
 		return err
 	}
 	defer links.Close()
