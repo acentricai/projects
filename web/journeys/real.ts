@@ -53,8 +53,9 @@ export async function startReal(scenes: Scene[]) {
   // Host asks the login shell for its environment, so that sets the home directory.
   await writeFile(join(stubs, "id"), "#!/bin/sh\necho 501\n");
   await writeFile(join(stubs, "systemctl"), supervisor);
+  await writeFile(join(stubs, "loginctl"), "#!/bin/sh\necho yes\n"); // Services outlive the login already.
   await writeFile(join(stubs, "shell"), `#!/bin/sh\nexport HOME="${home}"\nexec /bin/sh "$@"\n`);
-  for (const name of ["id", "systemctl", "shell"]) await chmod(join(stubs, name), 0o700);
+  for (const name of ["id", "systemctl", "loginctl", "shell"]) await chmod(join(stubs, name), 0o700);
   const own = { PATH: stubs + ":" + process.env.PATH, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), SHELL: join(stubs, "shell") };
 
   return {
