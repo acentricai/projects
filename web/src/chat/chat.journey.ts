@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { button, heading, journeys, phone, shot } from "../../journeys/browser.ts";
+import { button, heading, intercept, journeys, loseAnswer, phone, shot } from "../../journeys/browser.ts";
 import { fakeAccount, fakeChat, fakeModel } from "../../journeys/chat.ts";
 import { fakeProject } from "../../journeys/fake.ts";
 
@@ -23,19 +23,6 @@ const switchTo = async (p: Page, from: string, to: string) => {
   await button(p, "Project, " + from).click();
   await p.getByRole("menuitemradio", { name: to }).click();
 };
-/** Lets the next request of this kind reach Core and loses the answer. */
-async function loseAnswer(p: Page, address: string) {
-  await p.route(
-    address,
-    async (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      await route.fetch();
-      await route.abort();
-      await p.unroute(address);
-    },
-  );
-}
-
 test("writes to the Manager with another model, and repeats a lost send only once", async () => {
   const { fake, chat } = await two();
   const p = await paired(fake);
@@ -70,7 +57,7 @@ test("writes to the Manager with another model, and repeats a lost send only onc
   assert.equal(chat.manager().choice.model, "gpt-6.3-astra");
   assert.equal(chat.sent.length, 0);
 
-  await loseAnswer(p, "**/messages");
+  await intercept(p, "POST", "**/messages", loseAnswer);
   await field(p).press("Enter");
   await p.getByText("Can’t reach your core. Try again.", { exact: true }).waitFor();
   assert.equal(await field(p).inputValue(), "Plan the next release");
@@ -126,7 +113,7 @@ test("keeps a draft for each conversation, and creates a member with the first m
   await model(p, "Claude Opus 5.6").waitFor();
   assert.equal(await field(p).inputValue(), "Review pull request");
 
-  await loseAnswer(p, "**/members");
+  await intercept(p, "POST", "**/members", loseAnswer);
   await field(p).press("Enter");
   await p.getByText("Can’t reach your core. Try again.", { exact: true }).waitFor();
   await button(p, "Send message").click();
@@ -197,14 +184,12 @@ test("uploads again after Core refused the files, and shows a model that changed
     [400, "invalid", "Check the message and files, then try again."],
     [409, "conflict", "This message was already submitted with different content."],
   ] as const) {
-    await p.route("**/messages", (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
+    await intercept(p, "POST", "**/messages", (route) => {
       keys.add(route.request().headers()["idempotency-key"]);
       return route.fulfill({ status, json: { code, message: "" } });
     });
     await field(p).press("Enter");
     await p.getByText(text).first().waitFor();
-    await p.unroute("**/messages");
   }
   assert.equal(keys.size, 2);
   await field(p).press("Enter");
@@ -233,7 +218,8 @@ test("marks a message as read only when the person can see it", async () => {
   await button(p, "Review pull request").click();
   await p.waitForFunction(() => document.querySelectorAll(".sidebar-tab[data-unread]").length === 1);
   assert.equal(member.unread, 0);
-  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await conversation(p).hover();
+  await p.mouse.wheel(0, -5000); // As a person does it, which also stops a scroll on its way.
   await p.locator('.conversation[data-bottom="true"]').waitFor();
   const last = chat.reply(member, "One more reply");
   await p.getByText("One more reply").waitFor();
@@ -251,7 +237,7 @@ test("marks a message as read only when the person can see it", async () => {
   await p.getByText("Update from the manager").waitFor();
   await p.waitForTimeout(500);
   assert.ok(manager.unread);
-  await p.route("**/read", (route) => route.abort(), { times: 1 }); // A failure is tried again.
+  await intercept(p, "PUT", "**/read", (route) => route.abort()); // Core still calls it unread, so it is reported again.
   await p.evaluate(() => {
     delete (document as { hasFocus?: unknown }).hasFocus;
     dispatchEvent(new Event("focus"));
@@ -292,12 +278,14 @@ test("does not repeat a read mark whose answer was lost", async () => {
   const manager = chat.manager();
   const p = await paired(fake);
   await p.getByText("Start your work in Default").waitFor();
-  await p.route("**/read", async (route) => (await route.fetch(), route.abort()), { times: 1 });
+  await intercept(p, "PUT", "**/read", (route) => {
+    fake.silent = true; // Nothing says that the mark arrived.
+    return loseAnswer(route);
+  });
   chat.reply(manager, "Done");
   await said(p, "Manager").waitFor();
-  fake.silent = true; // Nothing says that the mark arrived.
-  const again = await p.waitForRequest((request) => /messages\?after=/.test(request.url()), { timeout: 8000 });
-  await again.response();
+  const again = await p.waitForResponse((response) => /messages\?after=/.test(response.url()), { timeout: 8000 });
+  assert.equal((await again.json()).member.unread, 0);
   await p.waitForTimeout(500);
   assert.equal(chat.reads.length, 1);
 });
