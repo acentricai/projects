@@ -273,10 +273,14 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
       )}
       {member && machine && (
         <MachineNotice
-          project={project.id}
-          member={member.id}
+          project={project}
+          member={member}
           machine={machine}
-          onChange={(machine) => show({ ...member, machine } as Member)}
+          onChange={(machine) => {
+            if (machine) return show({ ...member, machine } as Member);
+            if (mailbox) live.refresh(mailbox.query);
+            live.refresh(memberList(project.id));
+          }}
         />
       )}
       <Composer

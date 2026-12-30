@@ -56,6 +56,8 @@ export function fakeChat(fake: Fake) {
     uploads: 0,
     /** The keys of the restarts that people asked for. */
     restarts: [] as string[],
+    /** The retries of a failed setup, one for each key. */
+    retries: new Map<string, { member: string; body: unknown }>(),
 
     manager: (project = fake.projects[0]!.id) => list(project)[0]!,
     add(project: string, name: string, more: Partial<Member> = {}) {
@@ -73,7 +75,7 @@ export function fakeChat(fake: Fake) {
       fake.changed("member", member.id);
       return member;
     },
-    set(member: Member, change: Partial<Member> & { stop?: Stop; machine?: MemberMachine }) {
+    set(member: Member, change: Partial<Member> & { stop?: Stop; machine?: MemberMachine & { retryable?: boolean } }) {
       Object.assign(member, change);
       fake.changed("member", member.id);
     },
@@ -130,6 +132,14 @@ export function fakeChat(fake: Fake) {
     return message;
   }
 
+  function retry(member: Member, { key, body }: Call) {
+    if (!key) throw new Failure("invalid");
+    const machine: MemberMachine = { state: "starting", restartable: false };
+    if (!chat.retries.has(key)) chat.set(member, { machine });
+    chat.retries.set(key, { member: member.id, body });
+    return machine;
+  }
+
   /** The same key gives the same answer and has no second effect. */
   function once<T>({ key, body }: Call, effect: () => T): T {
     chat.sent.push({ key, body: body as SendMessage });
@@ -182,6 +192,11 @@ export function fakeChat(fake: Fake) {
       const machine: MemberMachine = { state: "restarting", restartable: true };
       chat.set(member, { machine });
       return machine;
+    },
+    "POST /v1/projects/{project}/members/{member}/provision": (call) => retry(find(call), call),
+    "POST /v1/projects/{project}/provision": (call) => {
+      retry(chat.manager(call.params.project), call);
+      return fake.projects.find(({ id }) => id === call.params.project);
     },
     "POST /v1/projects/{project}/attachments": ({ query, body }) => {
       const content = String(body);

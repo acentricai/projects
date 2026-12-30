@@ -483,6 +483,37 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   await p.getByText("Start your work in Default").waitFor();
 });
 
+test("starts a failed setup again, for a member and for the Manager", async () => {
+  const { fake, chat } = await two();
+  const member = chat.add("pr-one", "Night shift");
+  Object.assign(fake.projects[0]!, { setup: { attempt: 2 } });
+  const failed = { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: false, retryable: true } } as const;
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  const again = button(p, "Try again");
+  chat.set(member, failed);
+  fake.silent = true;
+  await intercept(p, "POST", "**/provision", loseAnswer);
+  await again.click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  assert.equal(chat.retries.size, 1); // The same request, sent twice.
+  fake.silent = false;
+  chat.set(member, failed);
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  assert.equal(chat.retries.size, 2); // A new failure.
+
+  await button(p, "Manager").click();
+  chat.set(chat.manager(), failed);
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  assert.deepEqual([...chat.retries.values()].at(-1), {
+    member: fake.projects[0]!.manager,
+    body: { attempt: 2, use_project_setup: false },
+  });
+});
+
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
   const { fake, chat } = await two();
   chat.add("pr-one", "Older");
