@@ -17,8 +17,6 @@ import (
 	"testing"
 	"time"
 
-	_ "modernc.org/sqlite"
-
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/problem"
 )
@@ -97,7 +95,7 @@ func Open(ctx context.Context, dir string, schemas ...Schema) (_ *DB, err error)
 
 func connect(path, lock string, pragmas ...string) (*sql.DB, error) {
 	q := url.Values{"mode": {"rw"}, "_txlock": {lock}, "_pragma": pragmas}
-	return sql.Open("sqlite", (&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String())
+	return openCached((&url.URL{Scheme: "file", Path: path, RawQuery: q.Encode()}).String(), maxCachedStmts)
 }
 
 // openPrivate creates or opens a regular file that only its owner can access,
@@ -222,18 +220,25 @@ func (b *batch) run(tx *Tx, fn func(*Tx) error) (err error) {
 		b.err = err
 		return err
 	}
-	finish := `ROLLBACK TO write; RELEASE write`
+	committed := false
 	defer func() {
 		// This fails if SQLite has given up the whole transaction, for example because
 		// the disk is full.
-		if _, failed := b.tx.Exec(finish); failed != nil {
+		var failed error
+		if !committed {
+			_, failed = b.tx.Exec(`ROLLBACK TO write`)
+		}
+		if failed == nil {
+			_, failed = b.tx.Exec(`RELEASE write`)
+		}
+		if failed != nil {
 			b.err = errors.Join(err, failed)
 		}
 	}()
 	if err := watched(tx, fn); err != nil {
 		return err
 	}
-	finish = `RELEASE write`
+	committed = true
 	b.keep = true
 	return nil
 }
