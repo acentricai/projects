@@ -1,5 +1,10 @@
 // Made by `make types` from core/api. Do not edit.
 
+/** AbandonTurn names the turn that the person saw, so that it never means a later one. */
+export interface AbandonTurn {
+  turn: string;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -598,6 +603,8 @@ export interface Member {
   busy: boolean;
   /** Left out if nothing keeps it from working. */
   stop?: Stop;
+  /** Turns that keep the member or a subagent from working until somebody acts. */
+  stuck?: StuckTurn[];
   /** How its Machine is. A member can think and answer while it is not ready. */
   machine: MemberMachine;
   /** Message.Number of the newest unread message to the owner. 0 if there is none. */
@@ -999,6 +1006,21 @@ export interface Stop {
 
 export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "checking" | "authentication_required" | "selection_denied" | "model_unavailable" | "provider_unavailable" | "archive_unavailable" | "images_unavailable" | "failed";
 
+/**
+ * StuckTurn is a turn of which Core could not find out how it ended. Its agent waits,
+ * and cannot get another account or model. Usually that is because the account of the
+ * turn does not work any more. Once it works again, resuming the agent can settle the turn.
+ *
+ * Otherwise a person can continue without it. Its messages are delivered again, and the
+ * agent hears what the turn did, so that it checks before it repeats anything. Say that
+ * the turn may have finished after all, and that its answer is lost then.
+ */
+export interface StuckTurn {
+  turn: string;
+  /** The name of the subagent, or empty for the member itself. */
+  subagent?: string;
+}
+
 export interface Terminal {
   id: string;
   /** Someone uses it. Connecting to it takes it over. */
@@ -1108,6 +1130,7 @@ export interface Routes {
   "GET /v1/projects/{project}/manager/terminal": { key: false };
   "DELETE /v1/projects/{project}/manager/terminals/{terminal}": { key: false };
   "GET /v1/projects/{project}/manager/terminals": { key: false; response: Terminal[] };
+  "POST /v1/projects/{project}/members/{member}/abandon": { key: false; request: AbandonTurn; response: Member };
   "POST /v1/projects/{project}/members/{member}/machine/restart": { key: true; request: RestartMachine; response: MemberMachine };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };

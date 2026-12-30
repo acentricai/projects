@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -89,7 +90,7 @@ func TestOwnerMembers(t *testing.T) {
 		t.Fatalf("%+v", first)
 	}
 	call(client, "POST", path, "a", api.CreateMember{Content: content, Choice: choice}, 200, &again)
-	if again != first {
+	if !reflect.DeepEqual(again, first) {
 		t.Fatalf("created another one: %+v", again)
 	}
 	call(client, "POST", path, "a", api.CreateMember{Content: "other", Choice: choice}, 409, nil)
@@ -108,7 +109,7 @@ func TestOwnerMembers(t *testing.T) {
 		return err
 	}))
 	// The file is used now, which matters only for another request.
-	if call(client, "POST", path, "b", test, 200, &again); again != second {
+	if call(client, "POST", path, "b", test, 200, &again); !reflect.DeepEqual(again, second) {
 		t.Fatalf("created another one: %+v", again)
 	}
 	call(client, "POST", path, "c", test, 400, nil)
@@ -186,13 +187,13 @@ func TestOwnerMembers(t *testing.T) {
 			Current api.Member    `json:"current"`
 		}
 		call(operator, "PATCH", one, "", in, 409, &refused)
-		if refused.Code != api.CodeConflict || refused.Current != edited {
+		if refused.Code != api.CodeConflict || !reflect.DeepEqual(refused.Current, edited) {
 			t.Fatalf("%+v", refused)
 		}
 	}
 	call(operator, "PATCH", one, "", api.EditMember{Revision: edited.Revision, Name: "Not", Choice: &api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
 	call(operator, "GET", one, "", nil, 200, &now)
-	if now != edited {
+	if !reflect.DeepEqual(now, edited) {
 		t.Fatal("changed only a part", now)
 	}
 	call(operator, "GET", one+"/setup/logs", "", nil, 404, nil)
