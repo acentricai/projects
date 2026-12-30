@@ -4,6 +4,7 @@ package identity
 
 import (
 	"bytes"
+	"context"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -62,6 +63,7 @@ func (p Peer) Validate() error {
 type Identity struct {
 	key   ed25519.PrivateKey
 	store Store
+	pin   func(context.Context) (TrustedMachine, error)
 }
 
 var _ crypto.Signer = (*Identity)(nil)

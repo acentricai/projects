@@ -124,6 +124,13 @@ func (i *Identity) TrustMachine(ctx context.Context, id machines.MachineID, peer
 
 // TrustedMachines returns an independent snapshot sorted by machine ID.
 func (i *Identity) TrustedMachines(ctx context.Context) ([]TrustedMachine, error) {
+	if i.pin != nil {
+		pin, err := i.pin(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return []TrustedMachine{pin}, nil
+	}
 	r, err := i.read(ctx)
 	if err != nil {
 		return nil, err
@@ -139,6 +146,16 @@ func (i *Identity) TrustedMachines(ctx context.Context) ([]TrustedMachine, error
 // VerifyMachine checks a transport-authenticated key against the local pin
 // for the machine selected by the caller.
 func (i *Identity) VerifyMachine(ctx context.Context, id machines.MachineID, key ed25519.PublicKey) error {
+	if i.pin != nil {
+		pin, err := i.pin(ctx)
+		if err != nil {
+			return err
+		}
+		if pin.ID != id || !bytes.Equal(pin.Peer.PublicKey, key) {
+			return machines.ErrDenied
+		}
+		return nil
+	}
 	if err := id.Validate(); err != nil {
 		return err
 	}
@@ -159,4 +176,12 @@ func (i *Identity) RevokeMachine(ctx context.Context, id machines.MachineID) err
 		return err
 	}
 	return i.update(ctx, func(r *installation) error { delete(r.Machines, id); return nil })
+}
+
+// WithMachinePin scopes a copy of the signing identity to a single enrollment.
+// Core owns the pin in its database, so re-check it there, not in the private
+// key file. The lookup must fail after the enrollment ends.
+func (i Identity) WithMachinePin(pin func(context.Context) (TrustedMachine, error)) *Identity {
+	i.pin = pin
+	return &i
 }
