@@ -84,7 +84,7 @@ function Accounts({ pass }: { pass: () => void }) {
                 <ProviderMark provider={id} />
                 <span className="account-name">
                   {name}
-                  {names.length > 0 && (
+                  {names.length > 0 && names.join() !== name && (
                     <small title={names.join(", ")}>{names.length === 1 ? names[0] : names.length + " accounts"}</small>
                   )}
                 </span>

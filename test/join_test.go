@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -89,7 +90,7 @@ func (l *lab) install(t *testing.T) api.HostRegistered {
 	data, err := exec.Command(binary, "init", "-state", state, "-core-key", base64.StdEncoding.EncodeToString(key.PublicKey), "-mode", "reverse-ws", "-address", "ws://"+l.address+"/machine/connect").Output()
 	check(t, err)
 	var host api.HostRegistered
-	check(t, l.request(t, "POST", "/hosts", "registration", json.RawMessage(data), &host))
+	check(t, l.request(t, "POST", "/hosts", "registration "+state, json.RawMessage(data), &host))
 	daemon := exec.Command(binary, "run", "-state", state)
 	daemon.Env = []string{"SHELL=/bin/false"} // do not source the developer's startup files
 	if l.shell != "" {
@@ -114,17 +115,17 @@ func (l *lab) waitForHost(t *testing.T) {
 		if err := l.request(t, "GET", "/hosts", "", nil, &list); err != nil {
 			return err
 		}
-		if len(list) == 1 && list[0].Ready {
-			return nil
+		if len(list) == 0 || slices.ContainsFunc(list, func(h api.HostStatus) bool { return !h.Ready }) {
+			return errors.New("Host not ready")
 		}
-		return errors.New("Host not ready")
+		return nil
 	})
 }
 
 func (l *lab) attach(t *testing.T, h api.HostRegistered) api.AttachedMachine {
 	t.Helper()
 	var m api.AttachedMachine
-	check(t, l.request(t, "POST", "/machines", "attachment", api.AttachMachine{Host: h.ID}, &m))
+	check(t, l.request(t, "POST", "/machines", "attachment "+string(h.ID), api.AttachMachine{Host: h.ID}, &m))
 	return m
 }
 

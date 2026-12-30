@@ -463,9 +463,15 @@ func states(all []Received) (out []State) {
 }
 
 // begin stores a turn with everything that waits, without a provider.
-func (w *world) begin(a team.Subject, run id.Run) (t turn, b batch, err error) {
+func (w *world) begin(a team.Subject, run id.Run) (turn, batch, error) {
 	w.t.Helper()
-	t = turn{Subject: a, run: run, session: "session", choice: w.choice()}
+	return w.beginIn("session", a, run)
+}
+
+// beginIn is for several agents, because each session belongs to one.
+func (w *world) beginIn(session string, a team.Subject, run id.Run) (t turn, b batch, err error) {
+	w.t.Helper()
+	t = turn{Subject: a, run: run, session: session, choice: w.choice()}
 	err = w.db.Write(w.t.Context(), func(tx *store.Tx) error {
 		_, _, revision, err := team.Assignment(tx, a.Agent)
 		if err != nil {

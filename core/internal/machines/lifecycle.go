@@ -259,6 +259,19 @@ func (s *Service) WaitReady(ctx context.Context, m id.Machine) error {
 }
 
 func (s *Service) Remove(tx *store.Tx, m id.Machine) error {
+	return s.remove(tx, m, "")
+}
+
+// RemoveSandbox deletes a project's own sandbox and the commands on it. It
+// must not affect a personal computer or a Machine assigned elsewhere.
+func (s *Service) RemoveSandbox(tx *store.Tx, m id.Machine, p id.Project) error {
+	if p == "" {
+		return problem.Invalid
+	}
+	return s.remove(tx, m, p)
+}
+
+func (s *Service) remove(tx *store.Tx, m id.Machine, project id.Project) error {
 	r, err := load(tx, m)
 	if errors.Is(err, problem.NotFound) {
 		return nil
@@ -269,8 +282,34 @@ func (s *Service) Remove(tx *store.Tx, m id.Machine) error {
 	if r.State == Removing {
 		return nil
 	}
-	if r.State == Restarting || s.busy(m) || r.holds > 0 || (r.State == SettingUp || r.State == Provisioning) && r.Problem == "" {
-		return problem.Conflict.Errorf("Machine is in use")
+	if r.State == Restarting || (r.State == SettingUp || r.State == Provisioning) && r.Problem == "" {
+		return problem.Conflict.Errorf("a Machine is being set up or restarted")
+	}
+	if project == "" {
+		if s.busy(m) || r.holds > 0 {
+			return problem.Conflict.Errorf("Machine is in use")
+		}
+	} else {
+		if r.token == "" || r.Project != project {
+			return problem.Conflict.Errorf("the sandbox is not assigned to this project")
+		}
+		// These leases end after commit. Changing the generation now prevents
+		// any older lease from starting a command in the meantime.
+		if r.holds > 0 {
+			if s.handlers.Interrupt == nil {
+				return problem.Unavailable
+			}
+			if err := s.handlers.Interrupt(tx, m); err != nil {
+				return err
+			}
+			var holds int
+			if err := tx.QueryRow(`SELECT command_holds FROM machines WHERE id=?`, m).Scan(&holds); err != nil {
+				return err
+			}
+			if holds != 0 {
+				return problem.Conflict.Errorf("a command is still running in a sandbox")
+			}
+		}
 	}
 	if r.State == Reserved || r.preexisting && r.token == "" {
 		_, err = tx.Exec(`DELETE FROM machines WHERE id=?`, m)
@@ -285,6 +324,9 @@ func (s *Service) Remove(tx *store.Tx, m id.Machine) error {
 }
 
 func (s *Service) cleanup(r record) {
+	if done := s.drainPower(r.ID); done != nil {
+		<-done
+	}
 	ctx, cancel := context.WithTimeout(s.life, 6*time.Minute)
 	defer cancel()
 	if r.Host != "" && !r.preexisting {

@@ -163,3 +163,16 @@ func (s *Service) waitForPower(ctx context.Context, id id.Machine) error {
 		return c.err
 	}
 }
+
+// Once restart or removal has fenced new leases, finish any in-flight wake
+// before stopping or deleting the environment. Wait outside the writer.
+func (s *Service) drainPower(m id.Machine) <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.cycles[m]; c != nil {
+		c.draining = true
+		c.notify()
+		return c.done
+	}
+	return nil
+}

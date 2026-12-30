@@ -11,6 +11,10 @@ var memberRoutes = []Route{
 	{Method: "GET", Path: "/v1/projects/{project}/members", For: Browser, Response: []Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members", For: Browser, Key: true, Request: CreateMember{}, Response: Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/resume", For: Browser, Response: Member{}},
+	// Continues without a turn of Member.Stuck. "busy" if something of the turn may still
+	// run, or if Core is just looking at it. Nothing changes if it is settled by now, so
+	// repeating the request is fine.
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/abandon", For: Browser, Request: AbandonTurn{}, Response: Member{}},
 	// Prepares the Machine again after a failure, see MemberMachine.Retryable.
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/provision", For: Browser, Key: true, Request: RetrySetup{}, Response: MemberMachine{}},
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}", For: Operator, Response: Member{}},
@@ -20,6 +24,9 @@ var memberRoutes = []Route{
 	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}", For: Operator},
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/archive", For: Operator, Response: Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/unarchive", For: Operator, Response: Member{}},
+	// The latest entries, or with ?after= those behind a position. Zero is the start.
+	// ?agent=, ?kind= and ?limit= are those of the transcript.
+	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/activity", For: Operator, Response: Activity{}},
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/setup/logs", For: Operator}, // Text.
 }
 
@@ -34,6 +41,8 @@ type Member struct {
 	Revision int64      `json:"revision"`      // Of the name and the choice, see EditMember.
 	Busy     bool       `json:"busy"`          // A turn runs, or something waits to start one.
 	Stop     *Stop      `json:"stop,omitzero"` // Left out if nothing keeps it from working.
+	// Turns that keep the member or a subagent from working until somebody acts.
+	Stuck []StuckTurn `json:"stuck,omitempty"`
 	// How its Machine is. A member can think and answer while it is not ready.
 	Machine MemberMachine `json:"machine"`
 	Unread  int64         `json:"unread"` // Message.Number of the newest unread message to the owner. 0 if there is none.
@@ -70,6 +79,23 @@ const (
 	StopFailed   StopReason = "failed" // Anything else.
 )
 
+// StuckTurn is a turn of which Core could not find out how it ended. Its agent waits,
+// and cannot get another account or model. Usually that is because the account of the
+// turn does not work any more. Once it works again, resuming the agent can settle the turn.
+//
+// Otherwise a person can continue without it. Its messages are delivered again, and the
+// agent hears what the turn did, so that it checks before it repeats anything. Say that
+// the turn may have finished after all, and that its answer is lost then.
+type StuckTurn struct {
+	Turn     id.Run `json:"turn"`
+	Subagent string `json:"subagent,omitempty"` // The name of the subagent, or empty for the member itself.
+}
+
+// AbandonTurn names the turn that the person saw, so that it never means a later one.
+type AbandonTurn struct {
+	Turn id.Run `json:"turn"`
+}
+
 // CreateMember starts a member with its first message. Its name is the beginning of
 // that message. The answer comes before its Machine is ready.
 //
@@ -95,4 +121,34 @@ type EditMember struct {
 // instead of the one that failed, and is "invalid" if no script has failed.
 type RetrySetup struct {
 	UseProjectSetup bool `json:"use_project_setup"`
+}
+
+// Activity is what a member and its subagents do and have just done. Texts have up
+// to 240 characters. The transcript has all of it.
+type Activity struct {
+	Current []Work   `json:"current"` // In the order it started.
+	Recent  []Glance `json:"recent"`  // The oldest first.
+}
+
+// Work is a turn or a command that runs now.
+type Work struct {
+	Agent      id.Agent  `json:"agent"`
+	Name       string    `json:"name,omitempty"` // Of the subagent.
+	Since      time.Time `json:"since"`
+	Phase      string    `json:"phase"` // starting, inference, tools, compacting, settling, recovering, or bash for a command
+	Model      string    `json:"model,omitempty"`
+	Command    string    `json:"command,omitempty"`
+	Background bool      `json:"background,omitzero"`
+}
+
+// Glance is an entry of a transcript in short.
+type Glance struct {
+	Position int64     `json:"position"`
+	At       time.Time `json:"at"`
+	Agent    id.Agent  `json:"agent"`
+	Kind     string    `json:"kind"`
+	Outcome  string    `json:"outcome"` // Of the turn, see Entry.
+	Text     string    `json:"text,omitempty"`
+	Tool     string    `json:"tool,omitempty"`
+	Failed   bool      `json:"failed,omitzero"`
 }

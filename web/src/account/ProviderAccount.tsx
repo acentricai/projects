@@ -38,7 +38,6 @@ export function ProviderAccount({ account: a, round, canConnect, connect }: Prop
   const { save, saving } = useEdits(a, show);
   const { busy, run } = useAction();
   const signedOut = a.state === "signed_out";
-  const brand = providers[a.provider].name;
   const params = { account: a.id };
 
   // After a restart, Core knows who is signed in only when it has asked. A slow
@@ -101,7 +100,7 @@ export function ProviderAccount({ account: a, round, canConnect, connect }: Prop
         <span className="account-label grow">
           <span>{accountLabel(a)}</span>
           <span className="account-identity">
-            {[a.email, a.workspace].filter(Boolean).join(" · ") || (checking ? providers[a.provider].site : a.id)}
+            {[a.email, a.workspace].filter(Boolean).join(" · ") || (signedOut ? "" : checking ? providers[a.provider].site : a.id)}
           </span>
         </span>
         <span className="account-count">{status}</span>
@@ -140,7 +139,7 @@ export function ProviderAccount({ account: a, round, canConnect, connect }: Prop
           ) : confirming ? (
             <div className="settings-row profile-actions">
               <div className="setting-label grow">
-                <span>{signedOut ? "Remove this profile?" : "Sign out of " + brand + "?"}</span>
+                <span>{signedOut ? "Remove this profile?" : "Sign out of " + accountLabel(a) + "?"}</span>
                 <p>
                   {signedOut
                     ? "This permanently deletes the profile and its saved sessions."

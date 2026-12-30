@@ -35,7 +35,12 @@ func readTurn(tx *store.Tx, run id.Run) (turn, error) {
 // or a tool.
 func (s *Service) recover(ctx context.Context, run id.Run) error {
 	var t turn
-	if err := s.db.Read(ctx, func(tx *store.Tx) (err error) { t, err = readTurn(tx, run); return err }); err != nil {
+	// Serialize with CheckDeleting. A stale scan can take the slot after a
+	// deletion checks it; under the writer it then finds no turn to recover.
+	if err := s.db.Write(ctx, func(tx *store.Tx) (err error) { t, err = readTurn(tx, run); return err }); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
 		return err
 	}
 	probe, cancel := context.WithTimeout(ctx, probeTime)
