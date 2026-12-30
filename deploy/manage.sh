@@ -48,7 +48,7 @@ site() {
 }
 
 healthy() {
-    local rev
+    local rev PROJECTS_HOST PROJECTS_PORT
     rev=$(cat "$root/current/commit")
     # shellcheck disable=SC1091
     source "$root/current/site.env"
@@ -139,7 +139,7 @@ rev=$(cat "$stage/commit")
 [[ $rev =~ ^[a-f0-9]{40}$ ]]
 site "$@" > "$stage/site.env"
 release=$root/releases/$rev
-if (( $# > 0 )) || grep -q '^PROJECTS_ORIGIN=https:' "$stage/site.env"; then
+if grep -q '^PROJECTS_ORIGIN=https:' "$stage/site.env"; then
     release+=.$(sha256sum "$stage/site.env" | cut -c1-12)
 fi
 if (( EUID != 0 )); then
