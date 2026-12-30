@@ -306,7 +306,7 @@ func TestRestartRequests(t *testing.T) {
 			fmt.Fprintf(w, `{"ok":true,"sandbox":{"id":"bx","labels":{"core-machine":"owned"},"state":%q,"stop":{"id":"stop_id","status":"completed"}}}`, state)
 		case "POST /sandboxes/bx/stop":
 			var input map[string]any
-			if json.NewDecoder(r.Body).Decode(&input) != nil || len(input) != 0 {
+			if json.NewDecoder(r.Body).Decode(&input) != nil || len(input) != 1 || input["requireDiskRetention"] != true {
 				t.Error("unexpected stop options")
 			}
 			stopped.Store(true)

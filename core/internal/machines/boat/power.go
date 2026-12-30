@@ -121,7 +121,7 @@ func (b *Client) Stop(ctx context.Context, id, token string) (StopOperation, err
 		Operation, Stop StopOperation
 		Forced          bool
 	}
-	if err := b.call(ctx, "POST", "/"+id+"/stop", struct{}{}, &reply); err != nil {
+	if err := b.call(ctx, "POST", "/"+id+"/stop", map[string]bool{"requireDiskRetention": true}, &reply); err != nil {
 		return StopOperation{}, err
 	}
 	op := reply.Operation
