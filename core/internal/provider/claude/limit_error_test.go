@@ -86,7 +86,9 @@ exports.query = () => ({
 			if e, ok := errors.AsType[*provider.RefusedError](err); ok {
 				got = e.Refusal
 			}
-			if errors.Is(err, ErrLogin) != refused || got != want {
+			// Claude does not say why it did not take the login.
+			unclear := tc.name == "signed out"
+			if errors.Is(err, provider.ErrLoginRefused) != unclear || errors.Is(err, ErrLogin) != (refused && !unclear) || got != want {
 				t.Fatal(err, got)
 			}
 		})

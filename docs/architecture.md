@@ -154,6 +154,7 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 
 - **An account is refused while a turn runs:** Core still settles the turn, so the agent can go on with another account. Only if that fails is the turn offered as stuck.
 - **An account is busy,** because its runtime is replaced or somebody signs in: that is no failure. Core tries again every 2 seconds.
+- **A login is refused without a reason,** as Claude does, both for a revoked login and while its login server is down (`provider.ErrLoginRefused`): Core tries again for about two minutes, and only then asks for a sign-in. A restart does not change the number of tries. If the program says that the login server is down (`provider.ErrLoginServer`), that is an ordinary failure, and Core goes on trying.
 - **A worker dies:** the turn ends as uncertain, and other agents on the account go on. The account's runtime is replaced only when it can serve no session any more (`provider.ErrRuntimeLost`).
 - **An input cannot be sent at all,** such as an unreadable image (`provider.ErrInvalidInput`): the agent gets a notice in its place, and the messages after it are not blocked.
 - **A limit is reached:** the agent waits for the reset, and Core looks again before it goes on.

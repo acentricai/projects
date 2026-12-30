@@ -315,7 +315,9 @@ func (c *client) call(method string, params obj, result any) error {
 		if m.Error != nil {
 			switch m.Error.Code {
 			case -32000:
-				return ErrLogin
+				// The same for a revoked login and for one that could not be renewed.
+				// The next runtime finds out, see readAccount.
+				return provider.ErrLoginRefused
 			case -32002:
 				return ErrSessionLost
 			}

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -219,6 +220,11 @@ func (s *server) call(ctx context.Context, method string, params obj, out any) e
 		if p.Error != nil {
 			if method == "account/login/start" {
 				return fmt.Errorf("%w: codex login (RPC %d)", provider.ErrAuth, p.Error.Code)
+			}
+			// The app-server asks its server who this is. That fails too if the login could
+			// not be renewed, also as "unauthorized". A revoked login has another message.
+			if method == "account/read" && strings.HasPrefix(p.Error.Message, "workspace routing discovery") {
+				return provider.ErrLoginServer
 			}
 			if method == "account/rateLimits/read" {
 				if p.Error.Code == -32601 {

@@ -772,7 +772,7 @@ func TestRefusedLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := fixtureRequest("refused")
-	if _, err := p.Run(ctx, r, h); !errors.Is(err, ErrLogin) || !errors.Is(err, ErrSessionLost) {
+	if _, err := p.Run(ctx, r, h); !errors.Is(err, provider.ErrLoginRefused) || !errors.Is(err, ErrSessionLost) {
 		t.Fatal(err)
 	}
 	p.Close()

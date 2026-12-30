@@ -30,8 +30,38 @@ func TestUnsignedACP(t *testing.T) {
 		t.Fatal("wrong login status", err)
 	}
 	_, err = (adaptertest.Managed{Provider: p}).Run(ctx, adapter.Request{AccountID: "demo", SessionID: "unsigned", Model: "unavailable-fixture-only", Input: "unsigned"}, provider.Handlers{})
-	if !errors.Is(err, ErrLogin) {
+	if !errors.Is(err, provider.ErrLoginRefused) {
 		t.Fatalf("expected signed-out profile, got %v", err)
+	}
+}
+
+// The login server is down when agy has to renew the login. That is not a sign-out.
+func TestLoginServerDown(t *testing.T) {
+	if os.Getenv("SYSTEM_TESTS") != "1" {
+		t.Skip("requires agy " + provider.AntigravityVersion)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	home := t.TempDir()
+	p, err := open(ctx, Options{Profile: provider.Profile{AccountID: "demo", Home: home}}, provider.AntigravityVersion)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	p.env = append(p.env, "HTTPS_PROXY=http://127.0.0.1:1")
+	dir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "antigravity-oauth-token"), []byte(`{"token":{"access_token":"a","token_type":"Bearer","refresh_token":"r","expiry":"2026-01-01T00:00:00Z"},"auth_method":"consumer"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Account(ctx); !errors.Is(err, provider.ErrLoginServer) || errors.Is(err, provider.ErrLogin) {
+		t.Fatal(err)
+	}
+	_, err = (adaptertest.Managed{Provider: p}).Run(ctx, adapter.Request{AccountID: "demo", SessionID: "down", Model: "unavailable-fixture-only", Input: "down"}, provider.Handlers{})
+	if !errors.Is(err, provider.ErrLoginRefused) {
+		t.Fatal(err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/acentricai/projects/core/internal/provider"
@@ -44,7 +45,10 @@ func (c *counts) usage(prior *counts) *provider.Usage {
 
 type nativeTurn struct {
 	ID, Status string
-	Error      *struct{ CodexErrorInfo json.RawMessage }
+	Error      *struct {
+		CodexErrorInfo json.RawMessage
+		Message        string // Private. Only compare it.
+	}
 }
 
 func (t nativeTurn) failure() error {
@@ -65,6 +69,11 @@ func (t nativeTurn) failure() error {
 		return &provider.LimitError{Kind: provider.RateLimit}
 	case "apiKeySpendLimitExceeded", "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded":
 		return &provider.LimitError{Kind: provider.SpendLimitReached}
+	case "other":
+		// The login could not be renewed. A revoked one is unauthorized instead.
+		if m := t.Error.Message; strings.HasPrefix(m, "Failed to refresh token: ") || strings.HasSuffix(m, "/oauth/token)") {
+			return provider.ErrLoginServer
+		}
 	case "contextWindowExceeded":
 		return fmt.Errorf("codex: %s", code)
 	}

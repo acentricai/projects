@@ -236,23 +236,32 @@ func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error
 // failed decides what a failure means for the agent: a delay, or a problem that
 // somebody has to solve. It says nothing about an agent that has changed since.
 func (s *Service) failed(ctx context.Context, a admission, failure error) error {
-	limit, limited := errors.AsType[*provider.LimitError](failure)
+	_, limited := errors.AsType[*provider.LimitError](failure)
 	return s.save(ctx, func(tx *store.Tx) error {
 		open, err := unsettled(tx, a.Agent)
 		if err != nil {
 			return err
 		}
+		lasting, again := permanent(failure), transient(failure)
+		if errors.Is(failure, provider.ErrLoginRefused) && !lasting {
+			w, err := readWait(tx, a.Agent)
+			if err != nil {
+				return err
+			}
+			lasting = w.login && w.attempts >= loginTries
+			again = !lasting
+		}
 		if open {
 			switch {
-			case permanent(failure):
+			case lasting:
 				if same, err := keepsAccount(tx, a.Agent, a.choice); err != nil || !same {
 					return err // The next turn uses another account. This one is only settled.
 				}
 				return s.halt(tx, a.Subject, problemOf(failure), refusalOf(failure))
 			case limited:
 				return nil // Stored with the turn, see settle.
-			case transient(failure) || errors.Is(failure, provider.ErrSessionLost):
-				return s.hold(tx, a.Subject, a.choice, nil) // After the repair.
+			case again || errors.Is(failure, provider.ErrSessionLost):
+				return s.hold(tx, a.Subject, a.choice, failure) // After the repair.
 			}
 			return nil
 		}
@@ -262,8 +271,8 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 		if paused, err := isPaused(tx, a.Agent); err != nil || paused {
 			return err
 		}
-		if limited || transient(failure) {
-			return s.hold(tx, a.Subject, a.choice, limit)
+		if limited || again {
+			return s.hold(tx, a.Subject, a.choice, failure)
 		}
 		slog.Warn("an agent has stopped", "agent", a.Agent, "problem", problemOf(failure))
 		return s.halt(tx, a.Subject, problemOf(failure), refusalOf(failure))
@@ -297,7 +306,7 @@ func transient(err error) bool {
 	}
 	for _, target := range []error{
 		provider.ErrSessionBusy, provider.ErrLimitsUnavailable, provider.ErrCapacityExceeded, provider.ErrWorkerLost, provider.ErrProfileBusy,
-		accounts.ErrBusy, problem.Busy, problem.Offline, problem.Unavailable, context.DeadlineExceeded,
+		provider.ErrLoginServer, accounts.ErrBusy, problem.Busy, problem.Offline, problem.Unavailable, context.DeadlineExceeded,
 		syscall.ECONNRESET, syscall.ECONNREFUSED, syscall.ENETUNREACH, syscall.EHOSTUNREACH, syscall.EPIPE,
 	} {
 		if errors.Is(err, target) {

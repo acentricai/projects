@@ -1,6 +1,7 @@
 package antigravity
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -96,12 +97,17 @@ func (p *Provider) command(ctx context.Context, args ...string) *exec.Cmd {
 }
 
 func (p *Provider) readAccount(ctx context.Context) (provider.Account, error) {
-	err := p.command(ctx, "login", "--status").Run()
+	out, err := p.command(ctx, "login", "--status").CombinedOutput()
 	if ctx.Err() != nil {
 		return provider.Account{}, ctx.Err()
 	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		// It renews the login to check it. If the server does not answer, that is the same
+		// exit code, although the login may be fine.
+		if bytes.Contains(out, []byte("could not verify saved credentials")) {
+			return provider.Account{}, provider.ErrLoginServer
+		}
 		return provider.Account{}, provider.ErrNotSignedIn
 	}
 	if err != nil {
