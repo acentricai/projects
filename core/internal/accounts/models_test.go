@@ -54,7 +54,11 @@ func modelService(t *testing.T) (*Service, id.Account, *catalogProvider) {
 var owner = Owner{Project: "pr-1", Member: "mb-1", Agent: "ag-1"}
 
 func (s *Service) checked(t *testing.T, c Choice, g Grants) (out Choice, err error) {
+	preview, previewErr := s.ValidateChoice(t.Context(), c, g)
 	err = s.WithSelection(t.Context(), owner, c, g, func(_ context.Context, l Sessions) error { out = l.Choice(); return nil })
+	if preview != out || (previewErr == nil) != (err == nil) {
+		t.Fatalf("preview %v, %v differs from lease %v, %v", preview, previewErr, out, err)
+	}
 	return out, err
 }
 
