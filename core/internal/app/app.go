@@ -15,11 +15,16 @@ import (
 	"github.com/acentricai/projects/core/internal/accounts"
 	handlers "github.com/acentricai/projects/core/internal/api"
 	"github.com/acentricai/projects/core/internal/commands"
+	"github.com/acentricai/projects/core/internal/commands/bash"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/hosts"
+	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/network"
+	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/tools"
@@ -43,7 +48,8 @@ type Config struct {
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, team.Schema)
+	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
+		team.Schema, loop.Schema, messages.Schema)
 	if err != nil {
 		return err
 	}
@@ -88,7 +94,27 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	jobs := commands.New(db, ms)
+	group := team.New(log)
+	engine, err := loop.New(ctx, db, log, ac)
+	if err != nil {
+		return err
+	}
+	mail := messages.New(log, engine)
+	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
+	callbacks := commands.Handlers{
+		Environment: git.CommandEnvironment(team.MachineAssigned),
+		Activity:    work(log),
+		Deliver:     native.Deliver,
+	}
 	registry := tools.New()
+	netService := network.New(db, ms, jobs)
+	if err := tools.RegisterNetwork(registry, netService); err != nil {
+		return err
+	}
+	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
+	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
+		return err
+	}
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
@@ -98,10 +124,14 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Personal(personal, log),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
+		handlers.MachineLifecycle(db, ms),
 		handlers.Boat(ms),
 		handlers.MachineTerminals(ms),
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
+		handlers.Projects(db, log, ac, ms, group),
+		handlers.Messages(db, log, engine, mail),
+		handlers.Transcript(db, engine),
 	)
 	if err != nil {
 		return err
@@ -131,7 +161,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve}); err != nil {
+	if err := links.Start(ctx, hosts.Endpoints{Tools: registry.Serve, Network: netService.Serve}); err != nil {
 		// A stop can race with the initial registry read after the sockets
 		// have been created, before the service starts accepting requests.
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
@@ -140,11 +170,29 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	defer links.Close()
+	// Deployments place verified Host releases next to the Core binary.
+	releases := c.HostReleases
+	if releases == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		releases = filepath.Join(filepath.Dir(exe), "hosts")
+	}
+	deploy := &hosts.Deployer{Core: links, Dir: releases}
+	if err := ms.Start(ctx, machines.Handlers{Commands: jobs, Installer: machines.Deployment{Deployer: deploy}}); err != nil {
+		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+			return nil
+		}
+		return err
+	}
+	defer ms.Close()
 	git.Run()
 	slog.Info("Core is ready", "version", version(), "state", c.State)
 	fault.Point("app/ready")
 	workers := []func() error{
-		func() error { return jobs.Run(ctx, commands.Handlers{}) },
+		func() error { return jobs.Run(ctx, callbacks) },
+		func() error { return engine.Run(ctx, native) },
 		func() error { return server.Serve(ctx, client, operator) },
 	}
 	if inbound != nil {
@@ -207,4 +255,24 @@ func version() string {
 		}
 	}
 	return revision + dirty
+}
+
+// A command can outlive a turn. Keep a separate source until the command
+// ends, even for an archived member. An automation must not react to its
+// own work transitions.
+func work(log *events.Log) func(*store.Tx, commands.Status) error {
+	return func(tx *store.Tx, st commands.Status) error {
+		who, err := team.Find(tx, st.Agent)
+		if errors.Is(err, problem.NotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		prefix := "command:"
+		if st.Kind == commands.Automation {
+			prefix = "automation:"
+		}
+		return log.SetWork(tx, who.Project, who.Member, prefix+string(st.ID), !st.Done())
+	}
 }

@@ -133,7 +133,7 @@ func interruptRecovery(t *testing.T, p Provider, r adapter.Request, home, mode, 
 
 // publicationCrashes stops the process on both sides of each rename that a turn
 // makes: its marker before the prompt is sent, and its commit.
-func publicationCrashes(t *testing.T, req adapter.Request, endpoint func(*testing.T, bool) (string, func() int32), open func(*testing.T, string, string) Provider, kill func(*testing.T, context.Context, string, string, string)) {
+func publicationCrashes(t *testing.T, req adapter.Request, endpoint func(*testing.T, bool) (string, func() int32), open func(*testing.T, string, string) Provider, kill func(*testing.T, context.Context, string, string, string), canAdopt bool) {
 	for _, stage := range []string{"marker-before", "marker-after", "commit-before", "commit-after"} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := t.Context()
@@ -165,7 +165,7 @@ func publicationCrashes(t *testing.T, req adapter.Request, endpoint func(*testin
 					t.Fatal("lost an interrupted turn", s)
 				}
 				report, err := p.InspectRecovery(ctx, r.SessionID)
-				if err != nil || !report.CanRollback || report.CanAdopt != (stage == "commit-before") {
+				if err != nil || !report.CanRollback || report.CanAdopt != (canAdopt && stage == "commit-before") {
 					t.Fatal("wrong evidence", report, err)
 				}
 				if err := p.Rollback(ctx, r.SessionID); err != nil {
