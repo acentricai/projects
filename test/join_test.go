@@ -20,7 +20,7 @@ import (
 // once in TestMain. No mutable state, sockets or working files are shared.
 type lab struct {
 	dir, address string
-	core         *exec.Cmd
+	core, host   *exec.Cmd
 	operator     *http.Client
 }
 
@@ -92,7 +92,13 @@ func (l *lab) install(t *testing.T) api.HostRegistered {
 	daemon := exec.Command(binary, "run", "-state", state)
 	daemon.Env = []string{"SHELL=/bin/false"} // do not source the developer's startup files
 	check(t, daemon.Start())
-	t.Cleanup(func() { daemon.Process.Kill(); daemon.Wait() })
+	l.host = daemon
+	t.Cleanup(func() {
+		if daemon.ProcessState == nil {
+			daemon.Process.Kill()
+			daemon.Wait()
+		}
+	})
 	l.waitForHost(t)
 	return host
 }

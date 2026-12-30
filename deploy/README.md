@@ -7,9 +7,12 @@ installer adds curl with apt if missing.
 1. On GitHub, run the **release** workflow on `main` and download its artifact.
    Tags starting with `v` run it too. Or run `./deploy/build.sh` in a clean
    Linux checkout with the [development tools](../README.md#develop); the
-   output is in `dist/`. The build never deploys.
-2. Copy `projects.run` and `SHA256SUMS` from a trusted build to the server.
-   Check the transfer with `sha256sum -c SHA256SUMS`.
+   output is in `dist/`. Build on Linux x86-64 with glibc. The build never deploys.
+2. Copy `projects.run`, `SHA256SUMS` and the adjacent `providers/` directory
+   from a trusted build to the server. Check `sha256sum -c SHA256SUMS`.
+   **For upgrades with unchanged runtimes, omit `providers/`.** If a new
+   archive is needed, the installer names it before stopping any service. It
+   checks each supplied runtime against the digest embedded in `projects.run`.
 3. For HTTPS, point a DNS hostname and `*.preview.` under it at the server.
    Allow TCP 443 through without terminating TLS. For a private installation,
    omit the hostname and use `ssh -L 8788:127.0.0.1:8788 SERVER` to reach
@@ -37,6 +40,8 @@ The bundled Caddy uses TLS-ALPN on TCP 443, not HTTP on port 80. The
 and asks Gateway before issuing a preview certificate. With an existing
 HTTPS proxy, pass `--no-tls projects.example.com` instead: set up the same
 routes, preserving the public Host header. Keep 8787 and 8788 private.
+Core generates personal Machine links only with a configured HTTPS origin.
+A loopback-only installation intentionally cannot issue them.
 
 ## Without root (development only)
 
@@ -57,10 +62,23 @@ For upgrades use `bash projects.run --user`. Files including backups live in
 ~/.local/share/projects/current/gateway pair -state "$(systemd-path user-state-private)/projects-gateway"
 ```
 
+## Provider runtimes
+
+`deploy/providers.sh` reads Node's `.node-version` and the pins in
+`core/internal/provider/versions.go`. When changing a pin, also update the
+upstream download checksum and, for agy, the artifact suffix. Claude uses
+its production npm lockfile. No Node installation or npm access is needed on
+the server.
+
+The installer unpacks each runtime once in `runtimes/` beside `releases/`.
+Releases link to the matching content by digest. Backups preserve those links,
+not the runtime contents or Caddy certificate store. Keep the matching build
+artifacts including `providers/` for disaster recovery.
+
 ## Recovery and backups
 
 An upgrade stops Core and Gateway briefly. It backs up both private state
-directories and the whole previous release, including Host files (not the Caddy certificate store), before
+directories and the previous release, including Host files, before
 switching `/opt/projects/current`. A failed startup switches the programs
 and systemd units back and checks them again. `/opt/projects/accepted` tracks
 the last successful release. After a hard interruption run the installer
