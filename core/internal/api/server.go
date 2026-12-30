@@ -21,7 +21,7 @@ type Server struct{ client, operator http.Handler }
 
 // New checks that routes and handlers match each other.
 func New(groups ...Handlers) (*Server, error) {
-	return build(api.Routes, append(groups, notYet(planned))...)
+	return build(api.Routes, groups...)
 }
 
 func build(routes []api.Route, groups ...Handlers) (*Server, error) {
