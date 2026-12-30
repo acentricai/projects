@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -31,14 +32,23 @@ type attempt struct {
 	code   chan string
 }
 
-func (s *Service) Login(client string) *Login {
+// Login reads the challenge and change number before reading the account
+// list from this snapshot. No transition can fall between them, and a
+// successful login cannot disappear without the account being visible.
+func (s *Service) Login(tx *store.Tx, client string) (*Login, int64, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	head, err := s.log.Head(tx)
 	if t := s.attempts[client]; t != nil {
 		view := t.view
-		return &view
+		return &view, head, err
 	}
-	return nil
+	return nil, head, err
+}
+
+// The change stream is shared. Never put a client label or login ID on it.
+func (s *Service) touchLogin() {
+	_ = s.db.Write(s.life, func(tx *store.Tx) error { return s.log.Touch(tx, events.Account, "login") })
 }
 
 func (s *Service) StartLogin(ctx context.Context, client, kind string, k id.Account, flow provider.SignInFlow) error {
@@ -79,7 +89,9 @@ func (s *Service) StartLogin(ctx context.Context, client, kind string, k id.Acco
 	s.ops.Go(func() {
 		defer close(t.done)
 		defer cancel()
+		s.touchLogin()
 		err := s.signIn(life, t)
+		defer s.touchLogin()
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		if err == nil || errors.Is(life.Err(), context.Canceled) {
@@ -97,10 +109,13 @@ func (s *Service) StartLogin(ctx context.Context, client, kind string, k id.Acco
 		// The issuing client may have disappeared while its request was being handled.
 		time.AfterFunc(10*time.Minute, func() {
 			s.mu.Lock()
-			defer s.mu.Unlock()
-			if s.attempts[client] == t {
-				delete(s.attempts, client)
+			if s.attempts[client] != t {
+				s.mu.Unlock()
+				return
 			}
+			delete(s.attempts, client)
+			s.mu.Unlock()
+			s.touchLogin()
 		})
 	})
 	return nil
@@ -159,6 +174,7 @@ func (s *Service) challenge(ctx context.Context, a Account, t *attempt) (provide
 	s.mu.Lock()
 	t.view.URL, t.view.UserCode, t.view.ExpiresAt, t.view.Status = ch.URL, ch.UserCode, ch.ExpiresAt, "waiting"
 	s.mu.Unlock()
+	s.touchLogin()
 	for {
 		var input provider.SignInInput
 		if ch.Flow == provider.SignInCode {
@@ -176,6 +192,7 @@ func (s *Service) challenge(ctx context.Context, a Account, t *attempt) (provide
 		s.mu.Lock()
 		t.view.Status, t.view.Problem = "waiting", "invalid_code"
 		s.mu.Unlock()
+		s.touchLogin()
 	}
 }
 
@@ -185,34 +202,40 @@ func (s *Service) Submit(client, login, code string) error {
 		return problem.Invalid.Errorf("enter one authorization code")
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	t := s.attempts[client]
 	if t == nil || t.view.ID != login || t.view.Flow != provider.SignInCode || t.view.Status != "waiting" || !time.Now().Before(t.view.ExpiresAt) {
+		s.mu.Unlock()
 		return problem.Conflict.Errorf("this sign-in is not waiting for a code")
 	}
 	t.view.Status, t.view.Problem = "checking", ""
+	s.mu.Unlock()
+	s.touchLogin()
 	t.code <- code
 	return nil
 }
 
-func (s *Service) CancelLogin(client, login string) {
+func (s *Service) CancelLogin(client, login string) { s.cancelLogin(client, login, false) }
+
+func (s *Service) cancelLogin(client, login string, all bool) {
 	s.mu.Lock()
 	t := s.attempts[client]
-	if t == nil || t.view.ID != login {
+	if t == nil || !all && t.view.ID != login {
 		s.mu.Unlock()
 		return
 	}
 	t.cancel()
-	if t.view.Status == "failed" {
+	failed := t.view.Status == "failed"
+	if failed {
 		delete(s.attempts, client)
 	}
 	s.mu.Unlock()
 	<-t.done
+	if failed {
+		s.touchLogin()
+	}
 }
 
 func (s *Service) DropClient(_ context.Context, client string) error {
-	if v := s.Login(client); v != nil {
-		s.CancelLogin(client, v.ID)
-	}
+	s.cancelLogin(client, "", true)
 	return nil
 }

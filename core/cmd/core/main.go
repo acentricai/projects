@@ -19,6 +19,7 @@ func main() {
 	flag.StringVar(&c.Inbound, "inbound", "", "loopback IP:port for incoming Machine connections")
 	flag.StringVar(&c.MachineOrigin, "machine-origin", "", "trusted origin for personal Host installers and WebSocket callbacks")
 	flag.StringVar(&c.HostReleases, "host-releases", "", "directory of verified Host releases")
+	flag.StringVar(&c.Providers, "providers", "", "directory of bundled provider runtimes")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
