@@ -316,7 +316,9 @@ func TestOnlyBrowserRoutes(t *testing.T) {
 	s := testServer(t, origin, func(w http.ResponseWriter, r *http.Request) {
 		seen <- r
 		w.Header().Set("Set-Cookie", "core=1")
-		w.Header().Set("Cache-Control", "public")
+		if r.URL.RawQuery != "" {
+			w.Header().Set("Cache-Control", "immutable")
+		}
 		w.Header().Set("Content-Disposition", "attachment")
 		fmt.Fprint(w, r.URL)
 	})
@@ -354,7 +356,11 @@ func TestOnlyBrowserRoutes(t *testing.T) {
 		if w.Body.String() != path {
 			t.Errorf("Core received %q", w.Body)
 		}
-		if h := w.Header(); h.Get("Set-Cookie") != "" || len(h.Values("Cache-Control")) != 1 || h.Get("Cache-Control") != "no-store" ||
+		cache := "no-store"
+		if strings.Contains(path, "?") {
+			cache = "immutable"
+		}
+		if h := w.Header(); h.Get("Set-Cookie") != "" || len(h.Values("Cache-Control")) != 1 || h.Get("Cache-Control") != cache ||
 			h.Get("Content-Security-Policy") != dataPolicy || h.Get("Content-Disposition") != "attachment" {
 			t.Errorf("the browser received %v", h)
 		}

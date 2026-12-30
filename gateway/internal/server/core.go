@@ -55,13 +55,18 @@ func newCore(socket string) *core {
 			r.Out.Header = header
 		},
 		ModifyResponse: func(res *http.Response) error {
+			// Only Core knows what never changes, such as a picture with a version.
+			if res.Header.Get("Cache-Control") == "" {
+				res.Header.Set("Cache-Control", "no-store")
+			}
 			// Gateway decides about these.
-			for _, name := range []string{"Cache-Control", "Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options", "Set-Cookie"} {
+			for _, name := range []string{"Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options", "Set-Cookie"} {
 				res.Header.Del(name)
 			}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			w.Header().Set("Cache-Control", "no-store")
 			if errors.Is(context.Cause(r.Context()), devices.ErrSignedOut) {
 				failed(w, devices.ErrSignedOut)
 				return
@@ -81,6 +86,7 @@ func (c *core) pass(w http.ResponseWriter, r *http.Request, d devices.Device) {
 		fail(w, http.StatusBadRequest, api.CodeInvalid, "only WebSockets are supported")
 		return
 	}
+	w.Header().Del("Cache-Control") // The answer brings its own.
 	c.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, d.ID)))
 }
 
