@@ -3,10 +3,12 @@ package automations
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/team"
 )
 
@@ -81,7 +83,7 @@ func TestAutomationAtomicWake(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(entries) != 0 {
+		if slices.ContainsFunc(entries, func(e events.Event) bool { return e.Type == events.MessageSent }) {
 			t.Fatal("wake exposed as explicit message")
 		}
 		return nil

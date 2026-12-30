@@ -12,6 +12,7 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
@@ -42,7 +43,8 @@ func ownerMember(tx *store.Tx, r *http.Request) (team.Subject, error) {
 	return to.Subject, nil
 }
 
-func Messages(db *store.DB, log *events.Log, l *loop.Service, mail workflows.Mail) Handlers {
+func Messages(db *store.DB, log *events.Log, l *loop.Service, ms *machines.Service, mail workflows.Mail) Handlers {
+	v := views{l, ms}
 	return Handlers{
 		"POST " + memberPath + "/messages": func(w http.ResponseWriter, r *http.Request) {
 			var req api.SendMessage
@@ -70,7 +72,7 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, mail workflows.Mai
 					if err != nil {
 						return err
 					}
-					current, err = memberView(tx, l, who)
+					current, err = v.member(tx, who)
 					return err
 				}); err == nil {
 					failStale(w, current)
@@ -94,7 +96,7 @@ func Messages(db *store.DB, log *events.Log, l *loop.Service, mail workflows.Mai
 				if err != nil {
 					return err
 				}
-				page.Member, err = memberView(tx, l, who)
+				page.Member, err = v.member(tx, who)
 				if err != nil {
 					return err
 				}

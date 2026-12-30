@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
@@ -75,6 +76,17 @@ func Unread(tx *store.Tx, member id.Member) (number int64, err error) {
 		err = nil
 	}
 	return number, err
+}
+
+// LastAt returns the time of the newest message in the conversations of a member,
+// or zero. That includes the ones the owner does not see.
+func LastAt(tx *store.Tx, member id.Member) (time.Time, error) {
+	var at int64
+	err := tx.QueryRow(`SELECT at FROM messages WHERE member=? ORDER BY number DESC LIMIT 1`, member).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(at).UTC(), err
 }
 
 // MarkRead says that the owner has seen the messages up to one from the member.

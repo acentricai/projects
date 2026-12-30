@@ -35,7 +35,8 @@ CREATE TABLE members (
  machine TEXT NOT NULL UNIQUE,
  account TEXT NOT NULL,
  archived INTEGER NOT NULL DEFAULT 0,
- created INTEGER NOT NULL
+ created INTEGER NOT NULL,
+ updated INTEGER NOT NULL DEFAULT 0 -- With anything about it in this module, also a new subagent.
 ) STRICT;
 CREATE INDEX members_project ON members (project);
 CREATE UNIQUE INDEX members_manager ON members (project) WHERE role = 'manager';
