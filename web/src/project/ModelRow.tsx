@@ -11,6 +11,7 @@ export type ModelGrants = Record<string, ModelGrant>;
 
 type Props = {
   model: Model;
+  missing?: boolean;
   account: string;
   grants: ModelGrants;
   /** The settings that a model gets back when it is allowed again. */
@@ -21,7 +22,7 @@ type Props = {
 };
 
 /** Allows or forbids one model and its reasoning levels. */
-export function ModelRow({ model, account, grants, earlier = {}, controlsPage, save }: Props) {
+export function ModelRow({ model, missing, account, grants, earlier = {}, controlsPage, save }: Props) {
   const [expanded, setExpanded] = useState(false);
   const open = controlsPage ? controlsPage.id === model.id : expanded;
   const [detail, setDetail] = useState<Model>();
@@ -36,7 +37,7 @@ export function ModelRow({ model, account, grants, earlier = {}, controlsPage, s
   if (rule.disable_persistent) disabled.add("persistent");
   const allowed = levels.filter((level) => !disabled.has(level));
   const unknown = reasoning === null;
-  const options = levels.length > 0 || unknown;
+  const options = !missing && (levels.length > 0 || unknown);
 
   async function check() {
     setChecking(true);
@@ -50,18 +51,31 @@ export function ModelRow({ model, account, grants, earlier = {}, controlsPage, s
     }
   }
 
+  // Save the requested direction, not a blind toggle: a project edit may
+  // run again after an earlier edit is rejected or cancelled.
   function toggle() {
-    save(({ [id]: current, ...others }) => (current ? others : { ...others, [id]: earlier[id] ?? {} }));
+    save((current) => {
+      if (Object.hasOwn(current, id) !== enabled) return current;
+      if (!enabled) return { ...current, [id]: earlier[id] ?? {} };
+      const { [id]: removed, ...rest } = current;
+      return rest;
+    });
   }
 
   function toggleLevel(level: string) {
+    const turnOff = !disabled.has(level);
     save((grants) => {
       const current = grants[id];
       if (!current) return grants;
+      const off = (name: string) => name === "persistent"
+        ? !!current.disable_persistent
+        : !!current.disabled_reasoning?.includes(name);
+      if (off(level) === turnOff || (turnOff && levels.every((v) => v === level || off(v)))) return grants;
       if (level === "persistent")
-        return { ...grants, [id]: { ...current, disable_persistent: !current.disable_persistent } };
+        return { ...grants, [id]: { ...current, disable_persistent: turnOff } };
       const next = new Set(current.disabled_reasoning);
-      if (!next.delete(level)) next.add(level);
+      if (turnOff) next.add(level);
+      else next.delete(level);
       return { ...grants, [id]: { ...current, disabled_reasoning: [...next] } };
     });
   }
@@ -69,6 +83,7 @@ export function ModelRow({ model, account, grants, earlier = {}, controlsPage, s
   const title = (
     <span className="model-name grow">
       <span title={id}>{label}</span>
+      {missing && <span className="muted">Unavailable</span>}
     </span>
   );
   return (

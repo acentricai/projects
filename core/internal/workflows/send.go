@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -146,13 +147,17 @@ func (m Mail) move(tx *store.Tx, member id.Member, p move) error {
 	if err := m.Team.SetSelections(tx, member, p.before, p.next); err != nil {
 		return err
 	}
-	var changed []id.Agent
+	return m.Loop.ChoiceChanged(tx, p.changed())
+}
+
+// changed returns the agents that get another choice.
+func (p move) changed() (out []id.Agent) {
 	for i, x := range p.next {
 		if x.Choice != p.before[i].Choice {
-			changed = append(changed, x.Agent)
+			out = append(out, x.Agent)
 		}
 	}
-	return m.Loop.ChoiceChanged(tx, changed)
+	return out
 }
 
 // Choose returns the selections of a member and its subagents after the member
@@ -197,6 +202,58 @@ func unchecked(ctx context.Context, err error) error {
 	return problem.Unavailable.Errorf("the account cannot be used now, check that it is signed in")
 }
 
+// SendAgent sends a message of an agent with files from its Machine. From says who
+// that is, and fails if the agent may not send any more. Reading the files can take
+// long, so afterwards both sender and recipient must still be the same.
+func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject, error), d messages.Draft) (sent messages.Message, err error) {
+	var to team.Recipient
+	if len(d.Attachments) > 0 {
+		replay := false
+		if err := m.DB.Read(ctx, func(tx *store.Tx) (err error) {
+			if d.From, err = from(tx); err != nil {
+				return err
+			}
+			if sent, replay, err = messages.Replay(tx, d); err != nil || replay {
+				return err
+			}
+			to, err = team.Route(tx, d.From, d.To)
+			return err
+		}); err != nil || replay {
+			return sent, err
+		}
+		d.Files = m.Messages.Capture(ctx, d)
+		defer func() {
+			// No reason to doubt a message that was sent. They expire anyway.
+			if err := m.Messages.Discard(ctx, d.Files); err != nil {
+				slog.Warn("unused attachments could not be removed", "error", err)
+			}
+		}()
+	}
+	err = m.DB.Write(ctx, func(tx *store.Tx) error {
+		who, err := from(tx)
+		if err != nil {
+			return err
+		}
+		if len(d.Attachments) > 0 {
+			if who.Agent != d.From.Agent || who.Machine != d.From.Machine {
+				return problem.Denied.Errorf("the sender has changed")
+			}
+			// A name can belong to another subagent by now.
+			now, err := team.Route(tx, who, d.To)
+			if err != nil {
+				return err
+			}
+			if now.Agent != to.Agent || now.Delivery != to.Delivery {
+				return problem.Conflict.Errorf("the recipient has changed")
+			}
+		}
+		d.From = who
+		sent, err = m.Deliver(tx, d)
+		return err
+	})
+	return sent, err
+}
+
 // Deliver appends a message in tx. A direct message to an archived member reopens
 // it, but nothing reopens a subagent.
 func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) {
@@ -216,8 +273,12 @@ func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) 
 	return m.Messages.Append(tx, d)
 }
 
-// Reopen continues an archived member. Its archived subagents stay archived.
+// Reopen continues an archived member, or one subagent. A subagent that was archived
+// by itself stays archived when its member is reopened.
 func (m Mail) Reopen(tx *store.Tx, who team.Subject) error {
+	if who.Role == team.Subagent {
+		return m.Team.SetArchived(tx, who.Agent, false)
+	}
 	if !who.Archived || who.Role != team.Member {
 		return nil
 	}

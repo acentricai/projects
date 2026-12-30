@@ -65,16 +65,21 @@ test("fits before open, waits for ready, restores focus and preserves shells", a
   await p.locator(".xterm-helper-textarea").focus();
   await p.keyboard.type("too soon");
   await p.setViewportSize({ ...desktop, height: 560 });
-  await t.waitFor(async () => assert.ok(await p.locator(".xterm-rows > div").count() < first.open!.rows));
+  // A viewport change returns before the browser delivers ResizeObserver.
+  // Wait on a rendered frame rather than the test runner's one-second poll.
+  await p.waitForFunction(rows => {
+    const count = document.querySelectorAll(".xterm-rows > div").length;
+    return count > 0 && count < rows;
+  }, first.open!.rows);
   assert.equal(first.sizes.length, 0);
   first.ready("one");
   await focused();
-  await t.waitFor(() => assert.ok(first.sizes.at(-1)!.rows < first.open!.rows));
+  await t.waitFor(() => assert.ok(first.sizes.at(-1)!.rows < first.open!.rows), { timeout: 10_000 });
   assert.equal(first.sizes[0].type, "resize");
   assert.equal(first.input, "");
   const short = first.sizes.at(-1)!.rows;
   await p.setViewportSize(desktop);
-  await t.waitFor(() => assert.ok(first.sizes.at(-1)!.rows > short));
+  await t.waitFor(() => assert.ok(first.sizes.at(-1)!.rows > short), { timeout: 10_000 });
   await p.keyboard.type("echo ok");
   await p.keyboard.press("Enter");
   await t.waitFor(() => assert.equal(first.input, "echo ok\r"));

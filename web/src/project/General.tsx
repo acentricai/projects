@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Copy } from "lucide-react";
 import { call, explain } from "../api/client.ts";
@@ -7,6 +7,7 @@ import { useLiveStore } from "../api/useLive.ts";
 import { replaceRoute } from "../app/route.ts";
 import { rememberProject } from "../app/selection.ts";
 import { projectList } from "../data/projects.ts";
+import { useEdits } from "../data/use-edits.ts";
 import { Avatar, AvatarPicker, Button, Input, NameField, SettingRow, useToast } from "../ui/index.ts";
 import { TimezonePicker } from "./TimezonePicker.tsx";
 import "./general.css";
@@ -22,7 +23,7 @@ function ProjectID({ id }: { id: string }) {
     }
   }
   return (
-    <div className="project-id flex">
+    <div className="setting-code flex">
       <code>{id}</code>
       <Button
         kind="ghost"
@@ -38,8 +39,8 @@ function ProjectID({ id }: { id: string }) {
 
 type GeneralProps = { project: Project; last: boolean };
 
-function DeleteProject({ project, last, pending }: GeneralProps & {
-  pending: React.RefObject<Promise<void>>;
+function DeleteProject({ project, last, settled }: GeneralProps & {
+  settled: () => Promise<void>;
 }) {
   const live = useLiveStore();
   const [open, setOpen] = useState(false);
@@ -53,7 +54,7 @@ function DeleteProject({ project, last, pending }: GeneralProps & {
     setBusy(true);
     setProblem("");
     try {
-      await pending.current;
+      await settled();
       await call("DELETE /v1/projects/{project}", { params: { project: project.id }, body: { name } });
       // Chat also watches this list to drop its drafts.
       live.edit(projectList, (list) => list?.filter((p) => p.id !== project.id));
@@ -77,7 +78,7 @@ function DeleteProject({ project, last, pending }: GeneralProps & {
       }}
     >
       <Dialog.Trigger asChild>
-        <Button className="delete-project">Delete project</Button>
+        <Button className="danger-button">Delete project</Button>
       </Dialog.Trigger>
       <Dialog.Portal>
         <Dialog.Overlay className="ade-scrim">
@@ -134,32 +135,13 @@ function DeleteProject({ project, last, pending }: GeneralProps & {
 export function General(props: GeneralProps) {
   const { project } = props;
   const live = useLiveStore();
-  const notify = useToast();
-  // Blurring a name can save just before an avatar or timezone click. Only
-  // advance beyond what the person saw for our own acknowledged changes.
-  const revision = useRef(project.revision);
-  const pending = useRef(Promise.resolve());
-  async function edit(fields: Omit<EditProject, "revision">) {
-    const next = await call("PATCH /v1/projects/{project}", {
-      params: { project: project.id },
-      body: { ...fields, revision: Math.max(project.revision, revision.current) },
-    });
-    revision.current = next.revision;
+  const { save, settled } = useEdits(project, (next) => {
     live.edit(projectList, (list) => list?.map((p) => p.id === next.id && p.revision <= next.revision ? next : p));
-    return next;
-  }
-  function save(confirmation: string, change: () => Promise<unknown>) {
-    pending.current = pending.current.then(async () => {
-      notify(null);
-      try {
-        await change();
-        notify(confirmation);
-      } catch (e) {
-        live.refresh(projectList);
-        notify(explain(e), true);
-      }
-    });
-  }
+  });
+  const edit = (message: string, change: Omit<EditProject, "revision">) =>
+    save(message, ({ revision }) => call("PATCH /v1/projects/{project}", {
+      params: { project: project.id }, body: { revision, ...change },
+    }));
   return (
     <div className="settings-page">
       <h1>Project settings</h1>
@@ -173,8 +155,7 @@ export function General(props: GeneralProps) {
             <AvatarPicker
               avatar={project.avatar}
               label="Project"
-              save={save}
-              update={async (avatar) => (await edit({ avatar })).avatar}
+              save={(avatar) => edit("Project avatar updated", { avatar })}
             >
               <Avatar {...project.avatar} />
             </AvatarPicker>
@@ -184,11 +165,7 @@ export function General(props: GeneralProps) {
               id="project-name"
               name={project.name}
               missing="Enter a project name."
-              onSave={(name) =>
-                save("Project name updated", () =>
-                  edit({ name }),
-                )
-              }
+              onSave={(name) => edit("Project name updated", { name })}
             />
           </SettingRow>
           <SettingRow
@@ -201,10 +178,7 @@ export function General(props: GeneralProps) {
             <TimezonePicker
               value={project.timezone}
               onChange={(timezone) => {
-                if (timezone !== project.timezone)
-                  save("Timezone updated", () =>
-                    edit({ timezone }),
-                  );
+                if (timezone !== project.timezone) edit("Timezone updated", { timezone });
               }}
             />
           </SettingRow>
@@ -217,7 +191,7 @@ export function General(props: GeneralProps) {
             name="Delete project"
             description="Permanently deletes this project and its conversations. This can’t be undone."
           >
-            <DeleteProject {...props} pending={pending} />
+            <DeleteProject {...props} settled={settled} />
           </SettingRow>
         </div>
       </section>

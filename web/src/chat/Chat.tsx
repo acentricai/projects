@@ -12,7 +12,7 @@ import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
 import type { Mailbox, Thread } from "./history.ts";
 import { MachineNotice } from "./MachineNotice.tsx";
-import { machineOf, memberList } from "./members.ts";
+import { memberList } from "./members.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { allows, sameChoice, useModels } from "./models.ts";
 import type { ChatRoute } from "./Sidebar.tsx";
@@ -91,7 +91,7 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
   const choice = draft.choice ?? saved;
   const selected = models.entries.find(({ account, model }) => account.id === choice?.account && model.id === choice.model);
 
-  const machine = member && machineOf(member);
+  const machine = member?.machine;
   const offline = !!error;
   const status = member?.stop && stopText(member, member.stop);
   const disabled = sending || resuming || offline || (!isNew && !member);

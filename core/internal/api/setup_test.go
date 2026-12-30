@@ -121,7 +121,7 @@ func TestFirstProjectTwice(t *testing.T) {
 				if !same {
 					m = free[i]
 				}
-				body, err := json.Marshal(api.CreateProject{Name: "First", Machine: m, Manager: api.Choice{Account: account.ID, Model: scripted.Model},
+				body, err := json.Marshal(api.CreateProject{Name: "First", Machine: m, Manager: api.Choice{Account: account.ID, Model: scripted.Model, Reasoning: "high"},
 					Grants: api.Grants{account.ID: {scripted.Model: {}}}})
 				check(t, err)
 				req, err := http.NewRequestWithContext(t.Context(), "POST", "http://core/v1/projects", bytes.NewReader(body))

@@ -103,12 +103,13 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	engine.IsBoat = ms.IsBoat
-	mail, err := messages.Open(ctx, db, log, engine, c.State)
+	mail, err := messages.Open(ctx, db, log, engine, ms, c.State)
 	if err != nil {
 		return err
 	}
 	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Loop: engine, Messages: mail,
 		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
+	members := workflows.Members{Mail: post, Machines: ms}
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post}
 	callbacks := commands.Handlers{
 		// Setup already belongs to a project, even before a member can use it.
@@ -150,6 +151,9 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := tools.RegisterTemplates(registry, callers); err != nil {
 		return err
 	}
+	if err := tools.RegisterMembers(registry, tools.Members{Callers: callers, Work: members}); err != nil {
+		return err
+	}
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
@@ -162,6 +166,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.MachineLifecycle(db, ms),
+		handlers.MachineRestart(db, ms),
 		handlers.Boat(ms),
 		handlers.Templates(db, log, ms),
 		handlers.MachineTerminals(ms),
@@ -171,7 +176,8 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Owner(db, group),
 		handlers.Setup(db, ac, ms),
 		handlers.Resources(catalog),
-		handlers.Messages(db, log, engine, post),
+		handlers.Members(members),
+		handlers.Messages(db, log, engine, ms, post),
 		handlers.Attachments(mail),
 		handlers.Transcript(db, engine),
 	)
@@ -224,7 +230,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
 	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	if err := ms.Start(ctx, machines.Handlers{
-		Commands: jobs, Installer: machines.Deployment{Deployer: deploy},
+		Commands: jobs, Interrupt: jobs.InterruptMachine, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,
 		Setup: provision.Setup, Prepare: provision.Prepare,
 		Templates: templateHandlers(git, engine),

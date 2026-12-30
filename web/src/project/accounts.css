@@ -1,0 +1,9 @@
+.model-page .account-retry {
+  padding: 0 20px 14px;
+  text-align: right;
+}
+@container (width < 470px) {
+  .model-page h1 {
+    font-size: 24px;
+  }
+}
