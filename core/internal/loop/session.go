@@ -56,6 +56,7 @@ type plan struct {
 	turn    turn
 	batch   batch
 	session provider.Session
+	handoff *provider.Handoff // What the session does not know yet, if the conversation moves there.
 }
 
 // prepare combines the waiting inputs and opens the conversation they belong to.
@@ -86,12 +87,12 @@ func (s *Service) prepare(ctx context.Context, a admission, p accounts.Sessions)
 	want := provider.SessionConfig{Instructions: a.instructions, Tools: s.tools.Definitions(a.Subject)}
 	if account == choice.Account && model == choice.Model {
 		out.session, err = reopen(ctx, p, out.turn.session, last, want)
-		if err == nil || !errors.Is(err, errHandoff) {
+		if err == nil || !errors.Is(err, errTools) {
 			return out, err
 		}
 	}
 	if last != "" {
-		return out, errHandoff
+		return out, s.transfer(ctx, a, p, want, &out)
 	}
 	out.turn.session = "session-" + rand.Text()
 	want.ID = out.turn.session
@@ -123,7 +124,7 @@ func reopen(ctx context.Context, p accounts.Sessions, session, last string, want
 		return nil, ErrUnsettled
 	}
 	if (len(have.Tools) != 0 || len(want.Tools) != 0) && !reflect.DeepEqual(have.Tools, want.Tools) {
-		return nil, errHandoff
+		return nil, errTools
 	}
 	if have.Instructions != want.Instructions {
 		if err := s.UpdateInstructions(ctx, want.Instructions); err != nil {

@@ -26,8 +26,9 @@ type script []struct {
 	Steps []struct {
 		Calls   []provider.ToolCall `json:"calls"`
 		Say     string              `json:"say"`
-		Steer   bool                `json:"steer"` // Wait for input and acknowledge it.
-		Wait    bool                `json:"wait"`  // Hold the turn open until cancelled.
+		Steer   bool                `json:"steer"`   // Wait for input and acknowledge it.
+		Compact bool                `json:"compact"` // Summarize what came before.
+		Wait    bool                `json:"wait"`    // Hold the turn open until cancelled.
 		Finish  string              `json:"finish"`
 		Arm     string              `json:"arm"`     // Arm a crash only after earlier steps (e.g. store writes).
 		Missing bool                `json:"missing"` // No native history and no safe rollback.
@@ -49,7 +50,7 @@ func readScript(path string) (script, error) {
 		ids := map[string]bool{}
 		for _, step := range scene.Steps {
 			n := 0
-			for _, set := range []bool{len(step.Calls) > 0, step.Say != "", step.Steer, step.Wait, step.Finish != "", step.Lost != "", step.Missing, step.Arm != ""} {
+			for _, set := range []bool{len(step.Calls) > 0, step.Say != "", step.Steer, step.Compact, step.Wait, step.Finish != "", step.Lost != "", step.Missing, step.Arm != ""} {
 				if set {
 					n++
 				}
@@ -86,6 +87,8 @@ func (s script) play(t *scripted.Turn) {
 				case <-t.Done():
 					return
 				}
+			case step.Compact:
+				t.Compact(provider.CompactionCompleted)
 			case step.Wait:
 				<-t.Done()
 				return

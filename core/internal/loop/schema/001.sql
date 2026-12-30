@@ -84,3 +84,17 @@ CREATE TABLE repairs (
  due INTEGER NOT NULL DEFAULT 0,
  attempts INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+
+-- The last event before the provider summarized the conversation. It counts only if
+-- its turn commits.
+CREATE TABLE boundaries (
+ position INTEGER PRIMARY KEY REFERENCES transcript (position) ON DELETE CASCADE
+) STRICT;
+
+-- The file with the conversation on the Machine of an agent. It is due while it is
+-- not written up to the position that somebody asked for.
+CREATE TABLE archives (
+ agent TEXT PRIMARY KEY REFERENCES agents (id) ON DELETE CASCADE,
+ through INTEGER NOT NULL,
+ written INTEGER NOT NULL DEFAULT 0
+) STRICT;

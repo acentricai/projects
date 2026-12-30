@@ -27,7 +27,7 @@ const (
 	AuthenticationRequired Problem = "authentication_required"
 	ModelUnavailable       Problem = "model_unavailable"
 	ProviderUnavailable    Problem = "provider_unavailable"
-	HandoffUnsupported     Problem = "handoff_unsupported"
+	ArchiveUnavailable     Problem = "archive_unavailable" // The history cannot be saved for another session.
 	LimitReached           Problem = "limit_reached"
 	ImagesUnavailable      Problem = "images_unavailable" // The stored images are not the ones that arrived.
 )
@@ -42,8 +42,8 @@ func problemOf(err error) Problem {
 		return ModelUnavailable
 	case errors.Is(err, errImages):
 		return ImagesUnavailable
-	case errors.Is(err, errHandoff):
-		return HandoffUnsupported
+	case errors.Is(err, errArchive):
+		return ArchiveUnavailable
 	case errors.Is(err, ErrUnsettled), errors.Is(err, provider.ErrSessionLost):
 		return ReconciliationRequired
 	}

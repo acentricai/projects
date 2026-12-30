@@ -141,6 +141,11 @@ test("phone: refuses unsafe input and loads the requested path only after a succ
   const path = "//other.example/path%2Fname?x=3#part";
   await visit(page, "8080" + path);
   await page.getByText(/^Previews are unavailable/).waitFor();
+  await intercept(page, "POST", "**" + manager + "/previews", (route) => route.fulfill({
+    status: 429, json: { code: "busy", message: "The project is still being set up. Try again shortly." },
+  }));
+  await button(page, "Try again").click();
+  await page.getByText("The project is still being set up. Try again shortly.").waitFor();
   assert.deepEqual(tickets, []);
   for (let i = 1; i <= 3; i++) {
     await button(page, "Try again").click();
@@ -155,6 +160,6 @@ test("phone: refuses unsafe input and loads the requested path only after a succ
   await iframe.contentFrame().getByText("Preview").waitFor();
   assert.equal(await iframe.getAttribute("src"), origin + path);
   assert.deepEqual(tickets, ["ticket-1", "ticket-2", "ticket-3", "ticket-4"]);
-  assert.deepEqual(ports, Array(5).fill({ port: 8080 }));
+  assert.deepEqual(ports, Array(6).fill({ port: 8080 }));
   await shot(page, "pane-preview-phone");
 });

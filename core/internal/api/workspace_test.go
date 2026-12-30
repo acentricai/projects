@@ -344,7 +344,7 @@ func TestTerminal(t *testing.T) {
 	d.call("DELETE", d.path("terminals/t1"), "", "204") // Gone already.
 	d.shell(d.client, path, `{"id":"t1","cols":20,"rows":10}`).ends(api.TerminalGone)
 	d.assign("", problem.Busy.Errorf("starting"))
-	d.shell(d.client, path, `{"cols":20,"rows":10}`).ends(api.TerminalUnavailable)
+	d.shell(d.client, path, `{"cols":20,"rows":10}`).ends(api.TerminalBusy)
 	d.removable(d.id[0])
 }
 
@@ -577,6 +577,46 @@ func TestPreviewTime(t *testing.T) {
 				t.Error(took, w.Code, w.Body)
 			}
 		})
+	}
+}
+
+// Whoever opens something on a Machine that cannot be used learns why.
+func TestMachineNotReady(t *testing.T) {
+	d := newDesk(t)
+	for _, c := range []struct{ state, problem, issue, code, text string }{
+		{"reserved", "", "", "busy", "still being set up"},
+		{"provisioning", "", "", "busy", "still being set up"},
+		{"setting_up", "", "", "busy", "still being set up"},
+		{"provisioning", "boat", "", "offline", "could not be set up."},
+		{"setting_up", "setup", "", "offline", "setup script failed"},
+		{"restarting", "", "", "busy", "is restarting. Try again"},
+		{"restarting", "", "restart_retry", "busy", "is restarting. Waiting for Boat"},
+	} {
+		check(t, d.db.Write(t.Context(), func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE machines SET state=?, problem=?, restart_issue=? WHERE id=?`, c.state, c.problem, c.issue, d.id[0])
+			return err
+		}))
+		for _, answer := range [][]byte{
+			d.call("GET", d.path("ports"), "", c.code),
+			d.call("GET", d.path("terminals"), "", c.code),
+			d.call("POST", d.path("previews"), `{"port":3000}`, c.code),
+		} {
+			if !strings.Contains(string(answer), c.text) {
+				t.Errorf("%v: %s", c, answer)
+			}
+		}
+		end := api.TerminalUnavailable
+		if c.code == "busy" {
+			end = api.TerminalBusy
+		}
+		d.shell(d.client, d.path("terminal"), `{"cols":80,"rows":24}`).ends(end)
+	}
+
+	// Set up, but it does not answer. That is not for want of a program on a port.
+	for _, err := range []error{problem.Unavailable.Errorf("Machine is not answering."), context.DeadlineExceeded, link.ErrUnavailable} {
+		if got := describe((&workspace{db: d.db, machines: d.service}).why(t.Context(), d.id[1], err)); got.Code != api.CodeOffline || got.Message == "" {
+			t.Error(err, got)
+		}
 	}
 }
 

@@ -104,7 +104,7 @@ func TestOwner(t *testing.T) {
 
 	for _, bad := range []string{`"name":""`, `"name":"  "`, `"name":"a\nb"`, `"name":"` + strings.Repeat("ä", 101) + `"`, `"name":"\u200b"`, `"name":"A\u202eB"`, `"timezone":"Europe` + strings.Repeat("/", 100) + `Berlin"`,
 		`"timezone":"Mars/Base"`,
-		`"timezone":"Local"`, `"timezone":"../UTC"`, `"avatar":{"gradient":1}`, `"name":"Changed","timezone":"Mars/Base"`} {
+		`"timezone":"Local"`, `"timezone":"../UTC"`, `"avatar":{"gradient":6}`, `"name":"Changed","timezone":"Mars/Base"`} {
 		var e api.Error
 		if s := call("PATCH", "/v1/owner", `{"revision":2,`+bad+`}`, &e); s != 400 || e.Code != api.CodeInvalid {
 			t.Error(bad, s, e)
