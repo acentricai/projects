@@ -57,12 +57,12 @@ type Service struct {
 	mu     sync.Mutex
 	closed bool
 	live   map[id.Account]*instance
-	held   map[key]int // Sessions that a lease has open.
+	held   map[key]*hold // Sessions that a lease has open.
 }
 
 // New starts nothing. The first borrower of an account opens its runtime.
 func New(db *store.DB, log *events.Log, providers map[string]Factory) *Service {
-	s := &Service{db: db, log: log, providers: providers, live: map[id.Account]*instance{}, held: map[key]int{}}
+	s := &Service{db: db, log: log, providers: providers, live: map[id.Account]*instance{}, held: map[key]*hold{}}
 	s.life, s.stop = context.WithCancel(context.Background())
 	s.close = sync.OnceFunc(s.shut)
 	return s

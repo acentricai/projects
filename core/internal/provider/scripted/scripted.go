@@ -246,7 +246,8 @@ func (s *session) Adopt(_ context.Context, a provider.Adoption) (provider.Result
 	case a.RunID != s.report.RunID || a.EvidenceID != s.report.EvidenceID:
 		return provider.Result{}, provider.ErrRecoveryChanged
 	}
-	s.status.LastCommitted = &provider.RunCheckpoint{RunID: a.RunID, FinalSequence: a.FinalSequence, Adopted: true, Steers: s.report.Steers, CompletedAt: time.Now()}
+	run := s.status.Interrupted
+	s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: run.ConfigRevision, Settings: run.Settings, RunID: a.RunID, FinalSequence: a.FinalSequence, Adopted: true, Steers: s.report.Steers, CompletedAt: time.Now()}
 	s.settle()
 	return provider.Result{RunID: a.RunID, FinalSequence: a.FinalSequence}, nil
 }

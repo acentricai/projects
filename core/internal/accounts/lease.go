@@ -81,6 +81,15 @@ func (s *Service) WithRecovery(ctx context.Context, account id.Account, session 
 	})
 }
 
+// hold is a session that at least one lease has open. The first one to open it
+// reconciles its usage. Others wait for that, since a turn that they begin would
+// not be in the status that the first one has read.
+type hold struct {
+	refs    int           // Service.mu protects it.
+	gate    chan struct{} // Has room for the one lease that is opening the session.
+	settled bool          // Only the lease in the gate uses it.
+}
+
 type lease struct {
 	s      *Service
 	p      provider.Provider
@@ -89,20 +98,37 @@ type lease struct {
 	keys   []key // Service.mu protects it.
 }
 
-// hold marks a session as open and reports whether no other lease has it open.
-func (l *lease) hold(k key) (first bool) {
+// hold marks a session as open until the lease ends.
+func (l *lease) hold(k key) *hold {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
-	l.s.held[k]++
+	h := l.s.held[k]
+	if h == nil {
+		h = &hold{gate: make(chan struct{}, 1)}
+		l.s.held[k] = h
+	}
+	h.refs++
 	l.keys = append(l.keys, k)
-	return l.s.held[k] == 1
+	return h
 }
+
+// enter waits until no other lease is opening the session.
+func (h *hold) enter(ctx context.Context) error {
+	select {
+	case h.gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *hold) leave() { <-h.gate }
 
 func (l *lease) end() {
 	l.s.mu.Lock()
 	defer l.s.mu.Unlock()
 	for _, k := range l.keys {
-		if l.s.held[k]--; l.s.held[k] == 0 {
+		if l.s.held[k].refs--; l.s.held[k].refs == 0 {
 			delete(l.s.held, k)
 		}
 	}
@@ -115,13 +141,23 @@ func (l *lease) Create(ctx context.Context, c provider.SessionConfig) (provider.
 		return nil, ErrDenied
 	}
 	c.Model, c.Settings = l.choice.Model, l.choice.settings()
-	l.hold(key{l.choice.Account, c.ID})
-	return l.p.CreateSession(ctx, c)
+	h := l.hold(key{l.choice.Account, c.ID})
+	if err := h.enter(ctx); err != nil {
+		return nil, err
+	}
+	defer h.leave()
+	session, err := l.p.CreateSession(ctx, c)
+	h.settled = h.settled || err == nil // A new session has no earlier turn.
+	return session, err
 }
 
 func (l *lease) Open(ctx context.Context, id string) (provider.Session, error) {
 	k := key{l.choice.Account, id}
-	first := l.hold(k)
+	h := l.hold(k)
+	if err := h.enter(ctx); err != nil {
+		return nil, err
+	}
+	defer h.leave()
 	session, err := l.p.OpenSession(ctx, id)
 	if err != nil {
 		return nil, err
@@ -141,14 +177,15 @@ func (l *lease) Open(ctx context.Context, id string) (provider.Session, error) {
 		return nil, err
 	}
 	err = l.s.db.Write(ctx, func(tx *store.Tx) error {
-		if err := checkOwner(tx, k, l.owner, l.choice.Model); err != nil || !first {
+		if err := checkOwner(tx, k, l.owner, l.choice.Model); err != nil || h.settled {
 			return err
 		}
-		return settleUsage(tx, k, status)
+		return settleUsage(tx, k, l.choice.Model, status)
 	})
 	if err != nil {
 		return nil, err
 	}
+	h.settled = true
 	if want := l.choice.settings(); status.State == provider.SessionIdle && c.Settings != want {
 		patch := provider.SettingsPatch{Reasoning: want.Reasoning, Persistent: &want.Persistent}
 		if !want.Persistent && want.Reasoning == "" {

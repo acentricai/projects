@@ -8,9 +8,21 @@ CREATE TABLE accounts (
  created_at INTEGER NOT NULL
 ) STRICT;
 
+-- Who a session works for, from its first turn on. The row stays when that turn is
+-- rolled back, because the provider still has the session.
+CREATE TABLE sessions (
+ account TEXT NOT NULL,
+ session TEXT NOT NULL,
+ project TEXT NOT NULL,
+ member TEXT NOT NULL,
+ agent TEXT NOT NULL,
+ model TEXT NOT NULL,
+ PRIMARY KEY (account, session)
+) STRICT;
+
 -- One row per turn. It is written with the first record of the turn and has no
 -- completed_at until the turn is settled. A turn that is rolled back leaves no
--- row. Rows stay when the account, the member or its access is gone. A counter
+-- row here. Rows stay when the account, the member or its access is gone. A counter
 -- that the provider did not report is NULL, which is not zero.
 CREATE TABLE usage (
  account TEXT NOT NULL,

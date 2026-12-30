@@ -54,11 +54,15 @@ func BeginUsage(tx *store.Tx, o Owner, op Operation) error {
 	if op.Choice.Account == "" || op.Choice.Model == "" || strings.TrimSpace(op.Session) == "" || op.Run == "" {
 		return errOperation
 	}
-	if err := checkOwner(tx, op.key(), o, op.Choice.Model); err != nil {
-		return err
-	}
 	a, err := Get(tx, op.Choice.Account)
 	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO sessions(account, session, project, member, agent, model) VALUES(?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		a.ID, op.Session, o.Project, o.Member, o.Agent, op.Choice.Model); err != nil {
+		return err
+	}
+	if err := checkOwner(tx, op.key(), o, op.Choice.Model); err != nil {
 		return err
 	}
 	r, err := tx.Exec(`INSERT INTO usage(account, session, run, project, member, agent, provider, model, reasoning)
@@ -85,12 +89,9 @@ VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
 // FinishUsage records the usage of a committed or adopted turn. Call it in the
 // transaction that settles the turn, with the usage of the result or of the
 // checkpoint. Nil means that the provider reported none. Repeating it with the
-// same numbers does nothing.
+// same numbers does nothing. The model and reasoning must be those that the turn
+// began with.
 func FinishUsage(tx *store.Tx, op Operation, u *provider.Usage) error {
-	return finish(tx, op.key(), op.Run, u)
-}
-
-func finish(tx *store.Tx, k key, run id.Run, u *provider.Usage) error {
 	if u == nil {
 		u = &provider.Usage{}
 	}
@@ -100,8 +101,9 @@ func finish(tx *store.Tx, k key, run id.Run, u *provider.Usage) error {
 		}
 	}
 	r, err := tx.Exec(`UPDATE usage SET completed_at=?, input_tokens=?, cached_input_tokens=?, cache_write_tokens=?, output_tokens=?
-WHERE account=? AND session=? AND run=? AND completed_at IS NULL`,
-		time.Now().UnixMilli(), u.InputTokens, u.CachedInputTokens, u.CacheWriteTokens, u.OutputTokens, k.account, k.session, run)
+WHERE account=? AND session=? AND run=? AND model=? AND reasoning=? AND completed_at IS NULL`,
+		time.Now().UnixMilli(), u.InputTokens, u.CachedInputTokens, u.CacheWriteTokens, u.OutputTokens,
+		op.Choice.Account, op.Session, op.Run, op.Choice.Model, op.Choice.Reasoning)
 	if err != nil {
 		return err
 	}
@@ -109,9 +111,10 @@ WHERE account=? AND session=? AND run=? AND completed_at IS NULL`,
 		return err
 	}
 	var same bool
-	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM usage WHERE account=? AND session=? AND run=? AND completed_at IS NOT NULL
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM usage WHERE account=? AND session=? AND run=? AND model=? AND reasoning=? AND completed_at IS NOT NULL
 AND input_tokens IS ? AND cached_input_tokens IS ? AND cache_write_tokens IS ? AND output_tokens IS ?)`,
-		k.account, k.session, run, u.InputTokens, u.CachedInputTokens, u.CacheWriteTokens, u.OutputTokens).Scan(&same)
+		op.Choice.Account, op.Session, op.Run, op.Choice.Model, op.Choice.Reasoning,
+		u.InputTokens, u.CachedInputTokens, u.CacheWriteTokens, u.OutputTokens).Scan(&same)
 	if err == nil && !same {
 		err = errUsage
 	}
@@ -129,7 +132,7 @@ func discard(tx *store.Tx, k key, run id.Run) error {
 
 // settleUsage compares a turn without a result with the checkpoint of its session.
 // While the turn is interrupted, it stays pending: only recovery can tell.
-func settleUsage(tx *store.Tx, k key, s provider.SessionStatus) error {
+func settleUsage(tx *store.Tx, k key, model string, s provider.SessionStatus) error {
 	var run id.Run
 	err := tx.QueryRow(`SELECT run FROM usage WHERE account=? AND session=? AND completed_at IS NULL`, k.account, k.session).Scan(&run)
 	switch {
@@ -138,18 +141,19 @@ func settleUsage(tx *store.Tx, k key, s provider.SessionStatus) error {
 	case err != nil:
 		return err
 	case s.LastCommitted != nil && s.LastCommitted.RunID == string(run):
-		return finish(tx, k, run, s.LastCommitted.Usage)
+		c := Choice{Account: k.account, Model: model, Reasoning: s.LastCommitted.Settings.Reasoning}
+		return FinishUsage(tx, Operation{Choice: c, Session: k.session, Run: run}, s.LastCommitted.Usage)
 	case s.State == provider.SessionIdle:
 		return discard(tx, k, run)
 	}
 	return nil
 }
 
-// checkOwner refuses a session that has worked for somebody else.
+// checkOwner refuses a session that works for somebody else.
 func checkOwner(tx *store.Tx, k key, o Owner, model string) error {
 	var have Owner
 	var used string
-	err := tx.QueryRow(`SELECT project, member, agent, model FROM usage WHERE account=? AND session=? LIMIT 1`, k.account, k.session).
+	err := tx.QueryRow(`SELECT project, member, agent, model FROM sessions WHERE account=? AND session=?`, k.account, k.session).
 		Scan(&have.Project, &have.Member, &have.Agent, &used)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil

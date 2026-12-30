@@ -3,7 +3,9 @@ package accounts
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/provider"
@@ -258,6 +260,180 @@ func TestSessionsKeepTheChoice(t *testing.T) {
 		c.Reasoning = want
 		if x := settings(c, open); x.Reasoning != want {
 			t.Fatal(want, x)
+		}
+	}
+}
+
+// Rolling back the only turn leaves no usage, but the session keeps its owner.
+func TestOwnerOutlivesRollback(t *testing.T) {
+	s, _, turns, c, g := scriptedAccount(t)
+	ctx := t.Context()
+	go func() { (<-turns).Lose(provider.NativeRunInterrupted, "") }()
+	err := s.WithSelection(ctx, owner, c, g, func(ctx context.Context, l Sessions) error {
+		session, err := l.Create(ctx, provider.SessionConfig{ID: "s"})
+		check(t, err)
+		return run(ctx, s, owner, l, session, "s", "run-1")
+	})
+	if !errors.Is(err, provider.ErrSessionLost) {
+		t.Fatal(err)
+	}
+	check(t, s.WithRecovery(ctx, c.Account, "s", func(ctx context.Context, r Repair) error {
+		check(t, r.Rollback(ctx))
+		return s.db.Write(ctx, func(tx *store.Tx) error {
+			return DiscardUsage(tx, Operation{Choice: c, Session: "s", Run: "run-1"})
+		})
+	}))
+	if all, _ := usageOf(t, s, "mb-1"); all != (Totals{}) {
+		t.Fatal("a rolled back turn left usage", all)
+	}
+	open := func(o Owner) error {
+		return s.WithSelection(ctx, o, c, g, func(ctx context.Context, l Sessions) error {
+			_, err := l.Open(ctx, "s")
+			return err
+		})
+	}
+	project := owner
+	project.Project = "pr-2"
+	for _, o := range []Owner{agent("ag-2"), project} {
+		if err := open(o); !errors.Is(err, errOwner) {
+			t.Error("opened the session of another owner", o, err)
+		}
+		if err := s.db.Write(ctx, func(tx *store.Tx) error {
+			return BeginUsage(tx, o, Operation{Choice: c, Session: "s", Run: "run-2"})
+		}); !errors.Is(err, errOwner) {
+			t.Error("began a turn in the session of another owner", o, err)
+		}
+	}
+	check(t, open(owner))
+}
+
+// slowStatus stops the first status that is read, after reading it.
+type slowStatus struct {
+	provider.Provider
+	stopped       atomic.Bool
+	read, release chan struct{}
+}
+
+func (p *slowStatus) OpenSession(ctx context.Context, id string) (provider.Session, error) {
+	session, err := p.Provider.OpenSession(ctx, id)
+	return slowSession{session, p}, err
+}
+
+type slowSession struct {
+	provider.Session
+	p *slowStatus
+}
+
+func (s slowSession) Status(ctx context.Context) (provider.SessionStatus, error) {
+	st, err := s.Session.Status(ctx)
+	if s.p.stopped.CompareAndSwap(false, true) {
+		close(s.p.read)
+		<-s.p.release
+	}
+	return st, err
+}
+
+// A lease that has read an idle session must not discard the turn that another
+// lease begins before the first one has finished opening.
+func TestOpenDuringReconciliation(t *testing.T) {
+	slow := &slowStatus{read: make(chan struct{}), release: make(chan struct{})}
+	p := scripted.New(nil)
+	s, _ := newAccounts(t, func(ctx context.Context, x provider.Profile) (_ provider.Provider, err error) {
+		slow.Provider, err = p.Open(ctx, x)
+		return slow, err
+	})
+	a := register(t, s, "scripted")
+	c, g := Choice{Account: a, Model: scripted.Model}, Grants{a: {scripted.Model: {}}}
+	op := func(run id.Run) Operation { return Operation{Choice: c, Session: "s", Run: run} }
+	check(t, s.WithSelection(t.Context(), owner, c, g, func(ctx context.Context, l Sessions) error {
+		_, err := l.Create(ctx, provider.SessionConfig{ID: "s"})
+		return err
+	}))
+	// Left behind by a stop of Core before the provider was asked.
+	write(t, s, func(tx *store.Tx) error { return BeginUsage(tx, owner, op("run-1")) })
+
+	lend := func(ctx context.Context, use func(context.Context) error) <-chan error {
+		done := make(chan error, 1)
+		go func() {
+			done <- s.WithSelection(ctx, owner, c, g, func(ctx context.Context, l Sessions) error {
+				if _, err := l.Open(ctx, "s"); err != nil {
+					return err
+				}
+				return use(ctx)
+			})
+		}()
+		return done
+	}
+	first := lend(t.Context(), func(context.Context) error { return nil })
+	<-slow.read
+	// Waiting for the first lease ends with the context.
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if err := <-lend(ctx, func(context.Context) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Error("opened a session that is being reconciled", err)
+	}
+	began := make(chan struct{})
+	second := lend(t.Context(), func(ctx context.Context) error {
+		defer close(began)
+		return s.db.Write(ctx, func(tx *store.Tx) error {
+			return errors.Join(DiscardUsage(tx, op("run-1")), BeginUsage(tx, owner, op("run-2")))
+		})
+	})
+	select {
+	case <-began: // Too early, so the first lease now has a stale status.
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(slow.release)
+	check(t, <-first)
+	check(t, <-second)
+	write(t, s, func(tx *store.Tx) error {
+		return FinishUsage(tx, op("run-2"), &provider.Usage{InputTokens: tokens(5)})
+	})
+	if all, _ := usageOf(t, s, "mb-1"); all.Runs != 1 || all.Pending != 0 || *all.InputTokens != 5 {
+		t.Fatal("lost the usage of a running turn", all)
+	}
+}
+
+// The checkpoint says which reasoning level the turn really had.
+func TestReconciliationComparesReasoning(t *testing.T) {
+	for _, adopted := range []bool{false, true} {
+		s, _, turns, c, g := scriptedAccount(t)
+		c.Reasoning = provider.ReasoningHigh
+		go func() {
+			if x := <-turns; adopted {
+				x.Lose(provider.NativeRunCompleted, "done")
+			} else {
+				x.Finish("done")
+			}
+		}()
+		check(t, s.WithSelection(t.Context(), owner, c, g, func(ctx context.Context, l Sessions) error {
+			session, err := l.Create(ctx, provider.SessionConfig{ID: "s"})
+			check(t, err)
+			_, err = session.Run(ctx, provider.RunRequest{RunID: "run-1", Input: "x"}, provider.Handlers{})
+			if adopted {
+				report, e := session.InspectRecovery(ctx)
+				check(t, e)
+				_, err = session.Adopt(ctx, provider.Adoption{RunID: report.RunID, EvidenceID: report.EvidenceID, FinalSequence: 1, Reconciled: true})
+			}
+			return err
+		}))
+		for _, level := range []provider.Reasoning{provider.ReasoningLow, provider.ReasoningHigh} {
+			op := Operation{Choice: c, Session: "s", Run: "run-1"}
+			op.Choice.Reasoning = level
+			write(t, s, func(tx *store.Tx) error { return BeginUsage(tx, owner, op) })
+			err := s.WithSelection(t.Context(), owner, c, g, func(ctx context.Context, l Sessions) error {
+				_, err := l.Open(ctx, "s")
+				return err
+			})
+			if level == provider.ReasoningHigh {
+				check(t, err)
+			} else if !errors.Is(err, errUsage) {
+				t.Error("settled a turn with the checkpoint of another level", err)
+			}
+			if all, _ := usageOf(t, s, "mb-1"); (all.Runs == 1) != (level == provider.ReasoningHigh) {
+				t.Error(level, all)
+			}
+			write(t, s, func(tx *store.Tx) error { return DiscardUsage(tx, op) })
 		}
 	}
 }

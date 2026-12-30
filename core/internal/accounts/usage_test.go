@@ -69,6 +69,13 @@ func TestUsageSwitches(t *testing.T) {
 		if err := FinishUsage(tx, first, &changed); !errors.Is(err, errUsage) {
 			t.Error("accepted different numbers", err)
 		}
+		level, model := first, first
+		level.Choice.Reasoning, model.Choice.Model = "high", "other"
+		for _, op := range []Operation{level, model} {
+			if err := FinishUsage(tx, op, u); !errors.Is(err, errUsage) {
+				t.Error("accepted the same numbers for another choice", err)
+			}
+		}
 		if err := BeginUsage(tx, by("member"), first); !errors.Is(err, ErrRecorded) {
 			t.Error("ran a turn twice", err)
 		}
