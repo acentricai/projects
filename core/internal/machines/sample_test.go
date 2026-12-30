@@ -154,3 +154,55 @@ func TestHealthsBatch(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestSamplesBatchAndRecordHealth(t *testing.T) {
+	db := storetest.Open(t, events.Schema, Schema)
+	ctx := t.Context()
+	host := &linktest.Machine{}
+	s := New(db, events.New(), registry{host})
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,state,host,token) VALUES
+			('ready','attached','h1','tok1'),
+			('starting','provisioning',NULL,'tok2'),
+			('restarting','restarting','h3','tok3'),
+			('removing','removing','h4','tok4')`)
+		return err
+	}))
+	var batched map[id.Machine]events.MachineSample
+	check(t, db.Read(ctx, func(tx *store.Tx) error {
+		var err error
+		batched, err = s.Samples(tx, []id.Machine{"ready", "starting", "restarting", "removing", "missing", "ready"})
+		if err != nil {
+			return err
+		}
+		if len(batched) != 2 {
+			t.Fatalf("got %d samples, want 2: %+v", len(batched), batched)
+		}
+		for _, m := range []id.Machine{"ready", "restarting"} {
+			want, ok, err := s.Sample(tx, m)
+			if err != nil || !ok || batched[m] != want {
+				t.Fatalf("machine %s: got %+v, want %+v (ok=%v err=%v)", m, batched[m], want, ok, err)
+			}
+		}
+		return nil
+	}))
+	s.RecordHealth([]events.MachineSample{batched["ready"]})
+	first := s.observed["ready"]
+	if first.State != "ready" || !first.Since.IsZero() {
+		t.Fatalf("unexpected first RecordHealth: %+v", first)
+	}
+	// Unchanged steady sample keeps observed map untouched.
+	s.RecordHealth([]events.MachineSample{batched["ready"]})
+	if s.observed["ready"] != first {
+		t.Fatalf("steady RecordHealth drifted: %+v", s.observed["ready"])
+	}
+	// State transition sets Since timestamp.
+	off := batched["ready"]
+	off.Ready = false
+	off.Idle = true
+	s.RecordHealth([]events.MachineSample{off})
+	second := s.observed["ready"]
+	if second.State != "offline" || !second.Idle || second.Since.IsZero() {
+		t.Fatalf("transition RecordHealth failed: %+v", second)
+	}
+}

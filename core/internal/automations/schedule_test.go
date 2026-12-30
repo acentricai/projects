@@ -1,6 +1,7 @@
 package automations
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -173,5 +174,79 @@ func TestAutomationEventScopeAndFeedback(t *testing.T) {
 			t.Fatal("ignored work did not advance cursor")
 		}
 		return err
+	})
+}
+
+func TestAutomationScheduleWakesOnDeadlineAndEvents(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := fixture(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			o.Run(ctx)
+		}()
+		synctest.Wait()
+
+		// Idle with no automations stays silent cleanly.
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+
+		// Create a timer due in 3s: Run wakes via s.sched and fires at the deadline.
+		due := now().Add(3 * time.Second)
+		timer := o.create(Create{Name: "Timer", Action: Action{Wake: "ding"}, When: When{At: due}})
+		synctest.Wait()
+		if len(o.history(timer)) != 0 {
+			t.Fatal("timer fired early")
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if len(o.history(timer)) != 1 {
+			t.Fatalf("timer did not fire on deadline: got %d", len(o.history(timer)))
+		}
+
+		// Event automation: non-matching events skip cursor writes (< batch), matching event fires immediately.
+		failed := o.create(Create{Name: "Failures", Action: Action{Wake: "fix"}, MemberID: o.member.Member, When: When{Events: []events.Type{events.MemberFailed}}})
+		startCursor := failed.cursor
+		synctest.Wait()
+
+		o.owner(func(a Access) error {
+			for range 5 {
+				if err := o.log.Record(a.tx, events.Event{Project: o.member.Project, Member: o.member.Member, Type: events.MessageSent}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		synctest.Wait()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if len(o.history(failed)) != 0 {
+			t.Fatal("non-matching events fired automation")
+		}
+		o.owner(func(a Access) error {
+			cur, err := a.Get(failed.ID)
+			if err != nil {
+				return err
+			}
+			if cur.cursor != startCursor {
+				t.Fatalf("non-matching events needlessly wrote cursor: %d -> %d", startCursor, cur.cursor)
+			}
+			return nil
+		})
+
+		// Matching event wakes schedule via NextJournal and fires immediately.
+		o.owner(func(a Access) error {
+			return o.log.Record(a.tx, events.Event{Project: o.member.Project, Member: o.member.Member, Type: events.MemberFailed})
+		})
+		synctest.Wait()
+		if len(o.history(failed)) != 1 {
+			t.Fatalf("matching event did not wake and fire immediately: got %d", len(o.history(failed)))
+		}
+
+		cancel()
+		synctest.Wait()
+		<-done
 	})
 }

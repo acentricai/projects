@@ -256,7 +256,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	fault.Point("app/ready")
 	workers := []func() error{
 		func() error { catalog.ServeRevocations(ctx); return nil },
-		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
+		func() error { log.ObserveMachines(ctx, db, machineSamples(ms), ms.RecordHealth); return nil },
 		func() error { return jobs.Run(ctx, callbacks) },
 		func() error { post.Automations.Run(ctx); return nil },
 		func() error { return engine.Run(ctx, native) },

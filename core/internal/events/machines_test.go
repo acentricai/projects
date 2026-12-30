@@ -29,10 +29,12 @@ func TestEventMachineSignals(t *testing.T) {
 		sample := func(steps ...MachineSample) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			n := 0
+			start := time.Now()
+			seen := make([]bool, len(steps))
 			go log.ObserveMachines(ctx, db, func(*store.Tx) ([]MachineSample, error) {
-				s := steps[n]
-				n++
+				idx := int(time.Since(start)/time.Second) - 1
+				seen[idx] = true
+				s := steps[idx]
 				s.Project, s.Member = "p", "m"
 				return []MachineSample{s}, nil
 			})
@@ -41,8 +43,10 @@ func TestEventMachineSignals(t *testing.T) {
 			synctest.Wait()
 			cancel()
 			synctest.Wait()
-			if n != len(steps) {
-				t.Fatal(n)
+			for i, ok := range seen {
+				if !ok {
+					t.Fatalf("step %d was not observed", i)
+				}
 			}
 		}
 		offline := MachineSample{Machine: "personal", Existing: true}
@@ -95,4 +99,40 @@ func TestEventActivityAndRecovery(t *testing.T) {
 	if strings.Contains(string(data), "automation") || strings.Count(string(data), "resets_at") != 1 || !strings.Contains(string(data), `"resets_at":"1970-01-01T00:00:10Z"`) {
 		t.Fatal(string(data))
 	}
+}
+
+func TestObserveMachinesIdleSkipsWrites(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db, log := open(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		ready := MachineSample{Project: "p", Member: "m", Machine: "mc-1", Ready: true}
+		var calls, recorded int
+		go log.ObserveMachines(ctx, db, func(*store.Tx) ([]MachineSample, error) {
+			calls++
+			return []MachineSample{ready}, nil
+		}, func(all []MachineSample) {
+			if len(all) == 1 && all[0] == ready {
+				recorded++
+			}
+		})
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+
+		// Tick 1 reads + writes (2 sample calls); ticks 2..5 only read (4 sample calls).
+		if calls != 6 {
+			t.Fatalf("expected 6 sample calls (1 write + 4 idle reads), got %d", calls)
+		}
+		if recorded != 5 {
+			t.Fatalf("expected 5 recorded callbacks, got %d", recorded)
+		}
+		var head int64
+		check(t, db.Read(t.Context(), func(tx *store.Tx) (err error) { head, err = log.Head(tx); return err }))
+		if head != 1 {
+			t.Fatalf("expected single initial TouchMember change, got head=%d", head)
+		}
+	})
 }

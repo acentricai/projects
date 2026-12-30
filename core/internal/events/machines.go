@@ -82,25 +82,114 @@ type binding struct {
 	machine id.Machine
 }
 
-// ObserveMachines samples and records in one transaction so a stale sample
-// cannot outlive an assignment. The callback must use local state only: no
-// acquisition, network calls or nested database access.
-func (l *Log) ObserveMachines(ctx context.Context, db *store.DB, sample func(*store.Tx) ([]MachineSample, error)) {
+type outageKey struct {
+	project id.Project
+	member  id.Member
+}
+
+func loadOutages(tx *store.Tx) (map[outageKey]struct{}, error) {
+	rows, err := tx.Query(`SELECT project, member FROM outages`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[outageKey]struct{}{}
+	for rows.Next() {
+		var k outageKey
+		if err := rows.Scan(&k.project, &k.member); err != nil {
+			return nil, err
+		}
+		out[k] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+func needsMachineWrite(previous map[binding]MachineSample, all []MachineSample, outages map[outageKey]struct{}) bool {
+	for _, s := range all {
+		key := binding{s.Project, s.Member, s.Machine}
+		prior, seen := previous[key]
+		if !seen || prior != s {
+			return true
+		}
+		reason, observed := s.status()
+		if !observed {
+			continue
+		}
+		_, open := outages[outageKey{s.Project, s.Member}]
+		if reason != "" {
+			if old, _ := prior.status(); old != "" && !open {
+				return true
+			}
+		} else if open {
+			return true
+		}
+	}
+	return false
+}
+
+// ObserveMachines samples in a read transaction first and enters the single
+// writer only when a binding changes or an outage must open or close,
+// re-sampling inside the write transaction so a stale sample cannot outlive an
+// assignment. The callback must use local state only: no acquisition, network
+// calls or nested database access. Optional recorded callbacks receive each
+// committed or steady sample slice.
+func (l *Log) ObserveMachines(ctx context.Context, db *store.DB, sample func(*store.Tx) ([]MachineSample, error), recorded ...func([]MachineSample)) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var previous map[binding]MachineSample
+	notify := func(samples []MachineSample) {
+		for _, fn := range recorded {
+			if fn != nil {
+				fn(samples)
+			}
+		}
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		}
-		next := map[binding]MachineSample{}
-		err := db.Write(ctx, func(tx *store.Tx) error {
+		var (
+			all     []MachineSample
+			outages map[outageKey]struct{}
+		)
+		err := db.Read(ctx, func(tx *store.Tx) error {
+			var err error
+			all, err = sample(tx)
+			if err != nil {
+				return err
+			}
+			outages, err = loadOutages(tx)
+			return err
+		})
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("could not sample Machine availability")
+			}
+			previous = nil
+			continue
+		}
+		if !needsMachineWrite(previous, all, outages) {
+			next := make(map[binding]MachineSample, len(all))
+			for _, s := range all {
+				next[binding{s.Project, s.Member, s.Machine}] = s
+			}
+			previous = next
+			notify(all)
+			continue
+		}
+		var next map[binding]MachineSample
+		err = db.Write(ctx, func(tx *store.Tx) error {
 			all, err := sample(tx)
 			if err != nil {
 				return err
 			}
+			outages, err := loadOutages(tx)
+			if err != nil {
+				return err
+			}
+			next = make(map[binding]MachineSample, len(all))
 			for _, s := range all {
 				key := binding{s.Project, s.Member, s.Machine}
 				next[key] = s
@@ -114,14 +203,26 @@ func (l *Log) ObserveMachines(ctx context.Context, db *store.DB, sample func(*st
 				if !observed {
 					continue
 				}
+				okey := outageKey{s.Project, s.Member}
+				_, open := outages[okey]
 				if reason != "" {
-					if old, _ := prior.status(); !seen || old == "" {
+					if old, _ := prior.status(); !seen || old == "" || open {
 						continue
 					}
+					outages[okey] = struct{}{}
+				} else {
+					if !open {
+						continue
+					}
+					delete(outages, okey)
 				}
 				if err := l.SetOutage(tx, s.Project, s.Member, reason); err != nil {
 					return err
 				}
+			}
+			if len(recorded) > 0 {
+				copied := append([]MachineSample(nil), all...)
+				tx.AfterCommit(func() { notify(copied) })
 			}
 			return nil
 		})

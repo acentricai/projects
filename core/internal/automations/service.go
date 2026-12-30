@@ -29,12 +29,20 @@ type Service struct {
 	jobs     *commands.Service
 	ready    func(*store.Tx, id.Machine) (bool, error)
 	changed  chan struct{}
+	sched    chan struct{}
 }
 
 // ready reports provisioning, not whether the Machine is awake. A failed
 // setup is problem.Unavailable, an unfinished one is false without an error.
 func New(db *store.DB, log *events.Log, m *messages.Service, jobs *commands.Service, ready func(*store.Tx, id.Machine) (bool, error)) *Service {
-	return &Service{db, log, m, jobs, ready, make(chan struct{}, 1)}
+	return &Service{db, log, m, jobs, ready, make(chan struct{}, 1), make(chan struct{}, 1)}
+}
+
+func (s *Service) wakeSchedule() {
+	select {
+	case s.sched <- struct{}{}:
+	default:
+	}
 }
 
 func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
@@ -249,6 +257,7 @@ func (a Access) Create(in Create) (Definition, error) {
 	if err = a.configure(&d, in.When, in.WebhookSecret, false, d.CreatedAt); err != nil {
 		return Definition{}, err
 	}
+	a.tx.AfterCommit(a.s.wakeSchedule)
 	return d, nil
 }
 
@@ -311,6 +320,7 @@ func (a Access) Update(key id.Automation, in Patch) (Definition, error) {
 	if err != nil {
 		return Definition{}, err
 	}
+	a.tx.AfterCommit(a.s.wakeSchedule)
 	return d, nil
 }
 
@@ -326,6 +336,9 @@ func (a Access) Delete(key id.Automation) error {
 	n, err := res.RowsAffected()
 	if err == nil && n != 1 {
 		return ErrConflict
+	}
+	if err == nil {
+		a.tx.AfterCommit(a.s.wakeSchedule)
 	}
 	return err
 }

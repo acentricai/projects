@@ -23,30 +23,56 @@ func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { s.schedule(ctx) })
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
+	retry := make(chan struct{}, 1)
+	needRetry := false
 	var watching sync.Map
 	for ctx.Err() == nil {
 		ids, err := s.outstanding(ctx)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("Could not load pending automations. Retrying.")
+			needRetry = true
 		}
 		for _, id := range ids {
 			if _, loaded := watching.LoadOrStore(id, true); loaded {
 				continue
 			}
 			wg.Go(func() {
-				defer watching.Delete(id)
+				failed := false
+				defer func() {
+					watching.Delete(id)
+					if failed {
+						select {
+						case retry <- struct{}{}:
+						default:
+						}
+					}
+				}()
 				if err := s.execute(ctx, id); err != nil && ctx.Err() == nil {
 					slog.Warn("Could not reconcile automation firing. Retrying.")
+					failed = true
 				}
 			})
 		}
+		var timer *time.Timer
+		var timerC <-chan time.Time
+		if needRetry {
+			needRetry = false
+			timer = time.NewTimer(time.Second)
+			timerC = timer.C
+		}
 		select {
 		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
 			return
-		case <-tick.C:
 		case <-s.changed:
+		case <-retry:
+			needRetry = true
+		case <-timerC:
+		}
+		if timer != nil {
+			timer.Stop()
 		}
 	}
 }
