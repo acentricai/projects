@@ -131,6 +131,16 @@ func (l *Log) Record(tx *store.Tx, e Event) error {
 	if err != nil {
 		return err
 	}
+	// A deleted member contributes no further activity. Retain its history,
+	// without inventing an idle or recovery edge during deletion.
+	if e.Type == MemberDeleted {
+		if _, err := tx.Exec(`DELETE FROM work WHERE project=? AND member=?`, e.Project, e.Member); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`DELETE FROM outages WHERE project=? AND member=?`, e.Project, e.Member); err != nil {
+			return err
+		}
+	}
 	tx.AfterCommit(l.wake)
 	return nil
 }
