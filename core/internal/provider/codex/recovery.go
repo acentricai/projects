@@ -62,6 +62,7 @@ func (srv *server) inspect(ctx context.Context, b binding) (provider.RecoveryRep
 	if err != nil {
 		return report, "", err
 	}
+	report.Ended = b.ended(turns)
 	if b.ReturnSource == "" {
 		report.CanRollback = b.FirstRun || b.canFork(turns)
 	}
@@ -144,6 +145,20 @@ func (srv *server) recentTurns(ctx context.Context, thread, view string) ([]save
 		return nil, ErrProtocol
 	}
 	return page.Data, nil
+}
+
+// ended says whether the attempt is certainly over. All turns share one server, and
+// it may go on with a turn whose interruption nobody confirmed. If the attempt is not
+// there at all, its request may still be on the way.
+func (b binding) ended(turns []savedTurn) bool {
+	if len(turns) == 0 || turns[0].ID == "" || turns[0].ID == b.LastTurn {
+		return false
+	}
+	switch turns[0].Status {
+	case "completed", "interrupted", "failed":
+		return true
+	}
+	return false
 }
 
 func inspectTurns(report *provider.RecoveryReport, b binding, turns []savedTurn) {

@@ -225,6 +225,10 @@ func (p *process) WithRecovery(ctx context.Context, account id.Account, session 
 	return p.accounts.WithRecovery(ctx, account, session, func(ctx context.Context, r accounts.Repair) error { return use(ctx, repairing{r, p}) })
 }
 
+func (p *process) WithEnded(ctx context.Context, account id.Account, session string, use func(context.Context) error) error {
+	return p.accounts.WithEnded(ctx, account, session, use)
+}
+
 func (p *process) PreviewLimits(ctx context.Context, account id.Account, _ accounts.Grants, model string) (accounts.Limits, error) {
 	limits, failed := make(chan accounts.Limits), make(chan error)
 	p.probes <- probe{account, model, ctx.Done(), limits, failed}

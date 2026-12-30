@@ -334,7 +334,7 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 	s.mu.Unlock()
 
 	p := &play{session: s, ctx: ctx, handlers: h, run: r.RunID, report: provider.RecoveryReport{
-		RunID: r.RunID, NativeState: provider.NativeRunInterrupted, CanRollback: true, Items: []provider.Item{r.UserMessage()}}}
+		RunID: r.RunID, Ended: true, NativeState: provider.NativeRunInterrupted, CanRollback: true, Items: []provider.Item{r.UserMessage()}}}
 	defer func() {
 		defer close(t.ended)
 		s.mu.Lock()
@@ -428,7 +428,7 @@ func (t *Turn) Lose(state provider.NativeRunState, text string) {
 		p.report.NativeState = state
 		if state == provider.NativeRunUnknown {
 			// A missing native transcript cannot identify a run or prove rollback safe.
-			p.report = provider.RecoveryReport{NativeState: state, ItemsPartial: true}
+			p.report = provider.RecoveryReport{Ended: true, NativeState: state, ItemsPartial: true}
 		}
 		if state == provider.NativeRunCompleted {
 			p.report.Items = append(p.report.Items, provider.AssistantMessage{Text: text})

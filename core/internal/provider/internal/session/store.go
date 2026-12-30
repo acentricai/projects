@@ -317,6 +317,7 @@ type ReadHistory func(context.Context, Checkpoint, checkpoint.Record, *provider.
 
 func (b binding) inspect(ctx context.Context, read ReadHistory) (provider.RecoveryReport, string, error) {
 	report := recovery.New(b.Record)
+	report.Ended = true // Each turn has a process of its own, and Run waits for its end.
 	if !b.Pending {
 		return report, "", provider.ErrNoRecoveryRequired
 	}
@@ -335,7 +336,7 @@ func (b binding) inspect(ctx context.Context, read ReadHistory) (provider.Recove
 			// as a new prompt or authorize adoption of the wrong attempt.
 			canRollback := report.CanRollback
 			report = recovery.New(b.Record)
-			report.CanRollback = canRollback
+			report.CanRollback, report.Ended = canRollback, true
 			return report, "", ctx.Err()
 		}
 		user.Text = user.Text[h.Offset:]

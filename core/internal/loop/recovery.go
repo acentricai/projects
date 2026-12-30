@@ -34,15 +34,23 @@ func readTurn(tx *store.Tx, run id.Run) (turn, error) {
 // or a tool.
 func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 	var t turn
+	var open bool
 	// Serialize with CheckDeleting. A stale scan can take the slot after a
 	// deletion checks it; under the writer it then finds no turn to recover.
-	if err := s.db.Write(ctx, func(tx *store.Tx) (err error) { t, err = readTurn(tx, run); return err }); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
+	// It can also come after somebody has abandoned the turn.
+	err := s.db.Write(ctx, func(tx *store.Tx) (err error) {
+		if t, err = readTurn(tx, run); err != nil {
+			return err
 		}
+		return tx.QueryRow(`SELECT state='uncertain' FROM turns WHERE run=?`, run).Scan(&open)
+	})
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !open {
+		return nil
+	}
+	if err != nil {
 		return err
 	}
-	s.show(slot, t.Subject)
+	s.show(slot, t.Member) // Also for a subagent, because it may be stuck afterwards.
 	probe, cancel := context.WithTimeout(ctx, probeTime)
 	defer cancel()
 	failure := s.accounts.WithRecovery(probe, t.choice.Account, t.session, func(ctx context.Context, session accounts.Repair) error {

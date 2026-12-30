@@ -20,7 +20,9 @@ import (
 // Run starts turns and repairs until ctx ends, and returns when everything it
 // started has settled. Agents have no goroutine while they are idle.
 func (s *Service) Run(ctx context.Context, t Tools) error {
-	s.tools = t
+	s.mu.Lock()
+	s.tools = t // Abandon can come from outside at any time.
+	s.mu.Unlock()
 	var work sync.WaitGroup
 	defer work.Wait()
 	work.Go(func() { s.writeArchives(ctx) })
@@ -194,7 +196,9 @@ func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error
 		if err != nil {
 			return err
 		}
-		s.show(slot, a.Subject)
+		if a.Role != team.Subagent { // Screens show no phase of it.
+			s.show(slot, a.Member)
+		}
 		stored := false
 		owner := accounts.Owner{Project: a.Project, Member: a.Member, Agent: a.Agent}
 		err = s.accounts.WithSelection(ctx, owner, a.choice, a.grants, func(ctx context.Context, p accounts.Sessions) error {

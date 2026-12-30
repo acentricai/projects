@@ -66,15 +66,16 @@ func (s *Service) prepare(ctx context.Context, a admission, p accounts.Sessions)
 	var last string
 	var account id.Account
 	var model string
+	var lost bool // The session may contain a turn that was abandoned.
 	err := s.db.Read(ctx, func(tx *store.Tx) (err error) {
 		if out.batch, err = load(tx, a.Agent, true); err != nil {
 			return err
 		}
 		// The newest turn that the conversation remembers. If there is none, its
 		// session may still be empty and usable.
-		err = tx.QueryRow(`SELECT session, iif(state='rolled_back', '', run), account, model FROM turns
+		err = tx.QueryRow(`SELECT session, iif(state='rolled_back', '', run), account, model, session IN (SELECT session FROM turns WHERE abandoned=1) FROM turns
  WHERE number=coalesce((SELECT max(number) FROM turns WHERE agent=?1 AND state<>'rolled_back'), (SELECT max(number) FROM turns WHERE agent=?1))`,
-			a.Agent).Scan(&out.turn.session, &last, &account, &model)
+			a.Agent).Scan(&out.turn.session, &last, &account, &model, &lost)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -85,7 +86,7 @@ func (s *Service) prepare(ctx context.Context, a admission, p accounts.Sessions)
 	}
 	// The lease adds the model and its settings.
 	want := provider.SessionConfig{Instructions: a.instructions, Tools: s.tools.Definitions(a.Subject)}
-	if account == choice.Account && model == choice.Model {
+	if !lost && account == choice.Account && model == choice.Model {
 		out.session, err = reopen(ctx, p, out.turn.session, last, want)
 		if err == nil || !errors.Is(err, errTools) {
 			return out, err

@@ -83,7 +83,7 @@ func (s *session) save() (err error) {
 		x.Status.State = provider.SessionRecoveryRequired
 		x.Status.Interrupted = s.active
 		x.Status.RunRef, x.Status.RunID, x.Status.StartedAt = nil, "", time.Time{}
-		x.Report = provider.RecoveryReport{NativeState: provider.NativeRunInterrupted, RunID: s.active.RunID, CanRollback: true, ItemsPartial: true}
+		x.Report = provider.RecoveryReport{Ended: true, NativeState: provider.NativeRunInterrupted, RunID: s.active.RunID, CanRollback: true, ItemsPartial: true}
 	}
 	for i, item := range x.Report.Items {
 		x.Events = append(x.Events, provider.Event{RunID: x.Report.RunID, Sequence: uint64(i), Item: item})

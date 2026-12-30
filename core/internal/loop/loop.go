@@ -26,6 +26,7 @@ var Schema = store.Schema{Module: "loop", Files: files}
 type Accounts interface {
 	WithSelection(context.Context, accounts.Owner, accounts.Choice, accounts.Grants, func(context.Context, accounts.Sessions) error) error
 	WithRecovery(ctx context.Context, account id.Account, session string, use func(context.Context, accounts.Repair) error) error
+	WithEnded(ctx context.Context, account id.Account, session string, use func(context.Context) error) error
 	PreviewLimits(ctx context.Context, account id.Account, g accounts.Grants, model string) (accounts.Limits, error)
 }
 
@@ -101,8 +102,7 @@ type slot struct {
 	stop  context.CancelFunc
 	phase Phase
 	since time.Time
-	// Whose phase this is on screens. Empty for a subagent, and until it is known.
-	member id.Member
+	member id.Member // Whose screens show this. Empty if none do, and until it is known.
 }
 
 // New also marks the turns that the last process was running as uncertain. Run
