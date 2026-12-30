@@ -6,20 +6,29 @@ import { followChanges, followDevices } from "../api/stream.ts";
 import { LiveProvider, useLive } from "../api/useLive.ts";
 import { ChatState } from "../chat/index.tsx";
 import { Setup } from "../start/index.tsx";
+import { useLasting } from "../ui/index.ts";
 import { Frame } from "./Frame.tsx";
 
 /** Everything a paired browser sees, kept up to date while it is open. */
 export function Connected({ device, onExit }: { device: Device; onExit: () => void }) {
   const [live, setLive] = useState<Live>();
+  const [down, setDown] = useState(false);
+  const away = useLasting(down, 3000); // A restart of Core takes less.
 
   useEffect(() => {
     const live = new Live(() => !document.hidden);
     // A failing stream can mean that this browser was removed.
     const lost = () => live.refresh(session);
     const closeChanges = followChanges({
-      started: () => live.refreshAll({ certain: true }),
+      started: () => {
+        setDown(false);
+        live.refreshAll({ certain: true });
+      },
       change: (change) => live.signal(change),
-      lost,
+      lost: () => {
+        setDown(true);
+        lost();
+      },
     });
     const closeDevices = followDevices({
       changed: () => live.signal({ kind: deviceKind, id: "" }),
@@ -46,6 +55,9 @@ export function Connected({ device, onExit }: { device: Device; onExit: () => vo
   if (!live) return null;
   return (
     <LiveProvider value={live}>
+      <div className="connection" role="status">
+        {away && "Can’t reach your core. Reconnecting…"}
+      </div>
       <SameDevice id={device.id} onExit={onExit} />
       <Setup>
         <ChatState>
