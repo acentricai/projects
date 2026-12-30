@@ -95,6 +95,13 @@ test("searches, edits the profile and gives the focus back", async () => {
   await notice(p, "Profile avatar updated");
   const size = await dialog.locator("img.avatar").evaluate((img: HTMLImageElement) => img.decode().then(() => img.naturalWidth));
   assert.equal(size, 256);
+  const chooser = p.waitForEvent("filechooser");
+  await press(dialog, "Upload image");
+  elsewhere({ avatar: { gradient: 2 } });
+  await p.locator(".profile-bar .a2").waitFor();
+  await (await chooser).setFiles({ name: "a.png", mimeType: "image/png", buffer });
+  await notice(p, /changed elsewhere/);
+  assert.equal(fake.owner.avatar.gradient, 2);
   await dialog.getByLabel("Profile image").setInputFiles({ name: "a.png", mimeType: "image/png", buffer: Buffer.from("no") });
   await notice(p, "Can’t read that image. Try another.");
 
@@ -212,13 +219,14 @@ test("manages the accounts at the providers", async () => {
   const last = cards.last();
   assert.equal(await cards.count(), 5);
   await last.locator(".account-header").click();
-  // Leaving one field starts its save, and the next one follows at once.
   const window = last.getByLabel("Auto-compaction window");
-  await last.getByLabel("Account name").fill("Work");
   await window.fill("99999");
   await window.press("Enter");
   await notice(p, /at least 100,000/);
+  await window.focus();
   await window.press("Escape");
+  // Leaving one field starts its save, and the next one follows at once.
+  await last.getByLabel("Account name").fill("Work");
   await window.fill("140000");
   await window.press("Enter");
   await notice(p, "Automatic compaction updated");
@@ -233,13 +241,22 @@ test("manages the accounts at the providers", async () => {
   await last.getByLabel("Account name").press("Enter");
   await notice(p, /changed elsewhere/);
   assert.equal(core.accounts.accounts[4]!.name, "Other tab");
+  await window.fill("150000");
+  Object.assign(core.accounts.accounts[4]!, { name: "Third tab", compaction: 200_000, revision: core.accounts.accounts[4]!.revision + 1 });
+  fake.changed("account", account.id);
+  await last.getByText("Claude · Third tab").waitFor();
+  assert.equal(await window.inputValue(), "150000");
+  await window.press("Enter");
+  await notice(p, /changed elsewhere/);
+  assert.equal(await window.inputValue(), "200000");
+  assert.equal(core.accounts.accounts[4]!.compaction, 200_000);
   await window.fill("");
   await window.press("Enter");
   await notice(p, "Automatic compaction updated");
   assert.equal(core.accounts.accounts[4]!.compaction, 0);
 
   await press(last, "Sign out");
-  await last.getByText("Sign out of Claude · Other tab?").waitFor();
+  await last.getByText("Sign out of Claude · Third tab?").waitFor();
   await press(last, "Sign out");
   await last.getByText("Signed out").waitFor();
   await press(last, "Reconnect");

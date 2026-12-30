@@ -1,13 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef } from "react";
 import { Input } from "./input.tsx";
 import { useToast } from "./toast.tsx";
+import { useDraft } from "./use-draft.ts";
 
-export const changedElsewhere = "This was changed elsewhere. Check it and try again.";
-
-/**
- * Saves on Enter and when it is left. If the name was changed elsewhere since the
- * typing began, it shows that name instead of replacing it.
- */
+/** Saves on Enter and when it is left. */
 export function NameField({
   id,
   name,
@@ -24,41 +20,22 @@ export function NameField({
   onSave: (name: string) => void;
 }) {
   const notify = useToast();
-  const [draft, setDraft] = useState(name);
+  const { draft, type, show, finish } = useDraft(name);
   const reverting = useRef(false);
-  const editing = useRef(false);
-  /** The name when the typing began. */
-  const base = useRef(name);
-  const sent = useRef<string>(undefined);
-  // Don't replace a newer draft when an earlier save finishes.
-  useEffect(() => {
-    if (!editing.current) setDraft(name);
-    if (name === sent.current) base.current = name;
-  }, [name]);
 
-  function finish() {
-    editing.current = false;
-    const next = draft.trim();
+  function leave() {
     if (reverting.current) {
       reverting.current = false;
-      return setDraft(name);
+      return show();
     }
-    if (next !== name && base.current !== name) {
-      if (next !== base.current) notify(changedElsewhere, true);
-      return setDraft(name);
-    }
+    const next = draft.trim();
     if (!next) {
       notify(missing, true);
-      return setDraft(name);
+      return show();
     }
-    if (!owner && new TextEncoder().encode(next).length > 256) {
-      notify("That project name is too long. Try a shorter one.", true);
-      return;
-    }
-    setDraft(next);
-    if (next === name) return;
-    sent.current = next;
-    onSave(next);
+    if (!owner && new TextEncoder().encode(next).length > 256)
+      return notify("That project name is too long. Try a shorter one.", true);
+    if (finish(next)) onSave(next);
   }
 
   return (
@@ -70,12 +47,8 @@ export function NameField({
       autoComplete="off"
       spellCheck={false}
       data-dirty={draft !== name || undefined}
-      onChange={(e) => {
-        if (!editing.current) base.current = name;
-        editing.current = true;
-        setDraft(e.target.value);
-      }}
-      onBlur={finish}
+      onChange={(e) => type(e.target.value)}
+      onBlur={leave}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing) return;
         if (e.key === "Enter") e.currentTarget.blur();

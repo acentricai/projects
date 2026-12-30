@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -129,7 +130,10 @@ func (s *Service) ConnectBoat(ctx context.Context, revision, key string) (BoatAc
 	}
 	err = s.db.Write(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE machine_defaults SET boat_name=?,boat_key=? WHERE id=1`, name, key)
-		return err
+		if err != nil {
+			return err
+		}
+		return s.log.Touch(tx, events.Machine, "boat")
 	})
 	if err != nil {
 		return BoatAccount{}, err

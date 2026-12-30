@@ -104,6 +104,17 @@ test("leads a new installation from the accounts to the first project", async ()
   assert.match(core.created[1]!.key, /^[0-9a-f-]{36}$/);
 });
 
+test("a key for Boat from another tab leads on here as well", async () => {
+  const { fake } = withAccounts(await start());
+  fake.setup = { accounts: true, boat: false, github: false, owner: false };
+  const p = await paired(fake);
+  await button(p, "Continue").click();
+  await heading(p, "Connect Boat");
+  fake.setup.boat = true;
+  fake.changed("machine", "boat");
+  await heading(p, "Connect GitHub");
+});
+
 test("two tabs that finish setup create one project", async () => {
   const core = await fresh();
   const { fake } = core;

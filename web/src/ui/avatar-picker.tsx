@@ -19,10 +19,12 @@ export function AvatarPicker({
   save: (avatar: AvatarLook) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  /** From when the file dialog was opened, so that a change since then is not overwritten. */
+  const opened = useRef<typeof save>(undefined);
   const [busy, setBusy] = useState(false);
   const notify = useToast();
 
-  async function upload(file: File) {
+  async function upload(file: File, save: (avatar: AvatarLook) => void) {
     setBusy(true);
     const picture = await shrinkPicture(file);
     setBusy(false);
@@ -58,7 +60,10 @@ export function AvatarPicker({
       <Button
         id={label === "Profile" ? "owner-upload" : undefined}
         busy={busy}
-        onClick={() => input.current?.click()}
+        onClick={() => {
+          opened.current = save;
+          input.current?.click();
+        }}
       >
         {!busy && <ImageUp aria-hidden="true" />}
         {busy ? "Uploading…" : "Upload image"}
@@ -72,7 +77,7 @@ export function AvatarPicker({
         onChange={(e) => {
           const file = e.target.files?.[0];
           e.target.value = "";
-          if (file) void upload(file);
+          if (file) void upload(file, opened.current ?? save);
         }}
       />
     </div>

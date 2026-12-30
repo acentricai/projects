@@ -5,7 +5,7 @@ import type { Query } from "../api/live.ts";
 export const setupFacts: Query<Setup> = {
   key: "setup",
   load: (signal) => call("GET /v1/setup", { signal }),
-  changedBy: ({ kind }) => ["account", "github", "owner", "project"].includes(kind),
+  changedBy: ({ kind }) => ["account", "github", "machine", "owner", "project"].includes(kind),
 };
 
 /** What this tab went past: a list that could still grow, or the start of the first project. */
