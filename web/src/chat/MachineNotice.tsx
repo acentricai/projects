@@ -1,18 +1,14 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
-import { call, explain, request } from "../api/client.ts";
+import { call, explain } from "../api/client.ts";
 import type { Member, MemberMachine } from "../api/generated.ts";
 import type { Project } from "../data/projects.ts";
 import { Button, useToast } from "../ui/index.ts";
 
-// The people piece adds this field and the route for a member's retry.
-// Then this file uses call() and the generated types.
-type Machine = MemberMachine & { retryable?: boolean };
-
 type Props = {
   project: Project;
   member: Member;
-  machine: Machine;
+  machine: MemberMachine;
   /** Shows the state that Core answered with, or reads it. */
   onChange: (machine?: MemberMachine) => void;
 };
@@ -60,14 +56,15 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
   const retry = () =>
     send(async () => {
       key.current ||= crypto.randomUUID();
-      if (member.role === "manager") {
-        await call("POST /v1/projects/{project}/provision", {
-          params: { project: project.id },
-          key: key.current,
-          body: { attempt: project.setup?.attempt ?? 0, use_project_setup: false },
-        });
-        onChange();
-      } else onChange(await request<MemberMachine>("POST", `/v1/projects/${project.id}/members/${member.id}/provision`, { key: key.current }));
+      const params = { project: project.id, member: member.id };
+      if (member.role === "member") {
+        onChange(await call("POST /v1/projects/{project}/members/{member}/provision", { params, key: key.current, body: { use_project_setup: false } }));
+        return;
+      }
+      // The Manager and its Machine are set up with the project.
+      const body = { attempt: project.setup?.attempt ?? 0, use_project_setup: false };
+      await call("POST /v1/projects/{project}/provision", { params: { project: project.id }, key: key.current, body });
+      onChange();
     });
 
   if (machine.state === "restarting")

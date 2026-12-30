@@ -447,19 +447,19 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   ] as const) {
     const [read] = await Promise.all([
       p.waitForResponse((r) => r.url().includes(member.id + "/messages")),
-      chat.set(member, { machine: { state, reason, restartable: true } }),
+      chat.set(member, { machine: { state, reason, restartable: true, retryable: false } }),
     ]);
     await read.finished();
     await p.waitForTimeout(100);
     assert.equal(await p.locator(".chat-problem").count(), 0, state);
   }
-  chat.set(member, { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: true } });
+  chat.set(member, { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: true, retryable: false } });
   await p.getByText("The setup script ended with an error.").waitFor();
   assert.equal(await button(p, "Restart").count(), 0); // A restart would not repeat the setup.
-  chat.set(member, { machine: { state: "not_answering", reason, restartable: false } });
+  chat.set(member, { machine: { state: "not_answering", reason, restartable: false, retryable: false } });
   await p.getByText(reason).waitFor(); // An own Machine: nobody can restart it from here.
   assert.equal(await button(p, "Restart").count(), 0);
-  chat.set(member, { machine: { state: "not_answering", reason, restartable: true } });
+  chat.set(member, { machine: { state: "not_answering", reason, restartable: true, retryable: false } });
   await button(p, "Restart").click();
   await p.getByRole("dialog", { name: "Restart this Machine?" }).waitFor();
   await shot(p, "machine-restart");
@@ -478,7 +478,7 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   assert.equal(await p.getByRole("dialog").count(), 0);
   assert.equal(chat.restarts.length, 1);
   fake.silent = false;
-  chat.set(member, { machine: { state: "ready", restartable: true } });
+  chat.set(member, { machine: { state: "ready", restartable: true, retryable: false } });
   await p.getByText("Restarting the Machine…").waitFor({ state: "detached" });
   await button(p, "Manager").click();
   await p.getByText("Start your work in Default").waitFor();
@@ -499,6 +499,7 @@ test("starts a failed setup again, for a member and for the Manager", async () =
   await again.click();
   await again.waitFor({ state: "detached" });
   assert.equal(chat.retries.size, 1); // The same request, sent twice.
+  assert.deepEqual([...chat.retries.values()], [{ member: member.id, body: { use_project_setup: false } }]);
   fake.silent = false;
   chat.set(member, failed);
   await again.click();

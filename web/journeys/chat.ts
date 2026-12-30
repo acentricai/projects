@@ -78,7 +78,7 @@ export function fakeChat(fake: Fake) {
       fake.changed("member", member.id);
       return member;
     },
-    set(member: Member, change: Partial<Member> & { stop?: Stop; machine?: MemberMachine & { retryable?: boolean } }) {
+    set(member: Member, change: Partial<Member> & { stop?: Stop }) {
       Object.assign(member, change);
       fake.changed("member", member.id);
     },
@@ -137,7 +137,7 @@ export function fakeChat(fake: Fake) {
 
   function retry(member: Member, { key, body }: Call) {
     if (!key) throw new Failure("invalid");
-    const machine: MemberMachine = { state: "starting", restartable: false };
+    const machine: MemberMachine = { state: "starting", restartable: false, retryable: false };
     if (!chat.retries.has(key)) chat.set(member, { machine });
     chat.retries.set(key, { member: member.id, body });
     return machine;
@@ -192,7 +192,7 @@ export function fakeChat(fake: Fake) {
       const member = find(rest);
       if (!key || !(rest.body as RestartMachine).confirm) throw new Failure("invalid");
       if (!chat.restarts.includes(key)) chat.restarts.push(key);
-      const machine: MemberMachine = { state: "restarting", restartable: true };
+      const machine: MemberMachine = { state: "restarting", restartable: true, retryable: false };
       chat.set(member, { machine });
       return machine;
     },
