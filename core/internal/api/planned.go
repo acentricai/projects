@@ -17,8 +17,6 @@ var planned = []string{
 	"GET /v1/machine-links",
 	"POST /v1/machine-links",
 	"DELETE /v1/machine-links/{link}",
-	"GET /v1/boat",
-	"PUT /v1/boat",
 	"GET /v1/machines",
 	"GET /v1/machines/{machine}",
 	"DELETE /v1/machines/{machine}",
