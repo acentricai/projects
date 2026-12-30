@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -195,6 +196,37 @@ func unchecked(ctx context.Context, err error) error {
 		return accounts.ErrDenied
 	}
 	return problem.Unavailable.Errorf("the account cannot be used now, check that it is signed in")
+}
+
+// SendAgent sends a message of an agent with files from its Machine. From says who
+// that is, and fails if the agent may not send any more. It is asked again after the
+// files have been read, which can take long.
+func (m Mail) SendAgent(ctx context.Context, from func(*store.Tx) (team.Subject, error), d messages.Draft) (sent messages.Message, err error) {
+	if len(d.Attachments) > 0 {
+		if err := m.DB.Read(ctx, func(tx *store.Tx) (err error) { d.From, err = from(tx); return err }); err != nil {
+			return sent, err
+		}
+		d.Files = m.Messages.Capture(ctx, d)
+		defer func() {
+			// No reason to doubt a message that was sent. They expire anyway.
+			if err := m.Messages.Discard(ctx, d.Files); err != nil {
+				slog.Warn("unused attachments could not be removed", "error", err)
+			}
+		}()
+	}
+	err = m.DB.Write(ctx, func(tx *store.Tx) error {
+		who, err := from(tx)
+		if err != nil {
+			return err
+		}
+		if len(d.Attachments) > 0 && (who.Agent != d.From.Agent || who.Machine != d.From.Machine) {
+			return problem.Denied.Errorf("the sender has changed")
+		}
+		d.From = who
+		sent, err = m.Deliver(tx, d)
+		return err
+	})
+	return sent, err
 }
 
 // Deliver appends a message in tx. A direct message to an archived member reopens

@@ -116,7 +116,7 @@ func newDesk(t *testing.T) *desk {
 	var err error
 	d.Loop, err = loop.New(t.Context(), d.DB, d.Log, d.Accounts)
 	check(t, err)
-	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, storetest.Dir(t))
+	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, nil, storetest.Dir(t))
 	check(t, err)
 	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
 	member := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}

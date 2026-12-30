@@ -123,18 +123,11 @@ func (n *Native) Call(ctx context.Context, at loop.Attempt, c provider.ToolCall,
 		if msg.To == "self" {
 			return toolError("Choose a recipient. Self-messages are available from tools message send self in Bash.")
 		}
-		if len(msg.Attachments) > 0 {
-			return toolError("Attachments are not available yet.")
+		m, err := n.Mail.SendAgent(ctx, func(tx *store.Tx) (team.Subject, error) { return n.current(tx, at) },
+			messages.Draft{Key: messages.Key(at.Run, c.ID), To: msg.To, Content: msg.Content, ReplyTo: msg.ReplyTo, Attachments: msg.Attachments})
+		if ctx.Err() != nil {
+			return provider.ToolResult{}, ctx.Err()
 		}
-		var m messages.Message
-		err := n.DB.Write(ctx, func(tx *store.Tx) error {
-			who, err := n.current(tx, at)
-			if err != nil {
-				return err
-			}
-			m, err = n.Mail.Deliver(tx, messages.Draft{From: who, Key: messages.Key(at.Run, c.ID), To: msg.To, Content: msg.Content, ReplyTo: msg.ReplyTo})
-			return err
-		})
 		if err != nil {
 			return toolError(messageError(err))
 		}
@@ -157,6 +150,12 @@ func (n *Native) Call(ctx context.Context, at loop.Attempt, c provider.ToolCall,
 			case <-wait.Done():
 			}
 		}()
+	}
+	// A command may use the attachments that the model has just been told about.
+	if n.Mail.Messages != nil {
+		if err := n.Mail.Messages.Settled(wait, at.Agent); err != nil && wait.Err() == nil {
+			return provider.ToolResult{}, err
+		}
 	}
 	receipt, err := n.Bash.Invoke(wait, scope(at), c.ID, c.Arguments, func(tx *store.Tx) error {
 		if err := wait.Err(); err != nil {

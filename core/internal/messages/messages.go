@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
@@ -27,7 +28,11 @@ var Schema = store.Schema{Module: "messages", Files: schema}
 type Service struct {
 	log   *events.Log
 	loop  *loop.Service
-	files *files // Nil without Open.
+	files *files // Nil without Open, as are the others.
+
+	machines *machines.Service
+	pending  chan struct{} // There may be something to deliver.
+	settled  signal        // A delivery has ended.
 }
 
 // New returns a service that cannot keep attachments. See Open.
@@ -60,6 +65,13 @@ func ref(number int64) string {
 	return "m" + strconv.FormatInt(number, 10)
 }
 
+// Number reads a reference such as m42.
+func Number(ref string) (int64, bool) {
+	digits, ok := strings.CutPrefix(ref, "m")
+	n, err := strconv.ParseInt(digits, 10, 64)
+	return n, ok && err == nil && n > 0 && strconv.FormatInt(n, 10) == digits
+}
+
 // Draft is a message to send.
 type Draft struct {
 	From    team.Subject
@@ -70,7 +82,8 @@ type Draft struct {
 	// message. Clients choose their own. For a tool call, use Key.
 	Key string
 	// Attachments are as the request names them, so that a retry can be recognized
-	// without their contents. Files has the same ones, prepared by Uploads.
+	// without their contents. Files has the same ones, prepared by Uploads or
+	// Capture.
 	Attachments []string
 	Files       Files
 	// Also names what else the request does. A retry must do the same.
@@ -149,7 +162,7 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 		if quoted, err = between(tx, m, d.ReplyTo); err != nil {
 			return Message{}, err
 		}
-		m.ReplyTo, m.Excerpt = quoted.Number, excerpt(quoted.Content)
+		m.ReplyTo, m.Excerpt = quoted.Number, excerpt(quoted.Content, maxExcerpt)
 	}
 	err = tx.QueryRow(`INSERT INTO messages(id, project, member, sender, recipient, delivery, content, reply_to, excerpt, at, key, digest)
  VALUES(?, ?, ?, ?, ?, ?, ?, nullif(?, 0), ?, ?, ?, ?) RETURNING number`,
@@ -157,12 +170,12 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	if err := claim(tx, &m, d.Files.list); err != nil {
+	if err := s.claim(tx, &m, to, d.Files.list); err != nil {
 		return Message{}, err
 	}
 	if to.Delivery != team.ToHuman {
 		in := input(m, d.From, to.Subject, quoted)
-		in.Images = d.Files.images
+		in.Attachments, in.Images = m.Paths(), d.Files.images
 		if err := s.loop.Enqueue(tx, to.Agent, in); err != nil {
 			return Message{}, err
 		}
@@ -209,11 +222,11 @@ func (s *Service) record(tx *store.Tx, m Message, from, to team.Subject) error {
 
 func valid(s string) bool { return utf8.ValidString(s) && !strings.ContainsRune(s, 0) }
 
-// excerpt is one line of up to 160 characters.
-func excerpt(content string) string {
+// excerpt returns up to limit characters of a text on one line.
+func excerpt(content string, limit int) string {
 	runes := []rune(strings.Join(strings.Fields(content), " "))
-	if len(runes) > maxExcerpt {
-		return string(runes[:maxExcerpt-1]) + "…"
+	if len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
 	}
 	return string(runes)
 }
@@ -247,9 +260,8 @@ func Sent(tx *store.Tx, from team.Subject, key string) (Message, bool, error) {
 // between finds a message that the two participants of m exchanged before.
 func between(tx *store.Tx, m Message, reply string) (Message, error) {
 	none := problem.NotFound.Errorf("there is no message %s in this conversation", reply)
-	digits, ok := strings.CutPrefix(reply, "m")
-	number, err := strconv.ParseInt(digits, 10, 64)
-	if !ok || err != nil || ref(number) != reply {
+	number, ok := Number(reply)
+	if !ok {
 		return Message{}, none
 	}
 	old, _, err := scan(tx.QueryRow(columns+`WHERE number=? AND project=? AND (sender=? AND recipient=? OR sender=? AND recipient=?)`,
