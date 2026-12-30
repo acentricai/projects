@@ -11,6 +11,7 @@ import "./chat.css";
 import { Composer } from "./Composer.tsx";
 import { Conversation } from "./Conversation.tsx";
 import type { Mailbox, Thread } from "./history.ts";
+import { MachineNotice } from "./MachineNotice.tsx";
 import { memberList } from "./members.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
 import { allows, sameChoice, useModels } from "./models.ts";
@@ -90,6 +91,7 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
   const choice = draft.choice ?? saved;
   const selected = models.entries.find(({ account, model }) => account.id === choice?.account && model.id === choice.model);
 
+  const machine = member?.machine;
   const offline = !!error;
   const status = member?.stop && stopText(member, member.stop);
   const disabled = sending || resuming || offline || (!isNew && !member);
@@ -272,6 +274,18 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
             )
           )}
         </div>
+      )}
+      {member && machine && (
+        <MachineNotice
+          project={project}
+          member={member}
+          machine={machine}
+          onChange={(machine) => {
+            if (machine) return show({ ...member, machine } as Member);
+            if (mailbox) live.refresh(mailbox.query);
+            live.refresh(memberList(project.id));
+          }}
+        />
       )}
       <Composer
         input={input}

@@ -24,6 +24,9 @@ var memberRoutes = []Route{
 	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}", For: Operator},
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/archive", For: Operator, Response: Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/unarchive", For: Operator, Response: Member{}},
+	// The latest entries, or with ?after= those behind a position. Zero is the start.
+	// ?agent=, ?kind= and ?limit= are those of the transcript.
+	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/activity", For: Operator, Response: Activity{}},
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/setup/logs", For: Operator}, // Text.
 }
 
@@ -118,4 +121,34 @@ type EditMember struct {
 // instead of the one that failed, and is "invalid" if no script has failed.
 type RetrySetup struct {
 	UseProjectSetup bool `json:"use_project_setup"`
+}
+
+// Activity is what a member and its subagents do and have just done. Texts have up
+// to 240 characters. The transcript has all of it.
+type Activity struct {
+	Current []Work   `json:"current"` // In the order it started.
+	Recent  []Glance `json:"recent"`  // The oldest first.
+}
+
+// Work is a turn or a command that runs now.
+type Work struct {
+	Agent      id.Agent  `json:"agent"`
+	Name       string    `json:"name,omitempty"` // Of the subagent.
+	Since      time.Time `json:"since"`
+	Phase      string    `json:"phase"` // starting, inference, tools, compacting, settling, recovering, or bash for a command
+	Model      string    `json:"model,omitempty"`
+	Command    string    `json:"command,omitempty"`
+	Background bool      `json:"background,omitzero"`
+}
+
+// Glance is an entry of a transcript in short.
+type Glance struct {
+	Position int64     `json:"position"`
+	At       time.Time `json:"at"`
+	Agent    id.Agent  `json:"agent"`
+	Kind     string    `json:"kind"`
+	Outcome  string    `json:"outcome"` // Of the turn, see Entry.
+	Text     string    `json:"text,omitempty"`
+	Tool     string    `json:"tool,omitempty"`
+	Failed   bool      `json:"failed,omitzero"`
 }

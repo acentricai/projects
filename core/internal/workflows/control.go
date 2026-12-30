@@ -83,7 +83,7 @@ func (s Members) RetrySetup(ctx context.Context, find Who, key string, latest bo
 
 // Archive puts a member to rest with its subagents and automations, or only one
 // subagent. Running turns end. Commands continue, and nothing is lost: waiting
-// messages, pauses and the Machine stay as they are. The Manager is never archived.
+// messages, pauses and the Machine stay as they are. Only project deletion can archive a Manager.
 // Mail.Reopen undoes it.
 func (s Members) Archive(tx *store.Tx, who team.Subject) error {
 	if who.Role != team.Member && who.Role != team.Subagent {
@@ -100,6 +100,10 @@ func (s Members) Archive(tx *store.Tx, who team.Subject) error {
 		}
 		agents = member.Agents()
 	}
+	return s.archive(tx, who, agents)
+}
+
+func (s Members) archive(tx *store.Tx, who team.Subject, agents []id.Agent) error {
 	states, err := s.Loop.Status(tx, agents)
 	if err != nil {
 		return err

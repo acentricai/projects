@@ -72,7 +72,8 @@ test("writes to the Manager with another model, and repeats a lost send only onc
     next: { account: "a-claude", model: "claude-opus-5-6", reasoning: "high" },
   });
   assert.equal(await conversation(p).getByRole("article").count(), 2);
-  assert.equal(await field(p).inputValue(), "");
+  // The reply can overtake the answer to the send.
+  await p.waitForFunction(() => document.querySelector("textarea")!.value === "");
   assert.equal(await reply.getByRole("blockquote").count(), 0); // It answers the message above.
   assert.equal((await composer.boundingBox())!.y, before.y);
   await shot(p, "manager-chat");
@@ -463,6 +464,119 @@ test("says why a member does not work, and resumes it with its own model", async
   await field(p).press("Enter");
   await said(p, "Member").waitFor();
   await p.getByRole("img", { name: "Archived" }).waitFor({ state: "detached" });
+});
+
+test("says that a Machine hangs, and restarts it only after a question", async () => {
+  const { fake, chat } = await two();
+  const member = chat.add("pr-one", "Night shift");
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  await heading(p, "Night shift");
+  const reason = "The Machine has not answered for 5 minutes.";
+  for (const [state, reason] of [
+    ["starting", undefined],
+    ["ready", "Old news."],
+    ["offline", "It sleeps."],
+  ] as const) {
+    const [read] = await Promise.all([
+      p.waitForResponse((r) => r.url().includes(member.id + "/messages")),
+      chat.set(member, { machine: { state, reason, restartable: true, retryable: false } }),
+    ]);
+    await read.finished();
+    await p.waitForTimeout(100);
+    assert.equal(await p.locator(".chat-problem").count(), 0, state);
+  }
+  chat.set(member, { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: true, retryable: false } });
+  await p.getByText("The setup script ended with an error.").waitFor();
+  assert.equal(await button(p, "Restart").count(), 0); // A restart would not repeat the setup.
+  chat.set(member, { machine: { state: "not_answering", reason, restartable: false, retryable: false } });
+  await p.getByText(reason).waitFor(); // An own Machine: nobody can restart it from here.
+  assert.equal(await button(p, "Restart").count(), 0);
+  chat.set(member, { machine: { state: "not_answering", reason, restartable: true, retryable: false } });
+  await button(p, "Restart").click();
+  await p.getByRole("dialog", { name: "Restart this Machine?" }).waitFor();
+  await shot(p, "machine-restart");
+  await button(p, "Cancel").click();
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(chat.restarts, []);
+
+  // The answer is lost, and the notice of the change too. The person tries again.
+  fake.silent = true;
+  await button(p, "Restart").click();
+  await intercept(p, "POST", "**/machine/restart", loseAnswer);
+  await button(p, "Restart Machine").click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  await button(p, "Restart Machine").click();
+  await p.getByText("Restarting the Machine…").waitFor();
+  assert.equal(await p.getByRole("dialog").count(), 0);
+  assert.equal(chat.restarts.length, 1);
+  fake.silent = false;
+  chat.set(member, { machine: { state: "ready", restartable: true, retryable: false } });
+  await p.getByText("Restarting the Machine…").waitFor({ state: "detached" });
+  await button(p, "Manager").click();
+  await p.getByText("Start your work in Default").waitFor();
+});
+
+test("starts a failed setup again, for a member and for the Manager", async () => {
+  const { fake, chat } = await two();
+  const member = chat.add("pr-one", "Night shift");
+  Object.assign(fake.projects[0]!, { setup: { attempt: 2 } });
+  const failed = { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: false, retryable: true } } as const;
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  const again = button(p, "Try again");
+  chat.set(member, failed);
+  fake.silent = true;
+  await intercept(p, "POST", "**/provision", loseAnswer);
+  await again.click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  assert.equal(chat.retries.size, 1); // The same request, sent twice.
+  assert.deepEqual([...chat.retries.values()], [{ member: member.id, body: { use_project_setup: true } }]);
+  fake.silent = false;
+  chat.set(member, failed);
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  assert.equal(chat.retries.size, 2); // A new failure.
+  chat.scriptRan = false;
+  chat.set(member, failed);
+  await again.click();
+  await again.waitFor({ state: "detached" });
+  assert.deepEqual([...chat.retries.values()].slice(1).map(({ body }) => body), [{ use_project_setup: true }, { use_project_setup: false }]);
+
+  await button(p, "Manager").click();
+  for (const latest of [false, true]) {
+    chat.scriptRan = latest;
+    chat.set(chat.manager(), failed);
+    await again.click();
+    await again.waitFor({ state: "detached" });
+    assert.deepEqual([...chat.retries.values()].at(-1), {
+      member: fake.projects[0]!.manager,
+      body: { attempt: 2, use_project_setup: latest },
+    });
+  }
+
+  // The next failure can come before anybody sees that the setup runs.
+  chat.failsAgain = true;
+  const retried = async (times: number) => {
+    const before = chat.retries.size;
+    for (let i = 1; i <= times; i++) {
+      await Promise.all([p.waitForResponse("**/provision"), again.click()]);
+      assert.equal(chat.retries.size, before + i);
+    }
+  };
+  chat.set(chat.manager(), failed);
+  await retried(2);
+  // An answer is lost, and the setup failed once more: that is another request.
+  await intercept(p, "POST", "**/provision", loseAnswer);
+  await again.click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  fake.projects[0]!.setup = { attempt: 3 };
+  await Promise.all([p.waitForResponse((r) => r.url().endsWith("/v1/projects")), fake.changed("project", "pr-one")]);
+  await retried(1);
+  assert.deepEqual([...chat.retries.values()].at(-1)!.body, { attempt: 3, use_project_setup: true });
+  await button(p, "Night shift").click();
+  chat.set(member, failed);
+  await retried(2);
 });
 
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
