@@ -10,6 +10,8 @@ var Routes = slices.Concat(
 	attachmentRoutes,
 	clientRoutes,
 	hostRoutes,
+	machineRoutes,
+	CommandRoutes,
 	memberRoutes,
 	messageRoutes,
 	ownerRoutes,

@@ -1,5 +1,14 @@
 // Made by `make types` from core/api. Do not edit.
 
+/** AttachMachine binds a Machine to an already enrolled Host. */
+export interface AttachMachine {
+  host_id: string;
+}
+
+export interface AttachedMachine {
+  id: string;
+}
+
 /**
  * Attachment is a file or directory in a message. One that no message has used
  * disappears after 24 hours.
