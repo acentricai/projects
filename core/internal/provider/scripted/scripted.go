@@ -343,6 +343,13 @@ func (s *session) Run(ctx context.Context, r provider.RunRequest, h provider.Han
 		s.turn, s.stop = nil, nil
 		s.status.RunID, s.status.RunRef, s.status.StartedAt = "", nil, time.Time{}
 		if err == nil {
+			// A message that came too late for the turn. As with the real providers, the
+			// checkpoint says that the model did not get it, so it can go into the next one.
+			select {
+			case r := <-t.Steers:
+				p.report.Steers = append(p.report.Steers, provider.SteerReceipt{AttemptID: r.Run.AttemptID, MessageID: r.MessageID, State: provider.SteerRejected})
+			default:
+			}
 			s.status.State = provider.SessionIdle
 			s.status.LastCommitted = &provider.RunCheckpoint{ConfigRevision: config.Revision, Settings: config.Settings, Steers: p.report.Steers, RunID: r.RunID, FinalSequence: p.sequence, CompletedAt: time.Now(), Usage: t.Usage}
 		} else {

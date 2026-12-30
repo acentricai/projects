@@ -83,7 +83,7 @@ func Resolve(tx *store.Tx, c Caller) (Subject, error) {
 }
 
 const subjects = `SELECT CASE WHEN a.parent IS NULL THEN m.role ELSE 'subagent' END, m.project, m.id, a.id, coalesce(a.parent, ''),
- coalesce(a.name, m.name), m.machine, a.cwd, a.archived OR m.archived FROM agents a JOIN members m ON m.id = a.member `
+ CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived FROM agents a JOIN members m ON m.id = a.member `
 
 func subject(row *sql.Row) (Subject, error) {
 	var s Subject

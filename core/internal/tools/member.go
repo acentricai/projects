@@ -46,9 +46,9 @@ func RegisterMembers(r *Registry, m Members) error {
 		})
 	}
 	return errors.Join(
-		add("create", "--name NAME --account ID --model ID [--reasoning LEVEL] [--machine-size SIZE] [--message TEXT] [--idempotency-key KEY]",
+		add("create", "--name NAME --account ID --model ID [--reasoning LEVEL] [--machine-size SIZE] [--resource NAME]... [--message TEXT] [--attach PATH]... [--idempotency-key KEY]",
 			"Start an independent member on a fresh Machine.",
-			"Choose a granted account and model with tools account list and tools account models ACCOUNT. Reasoning prefers high when available. Use --reasoning persistent where supported. Machine size defaults to the project setting. Override it for this member with small, default, large or xlarge. Pass the brief with --message or pipe it using --stdin. Omit both for an idle member. The member gets no prior conversation. Provisioning runs concurrently with inference. Repeat the same request and idempotency key to recover a lost response.",
+			"Choose a granted account and model with tools account list and tools account models ACCOUNT. Reasoning prefers high when available. Use --reasoning persistent where supported. Machine size defaults to the project setting. Override it for this member with small, default, large or xlarge. Repeat --resource to grant resources that you may delegate. Pass the brief with --message or pipe it using --stdin. Omit both for an idle member. Repeat --attach to send files or directories of yours with the brief, by their absolute or ~/ paths. The member gets no prior conversation. Provisioning runs concurrently with inference. Repeat the same request and idempotency key to recover a lost response.",
 			true, m.create),
 		add("list", "[--active] [--paused] [--archived] [--error] [--after CURSOR] [--limit N]",
 			"List unarchived members or use --archived for archived members only.",
@@ -122,7 +122,9 @@ func parseNewMember(call Call) (n workflows.NewMember, key string, err error) {
 	f.StringVar(&n.Choice.Model, "model", "", "")
 	level := f.String("reasoning", "", "")
 	f.StringVar(&n.Size, "machine-size", "", "")
+	f.Var((*paths)(&n.Resources), "resource", "")
 	f.StringVar(&n.Message, "message", "", "")
+	f.Var((*paths)(&n.Attach), "attach", "")
 	f.StringVar(&key, "idempotency-key", rand.Text(), "")
 	if err := f.read(call.Args); err != nil {
 		return n, "", err
@@ -228,21 +230,7 @@ func (m Members) setupRetry(ctx context.Context, who workflows.Who, call Call) (
 	if err := f.read(rest); err != nil {
 		return nil, err
 	}
-	member, err := m.one(ctx, who, []string{name})
-	if err != nil {
-		return nil, err
-	}
-	// The attempt that is on record now is the one that the caller wants to repeat.
-	seen, err := m.Machines.Status(ctx, member.Machine)
-	if err != nil {
-		return nil, err
-	}
-	err = m.DB.Write(ctx, func(tx *store.Tx) error {
-		if _, err := find(tx, who, name); err != nil {
-			return err
-		}
-		return workflows.Provisioning{Log: m.Work.Log, Machines: m.Machines, Loop: m.Work.Loop}.RetrySetup(tx, member, seen, *latest)
-	})
+	member, err := m.Work.RetrySetup(ctx, func(tx *store.Tx) (team.Subject, error) { return find(tx, who, name) }, "", *latest)
 	if err != nil {
 		return nil, err
 	}

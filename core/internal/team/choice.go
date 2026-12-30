@@ -69,7 +69,7 @@ func (s *Service) SetSelections(tx *store.Tx, m id.Member, before, next []Select
 	if slices.Equal(next, before) {
 		return nil
 	}
-	if _, err := tx.Exec(`UPDATE members SET account=? WHERE id=?`, account, m); err != nil {
+	if _, err := tx.Exec(`UPDATE members SET account=?, revision=revision+1 WHERE id=?`, account, m); err != nil {
 		return err
 	}
 	return s.touch(tx, m)
