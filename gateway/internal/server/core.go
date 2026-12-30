@@ -1,18 +1,24 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/gateway/internal/devices"
+	"github.com/acentricai/projects/gateway/internal/previews"
 )
 
 // Core sees only these headers of a browser. In particular no cookies, nothing
@@ -24,6 +30,7 @@ var passed = []string{
 
 // core is the connection to client.sock.
 type core struct {
+	socket    string
 	transport *http.Transport
 	proxy     *httputil.ReverseProxy
 }
@@ -31,7 +38,7 @@ type core struct {
 type deviceKey struct{}
 
 func newCore(socket string) *core {
-	c := &core{transport: &http.Transport{
+	c := &core{socket: socket, transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, "unix", socket)
 		},
@@ -103,4 +110,92 @@ func (c *core) drop(ctx context.Context, device string) error {
 		return fmt.Errorf("Core answered %s", res.Status)
 	}
 	return nil
+}
+
+// CheckPreview and ConnectPreview are for the package previews.
+func (c *core) CheckPreview(ctx context.Context, device, project string, port uint16) (string, time.Duration, error) {
+	body, err := json.Marshal(api.CheckPreview{Port: port})
+	if err != nil {
+		return "", 0, err
+	}
+	r, err := http.NewRequestWithContext(ctx, "POST", previewsOf(project), bytes.NewReader(body))
+	if err != nil {
+		return "", 0, err
+	}
+	r.Header.Set(api.ClientHeader, device)
+	r.Header.Set("Content-Type", "application/json")
+	res, err := c.transport.RoundTrip(r)
+	if err != nil {
+		return "", 0, noAnswer(ctx, err)
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return "", 0, refusal(res)
+	}
+	var p api.Preview
+	if err := json.UnmarshalRead(res.Body, &p); err != nil || p.Machine == "" {
+		return "", 0, errors.Join(errors.New("Core did not name a Machine"), err)
+	}
+	return string(p.Machine), time.Duration(p.LeftMillis) * time.Millisecond, nil
+}
+
+func (c *core) ConnectPreview(ctx context.Context, device, project, machine string, port uint16) (_ net.Conn, err error) {
+	r, err := http.NewRequest("GET", fmt.Sprintf("%s/%d?machine=%s", previewsOf(project), port, url.QueryEscape(machine)), nil)
+	if err != nil {
+		return nil, err
+	}
+	r.Header = http.Header{api.ClientHeader: {device}, "Connection": {"Upgrade"}, "Upgrade": {"tcp"}}
+	conn, err := new(net.Dialer).DialContext(ctx, "unix", c.socket)
+	if err != nil {
+		return nil, noAnswer(ctx, err)
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer func() {
+		if !stop() && err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			conn.Close()
+		}
+	}()
+	if err := r.Write(conn); err != nil {
+		return nil, noAnswer(ctx, err)
+	}
+	in := bufio.NewReader(conn)
+	res, err := http.ReadResponse(in, r)
+	if err != nil {
+		return nil, noAnswer(ctx, err)
+	}
+	if res.StatusCode != http.StatusSwitchingProtocols {
+		return nil, refusal(res)
+	}
+	return bufferedConn{conn, in}, nil
+}
+
+func previewsOf(project string) string {
+	return "http://core/v1/projects/" + url.PathEscape(project) + "/manager/previews"
+}
+
+// bufferedConn starts with what was read together with the answer.
+type bufferedConn struct {
+	net.Conn
+	in *bufio.Reader
+}
+
+func (c bufferedConn) Read(p []byte) (int, error) { return c.in.Read(p) }
+
+func noAnswer(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	slog.Error("Core did not answer", "error", err)
+	return &previews.Refusal{Status: http.StatusBadGateway, Code: api.CodeUnavailable, Message: "Core is not running"}
+}
+
+func refusal(res *http.Response) error {
+	var e api.Error
+	if err := json.UnmarshalRead(io.LimitReader(res.Body, 64<<10), &e); err != nil || e.Code == "" {
+		return fmt.Errorf("Core answered %s", res.Status)
+	}
+	return &previews.Refusal{Status: res.StatusCode, Code: e.Code, Message: e.Message}
 }
