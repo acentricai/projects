@@ -168,7 +168,8 @@ func TestAutomationEventScopeAndFeedback(t *testing.T) {
 	}
 	o.owner(func(a Access) error {
 		d, err := a.Get(script.ID)
-		if d.cursor != 5 {
+		all, e := o.log.Journal(a.tx, o.member.Project, 0, 100)
+		if e != nil || d.cursor != all[len(all)-1].Number {
 			t.Fatal("ignored work did not advance cursor")
 		}
 		return err

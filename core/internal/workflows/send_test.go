@@ -77,7 +77,8 @@ func (r refused) Run(context.Context, provider.RunRequest, provider.Handlers) (p
 
 func (s *shop) Models(ctx context.Context) (out provider.Catalog, err error) {
 	for _, m := range s.models {
-		out = append(out, provider.Model{Provider: "scripted", ID: m, Name: m})
+		levels := provider.ReasoningCapabilities{Supported: new(true), Levels: []provider.Reasoning{provider.ReasoningLow, provider.ReasoningHigh}}
+		out = append(out, provider.Model{Provider: "scripted", ID: m, Name: m, Capabilities: provider.ModelCapabilities{Reasoning: levels}})
 	}
 	return out, s.check()
 }
@@ -149,9 +150,13 @@ func newDesk(t *testing.T) *desk {
 	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, d.machines, storetest.Dir(t))
 	check(t, err)
 	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
-	member := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
+	member := team.NewMember{Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
 	grants := accounts.Grants{d.one: {scripted.Model: {}, "both": {}, "old": {}}, d.two: {scripted.Model: {}, "both": {}, "old": {}}}
 	check(t, d.write(func(tx *store.Tx) error {
+		var err error
+		if member.Machine, err = d.machines.Attach(tx, id.New[id.Host]()); err != nil {
+			return err
+		}
 		manager, err := d.Team.CreateProject(tx, team.NewProject{Name: "Test", Grants: grants, Manager: member})
 		if err != nil {
 			return err

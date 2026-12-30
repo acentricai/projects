@@ -7,6 +7,7 @@ import { Button, ProviderMark } from "../ui/index.ts";
 import { accountLabel, providers } from "../ui/providers.ts";
 import { ModelRow } from "./ModelRow.tsx";
 import { useAccountSettings } from "./useAccountSettings.ts";
+import "../ui/account-card.css";
 import "./accounts.css";
 
 export function Accounts({ project }: { project: Project }) {

@@ -52,11 +52,16 @@ func start(t *testing.T, s *Server) (client, operator *http.Client) {
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx, lns[0], lns[1]) }()
 	t.Cleanup(func() {
+		// A client can have dialed a connection that it never used. The server waits
+		// for its first request, for as long as it waits for anything.
+		for _, c := range clients {
+			c.CloseIdleConnections()
+		}
 		cancel()
 		select {
 		case err := <-done:
 			check(t, err)
-		case <-time.After(4 * time.Second):
+		case <-time.After(10 * time.Second):
 			t.Error("did not stop")
 		}
 	})

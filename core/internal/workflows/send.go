@@ -147,13 +147,17 @@ func (m Mail) move(tx *store.Tx, member id.Member, p move) error {
 	if err := m.Team.SetSelections(tx, member, p.before, p.next); err != nil {
 		return err
 	}
-	var changed []id.Agent
+	return m.Loop.ChoiceChanged(tx, p.changed())
+}
+
+// changed returns the agents that get another choice.
+func (p move) changed() (out []id.Agent) {
 	for i, x := range p.next {
 		if x.Choice != p.before[i].Choice {
-			changed = append(changed, x.Agent)
+			out = append(out, x.Agent)
 		}
 	}
-	return m.Loop.ChoiceChanged(tx, changed)
+	return out
 }
 
 // Choose returns the selections of a member and its subagents after the member
@@ -269,8 +273,12 @@ func (m Mail) Deliver(tx *store.Tx, d messages.Draft) (messages.Message, error) 
 	return m.Messages.Append(tx, d)
 }
 
-// Reopen continues an archived member. Its archived subagents stay archived.
+// Reopen continues an archived member, or one subagent. A subagent that was archived
+// by itself stays archived when its member is reopened.
 func (m Mail) Reopen(tx *store.Tx, who team.Subject) error {
+	if who.Role == team.Subagent {
+		return m.Team.SetArchived(tx, who.Agent, false)
+	}
 	if !who.Archived || who.Role != team.Member {
 		return nil
 	}
