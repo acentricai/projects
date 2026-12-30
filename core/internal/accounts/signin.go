@@ -84,7 +84,10 @@ func (s *Service) StartLogin(ctx context.Context, client, kind string, k id.Acco
 		}
 	}
 	life, cancel := context.WithTimeout(s.life, 20*time.Minute)
-	t := &attempt{view: Login{ID: rand.Text(), Provider: kind, Account: k, Flow: flow, Status: "starting"}, cancel: cancel, done: make(chan struct{}), code: make(chan string, 1)}
+	t := &attempt{
+		view:   Login{ID: rand.Text(), Provider: kind, Account: k, Flow: flow, Status: "starting"},
+		cancel: cancel, done: make(chan struct{}), code: make(chan string, 1),
+	}
 	s.attempts[client] = t
 	s.ops.Go(func() {
 		defer close(t.done)
@@ -147,8 +150,19 @@ func (s *Service) signIn(ctx context.Context, t *attempt) error {
 		if e := s.finishCreation(context.Background(), a.ID, keep, v); e != nil {
 			return e
 		}
-	} else if e := s.observe(a.ID, v); e != nil {
-		return e
+	} else {
+		// Cancellation can race with the native credential write. A second
+		// attempt is safe only when the profile is still signed out.
+		if v.State == "unverified" && ctx.Err() != nil {
+			cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if s.signedOut(cleanup, a) {
+				v = Observation{State: "signed_out"}
+			}
+		}
+		if e := s.observe(a.ID, v); e != nil {
+			return e
+		}
 	}
 	if v.State != "connected" && err == nil {
 		return provider.ErrLogin

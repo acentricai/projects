@@ -139,14 +139,14 @@ func (s *Service) get(ctx context.Context, k id.Account) (a Account, err error) 
 func (s *Service) Inspect(ctx context.Context, k id.Account) (Account, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	a, err := s.get(ctx, k)
-	if err != nil {
-		return Account{}, err
-	}
 	s.mu.Lock()
 	live := s.live[k] != nil
 	s.mu.Unlock()
 	if live {
+		a, err := s.get(ctx, k)
+		if err != nil {
+			return Account{}, err
+		}
 		var saved error
 		read := false
 		err = s.with(ctx, k, func(ctx context.Context, p provider.Provider) error {
@@ -171,11 +171,14 @@ func (s *Service) Inspect(ctx context.Context, k id.Account) (Account, error) {
 		return Account{}, err
 	}
 	defer s.release(k)
-	a, err = s.get(ctx, k)
+	a, err := s.get(ctx, k)
 	if err != nil {
 		return Account{}, err
 	}
 	auth, err := s.authenticator(a, "")
+	if errors.Is(err, errProfile) {
+		return Account{}, err
+	}
 	var info provider.Account
 	if err == nil {
 		defer auth.Close()

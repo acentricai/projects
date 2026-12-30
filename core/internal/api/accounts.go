@@ -13,7 +13,7 @@ import (
 
 func accountView(s *accounts.Service, a accounts.Account) api.Account {
 	v := s.Observation(a.ID)
-	return api.Account{ID: a.ID, Name: a.Name, Provider: api.AccountProvider(a.Provider), Revision: 1,
+	return api.Account{ID: a.ID, Name: a.Name, Provider: api.AccountProvider(a.Provider), Revision: a.Revision, Compaction: a.Compaction,
 		State: api.AccountState(v.State), Email: v.Email, Plan: v.Plan, Workspace: v.Workspace, Problem: v.Problem}
 }
 

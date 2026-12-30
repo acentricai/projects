@@ -126,7 +126,7 @@ func (s *Service) home(k id.Account) string { return filepath.Join(s.dir, string
 
 func (s *Service) beginCreation(ctx context.Context, kind, name string) (Account, error) {
 	k := id.New[id.Account]()
-	a := Account{ID: k, Provider: kind, Name: name, Home: s.home(k), Created: time.Now().UTC()}
+	a := Account{ID: k, Revision: 1, Provider: kind, Name: name, Home: s.home(k), Created: time.Now().UTC()}
 	if !private(s.dir) {
 		return Account{}, errProfile
 	}
@@ -146,14 +146,21 @@ func (s *Service) beginCreation(ctx context.Context, kind, name string) (Account
 
 func (s *Service) finishCreation(ctx context.Context, k id.Account, keep bool, v Observation) error {
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
+		state := "ready"
 		if !keep {
-			_, err := tx.Exec(`UPDATE accounts SET lifecycle='removed' WHERE id=? AND lifecycle='creating'`, k)
+			state = "removed"
+		}
+		r, err := tx.Exec(`UPDATE accounts SET lifecycle=? WHERE id=? AND lifecycle='creating'`, state, k)
+		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE accounts SET lifecycle='ready' WHERE id=? AND lifecycle='creating'`, k); err != nil {
-			return err
+		if n, err := r.RowsAffected(); err != nil || n != 1 {
+			return ErrMissing
 		}
-		return s.publish(tx, k, v)
+		if keep {
+			return s.publish(tx, k, v)
+		}
+		return nil
 	})
 	if err != nil || keep {
 		return err
