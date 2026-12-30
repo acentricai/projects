@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,7 +28,9 @@ func (s *projectTest) deletion(t *testing.T) workflows.Provisioning {
 	engine, err := loop.New(t.Context(), s.db, s.log, s.ac)
 	check(t, err)
 	del := workflows.Provisioning{Log: s.log, Machines: s.ms, Loop: engine}
-	for pattern, h := range ProjectDeletion(workflows.Members{Mail: workflows.Mail{DB: s.db, Team: s.group, Loop: engine, Log: s.log, Automations: automations.New(s.db, s.log, nil, nil, nil)}, Machines: s.ms}) {
+	mail := workflows.Mail{DB: s.db, Team: s.group, Loop: engine, Log: s.log,
+		Automations: automations.New(s.db, s.log, nil, nil, nil)}
+	for pattern, h := range ProjectDeletion(workflows.Members{Mail: mail, Machines: s.ms}) {
 		s.mux.HandleFunc(pattern, h)
 	}
 	return del
@@ -61,6 +64,25 @@ func TestReturnPersonalMachine(t *testing.T) {
 	}
 	remove("", 400)
 	remove(p.Name+" ", 400)
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		manager, err := team.Primary(tx, p.ID, "")
+		if err != nil {
+			return err
+		}
+		if manager.Archived {
+			return errors.New("wrong name stopped the Manager")
+		}
+		m, err := s.ms.Reserve(tx, machines.Spec{Project: p.ID})
+		if err != nil {
+			return err
+		}
+		choice, _, _, err := team.Assignment(tx, manager.Agent)
+		if err != nil {
+			return err
+		}
+		_, err = s.group.CreateMember(tx, manager, team.NewMember{Name: "worker", Machine: m, Choice: choice})
+		return err
+	}))
 	net := network.New(s.db, s.ms, nil)
 	hostname, err := net.Expose(ctx, host, network.Port{Number: 9000})
 	check(t, err)
@@ -69,7 +91,11 @@ func TestReturnPersonalMachine(t *testing.T) {
 	remove(p.Name, 409)
 	check(t, s.db.Write(ctx, lease.HoldCommand))
 	lease.Release()
-	remove(p.Name, 409)
+	var blocked api.Error
+	s.request(t, "DELETE", path, "", api.DeleteProject{Name: p.Name}, 409, &blocked)
+	if blocked.Code != api.CodeConflict || !strings.Contains(blocked.Message, "command") {
+		t.Fatal(blocked)
+	}
 	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
 		if err := s.ms.ReleaseCommand(tx, s.in.Machine); err != nil {
 			return err
@@ -83,6 +109,11 @@ func TestReturnPersonalMachine(t *testing.T) {
 		return err
 	}))
 	remove(p.Name, 500)
+	var retained api.Project
+	s.request(t, "GET", path, "", nil, 200, &retained)
+	if retained.MemberCount != 1 {
+		t.Fatal("rollback lost a member")
+	}
 	check(t, s.db.Write(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`DROP TRIGGER refuse`); return err }))
 	ports, err := net.List(ctx, host)
 	check(t, err)
