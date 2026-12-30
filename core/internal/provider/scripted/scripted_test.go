@@ -127,3 +127,24 @@ func TestRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A message can come between the last look for one and the end of the turn.
+func TestLateSteer(t *testing.T) {
+	_, s, turns := newSession(t)
+	turn, kinds, out := start(t, t.Context(), s, turns, "one")
+	st, err := s.Status(t.Context())
+	check(t, err)
+	attempt := st.RunRef.AttemptID
+	if _, err := s.Steer(t.Context(), provider.SteerRequest{Run: *st.RunRef, MessageID: "late", Text: "also this"}); err != nil {
+		t.Fatal(err)
+	}
+	turn.Finish("done")
+	o := <-out
+	check(t, o.err)
+	st, err = s.Status(t.Context())
+	check(t, err)
+	want := provider.SteerReceipt{AttemptID: attempt, MessageID: "late", State: provider.SteerRejected}
+	if got := st.LastCommitted.Steers; len(*kinds) != 1 || len(got) != 1 || got[0] != want {
+		t.Fatal(got, *kinds)
+	}
+}
