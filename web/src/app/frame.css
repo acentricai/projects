@@ -1,0 +1,204 @@
+.home {
+  --sidebar-width: min(248px, calc(100vw - 56px));
+  display: flex;
+  height: 100dvh;
+  padding: 8px;
+  overflow: clip;
+  background: var(--rail);
+  animation: ade-fade var(--enter) var(--smooth) backwards;
+}
+.home > aside {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--sidebar-width);
+  margin-left: -8px;
+  transition: margin-left var(--slide);
+}
+.home > main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border: var(--stroke);
+  border-radius: var(--radius-frame);
+  background: var(--app);
+  box-shadow: var(--shadow-sm);
+}
+.home:not([data-settings]) > main {
+  display: flex;
+  overflow: hidden;
+}
+.workspace-center {
+  flex: 1;
+  min-width: 0;
+}
+.home[data-settings] .workspace-center {
+  display: contents;
+}
+.workspace-header {
+  height: var(--toolbar);
+  padding: 0 12px;
+}
+.workspace-header .ade-btn {
+  position: relative;
+  z-index: 1;
+}
+.home[data-mobile] {
+  padding: 0;
+}
+.home[data-mobile] > aside {
+  margin-left: 0;
+}
+.home[data-mobile] > main {
+  flex: 0 0 100%;
+  border: 0;
+  border-radius: 0;
+}
+.home[data-mobile] .workspace-header {
+  padding: 0 4px;
+}
+.home[data-mobile] .workspace-header .ade-btn {
+  width: 44px;
+  height: 44px;
+}
+.home[data-mobile] .workspace-header svg {
+  width: 18px;
+  height: 18px;
+}
+.home > aside[inert] {
+  margin-left: calc(-1 * var(--sidebar-width));
+  visibility: hidden;
+  transition:
+    margin-left var(--slide),
+    visibility 0s var(--panel);
+}
+.sidebar-shade {
+  position: absolute;
+  inset: 0;
+  background: #0006;
+}
+.sidebar-bar {
+  display: flex;
+  align-items: center;
+  height: var(--toolbar);
+  padding: 0 12px;
+}
+.sidebar-trigger {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  padding: 6px;
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  font: 440 13px/20px var(--sans);
+  text-align: left;
+  transition: background-color var(--ui);
+}
+.sidebar-trigger:is(:hover, [data-state="open"]) {
+  background: var(--active);
+}
+.sidebar-trigger > svg.lucide {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+  color: var(--muted);
+}
+.sidebar-tab {
+  flex: none;
+  height: 28px;
+  margin: 6px 12px 0;
+  padding: 6px 8px 6px 6px;
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+  font: 400 13px/20px var(--sans);
+  transition: background-color var(--slide);
+}
+.sidebar-tab > svg {
+  color: var(--muted);
+}
+.sidebar-tab[data-unread]::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: #f97316;
+}
+.sidebar-tab:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+:is(.sidebar-trigger, .sidebar-menu) .avatar {
+  border-radius: var(--radius-xs);
+}
+.sidebar-footer {
+  display: flex;
+  flex-direction: column;
+  margin-top: auto;
+}
+.sidebar-footer > hr {
+  margin: 0 12px;
+  height: var(--hair);
+  border: 0;
+  background: var(--soft);
+}
+.profile-bar .sidebar-trigger:focus-visible {
+  outline: none;
+  background: var(--active);
+}
+.profile-bar .avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+}
+.settings-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 12px;
+}
+.settings-tabs .sidebar-tab {
+  margin-top: 0;
+}
+.sidebar-tab[aria-current] {
+  background: var(--active);
+  color: var(--ink);
+  font-weight: 440;
+}
+.sidebar-tab[aria-current] > svg {
+  color: inherit;
+}
+.project-menu {
+  padding: 6px;
+  background: var(--app);
+  color: var(--secondary);
+}
+.project-menu-heading {
+  padding: 6px 8px 4px;
+  font: 440 11px/16px var(--sans);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.project-menu .sidebar-item {
+  height: 32px;
+  gap: 10px;
+  font: 400 13px/20px var(--sans);
+}
+.project-menu .sidebar-item[data-state="checked"] {
+  color: var(--ink);
+}
+.project-menu .sidebar-item[data-disabled] {
+  opacity: 0.75;
+}
+.project-menu .sidebar-item svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.project-menu .sidebar-item:not([data-highlighted]) > svg:first-child {
+  color: var(--muted);
+}
+.project-menu .ade-sep {
+  margin: 6px -6px;
+}
