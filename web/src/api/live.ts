@@ -1,4 +1,4 @@
-import { CallError } from "./client.ts";
+import { CallError, readChangeHeader } from "./client.ts";
 
 /** Something that may be different now. An empty id means any object of the kind. */
 export type Signal<Kind extends string = string> = { kind: Kind; id: string; project?: string };
@@ -24,6 +24,10 @@ type Entry = {
   urgent: boolean;
   reading: boolean;
   edits: number;
+  /** Projects-Change header of the last completed read, if every call carried one. */
+  asOf?: number;
+  /** Stream head to check once an in-flight read completes. */
+  reconcileAt?: number;
   retry?: ReturnType<typeof setTimeout>;
   wait?: ReturnType<typeof setTimeout>;
 };
@@ -106,6 +110,29 @@ export class Live {
     }
   }
 
+  /**
+   * Reconciles reads that began before a stream's first handshake at head.
+   * Reads whose response carried Projects-Change >= head are kept unless
+   * mustRefresh flags them (for example queries that receive unnumbered hints);
+   * reads without a cursor or older than head reread at once.
+   */
+  reconcile(
+    head: number,
+    { match, mustRefresh }: { match?: (query: Query<unknown>) => boolean; mustRefresh?: (query: Query<unknown>) => boolean } = {},
+  ) {
+    for (const entry of this.#entries.values()) {
+      if (match && !match(entry.query)) continue;
+      const always = mustRefresh?.(entry.query) ?? false;
+      if (entry.reading) {
+        if (always) this.#invalidate(entry, true);
+        else entry.reconcileAt = Math.max(entry.reconcileAt ?? -1, head);
+        continue;
+      }
+      if (entry.stale) continue;
+      if (always || entry.asOf === undefined || entry.asOf < head) this.#invalidate(entry, true);
+    }
+  }
+
   close() {
     clearInterval(this.#timer);
     for (const entry of this.#entries.values()) {
@@ -162,20 +189,39 @@ export class Live {
     entry.stale = false;
     entry.urgent = false;
     entry.reading = true;
+    entry.reconcileAt = undefined;
     const edits = entry.edits;
+    const controller = new AbortController();
+    const onClose = () => controller.abort();
+    this.#closing.signal.addEventListener("abort", onClose, { once: true });
     let next: Snapshot<unknown>;
     let again = false;
+    let asOf: number | undefined;
+    let signedOut = false;
     try {
-      next = { value: await entry.query.load(this.#closing.signal) };
+      next = { value: await entry.query.load(controller.signal) };
+      asOf = readChangeHeader(controller.signal);
     } catch (reason) {
       const error = reason instanceof CallError ? reason : new CallError("internal", "This couldn’t be shown. Try again.");
       // An object that is gone must not stay on screen.
       next = error.code === "not_found" ? { error } : { value: entry.snapshot.value, error };
       again = !lasting.has(error.code);
+      signedOut = error.code === "signed_out";
+    } finally {
+      this.#closing.signal.removeEventListener("abort", onClose);
     }
+    const reconcileAt = entry.reconcileAt;
+    entry.reconcileAt = undefined;
     entry.reading = false;
     if (this.#closing.signal.aborted) return;
-    if (edits === entry.edits) this.#show(entry, next);
+    if (edits === entry.edits) {
+      entry.asOf = asOf;
+      this.#show(entry, next);
+    }
+    if (!entry.stale && reconcileAt !== undefined && !signedOut && (asOf === undefined || asOf < reconcileAt)) {
+      entry.stale = true;
+      entry.urgent = true;
+    }
     if (entry.stale) return void this.#schedule(entry);
     if (!again) return;
     entry.stale = true;

@@ -9,7 +9,7 @@ import { Pane } from "../pane/index.tsx";
 const AccountSettings = lazy(() => import("../account/index.tsx").then((m) => ({ default: m.AccountSettings })));
 const ProjectSettings = lazy(() => import("../project/index.tsx").then((m) => ({ default: m.ProjectSettings })));
 import { NewProject } from "../start/index.tsx";
-import { Button } from "../ui/index.ts";
+import { Button, ChunkBoundary } from "../ui/index.ts";
 import "./frame.css";
 import { ProfileMenu } from "./ProfileMenu.tsx";
 import { ProjectMenu } from "./ProjectMenu.tsx";
@@ -129,24 +129,43 @@ export function Frame({ onExit }: { onExit: () => void }) {
         {route.at === "manager" && current && <Pane key={current.id} project={current} blocked={blocked} />}
         {settings && current && (
           <div key={current.id + route.page} className="settings-scroll" inert={drawerOpen}>
-            <Suspense fallback={null}>
-              <ProjectSettings project={current} page={route.page} last={projects?.length === 1} />
-            </Suspense>
+            <ChunkBoundary
+              resetKey={current.id + route.page}
+              title="Couldn’t open Project settings"
+              backLabel="Back to chat"
+              onBack={() => open({ at: "manager" })}
+            >
+              <Suspense fallback={null}>
+                <ProjectSettings project={current} page={route.page} last={projects?.length === 1} />
+              </Suspense>
+            </ChunkBoundary>
           </div>
         )}
         {drawerOpen && <div aria-hidden="true" className="sidebar-shade" onClick={dismissDrawer} />}
       </main>
       {accountLoaded && (
-        <Suspense fallback={null}>
-          <AccountSettings
-            open={accountOpen}
-            first={accountPage}
-            onOpenChange={setAccountOpen}
-            onCloseFocus={() => (profile.current ?? toggle.current)?.focus({ preventScroll: true })}
-            signingOut={leaving}
-            signOut={leave}
-          />
-        </Suspense>
+        <ChunkBoundary
+          modal
+          resetKey={String(accountOpen)}
+          title="Couldn’t open Account settings"
+          backLabel="Close"
+          onBack={() => {
+            setAccountOpen(false);
+            setAccountLoaded(false);
+            (profile.current ?? toggle.current)?.focus({ preventScroll: true });
+          }}
+        >
+          <Suspense fallback={null}>
+            <AccountSettings
+              open={accountOpen}
+              first={accountPage}
+              onOpenChange={setAccountOpen}
+              onCloseFocus={() => (profile.current ?? toggle.current)?.focus({ preventScroll: true })}
+              signingOut={leaving}
+              signOut={leave}
+            />
+          </Suspense>
+        </ChunkBoundary>
       )}
     </div>
   );

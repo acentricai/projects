@@ -5,16 +5,28 @@ import (
 	"net/http"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 )
 
-func Owner(db *store.DB, group *team.Service) Handlers {
+func Owner(db *store.DB, log *events.Log, group *team.Service) Handlers {
 	return Handlers{
 		"GET /v1/owner": func(w http.ResponseWriter, r *http.Request) {
 			var p team.Profile
-			err := db.Read(r.Context(), func(tx *store.Tx) (err error) { p, err = team.GetOwner(tx); return err })
-			reply(w, r, ownerView(p), err)
+			var head int64
+			err := db.Read(r.Context(), func(tx *store.Tx) (err error) {
+				if p, err = team.GetOwner(tx); err != nil {
+					return err
+				}
+				head, err = log.Head(tx)
+				return err
+			})
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			replyAt(w, r, head, ownerView(p))
 		},
 		"GET /v1/owner/avatar/{version}": func(w http.ResponseWriter, r *http.Request) {
 			var data []byte

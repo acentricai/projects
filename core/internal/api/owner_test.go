@@ -28,7 +28,7 @@ func TestOwner(t *testing.T) {
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
 	mux := http.NewServeMux()
-	for _, group := range []Handlers{Owner(db, group), Setup(db, ac, machines.New(db, log, commandRegistry{&linktest.Machine{}}))} {
+	for _, group := range []Handlers{Owner(db, log, group), Setup(db, log, ac, machines.New(db, log, commandRegistry{&linktest.Machine{}}))} {
 		for pattern, h := range group {
 			mux.HandleFunc(pattern, h)
 		}
@@ -36,6 +36,9 @@ func TestOwner(t *testing.T) {
 	call := func(method, path, body string, out any) int {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, httptest.NewRequest(method, path, strings.NewReader(body)))
+		if method == "GET" && w.Code == 200 && w.Header().Get(api.ChangeHeader) == "" {
+			t.Errorf("%s %s missing %s header", method, path, api.ChangeHeader)
+		}
 		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
 			t.Error(err)
 		}

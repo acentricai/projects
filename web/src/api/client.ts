@@ -59,6 +59,28 @@ export function explain(error: unknown, words: Partial<Record<FailureCode, strin
   return words[error.code] ?? error.message;
 }
 
+const changes = new WeakMap<AbortSignal, number>();
+
+/**
+ * Lowest Projects-Change header seen on successful requests that used this signal.
+ * Absent if any request with this signal lacked a numeric header, so callers
+ * reconcile conservatively instead of assuming the read is up to date.
+ */
+export function readChangeHeader(signal: AbortSignal): number | undefined {
+  const value = changes.get(signal);
+  return value !== undefined && value >= 0 ? value : undefined;
+}
+
+function recordChange(signal: AbortSignal | undefined, response: Response) {
+  if (!signal) return;
+  const raw = response.headers.get("Projects-Change");
+  const parsed = raw !== null && /^\d+$/.test(raw) ? Number(raw) : -1;
+  const prev = changes.get(signal);
+  if (prev === undefined) changes.set(signal, parsed);
+  else if (prev < 0 || parsed < 0) changes.set(signal, -1);
+  else changes.set(signal, Math.min(prev, parsed));
+}
+
 let signedOut = () => {};
 /** Calls f whenever an answer says that this browser is not paired any more. */
 export function onSignedOut(f: () => void) {
@@ -103,7 +125,10 @@ export async function request<T>(
       body: body === undefined || raw ? body : JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     });
-    if (response.ok) return (response.status === 204 ? undefined : await response.json()) as T;
+    if (response.ok) {
+      recordChange(signal, response);
+      return (response.status === 204 ? undefined : await response.json()) as T;
+    }
     throw await failure(response);
   } catch (error) {
     if (error instanceof CallError || signal?.aborted) throw error;

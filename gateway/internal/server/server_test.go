@@ -555,6 +555,7 @@ func TestRemovalEndsEverything(t *testing.T) {
 	_, stream := dial(first, "/v1/open/stream", "")
 	upTo(stream, "data: hello")
 	_, events := dial(first, "/api/devices/events", "")
+	upTo(events, "id: "+removed.ID)
 	upTo(events, "data: changed")
 	_, slow := dial(first, "/v1/open/slow", "")
 

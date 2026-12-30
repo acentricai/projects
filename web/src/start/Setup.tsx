@@ -1,7 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from "react";
 import { useLive } from "../api/useLive.ts";
 import { replaceRoute } from "../app/route.ts";
-import { Welcome } from "../ui/index.ts";
+import { ChunkBoundary, Welcome } from "../ui/index.ts";
 import { nextStep, readPassed, setupFacts, writePassed, type Passed } from "./steps.ts";
 
 const SetupSteps = lazy(() => import("./SetupSteps.tsx"));
@@ -35,8 +35,10 @@ export function Setup({ children }: { children: ReactNode }) {
   if (step === undefined) return error ? <Welcome title="Can’t reach your core" state="offline" /> : null;
   if (step === "done") return null;
   return (
-    <Suspense fallback={null}>
-      <SetupSteps step={step} pass={pass} />
-    </Suspense>
+    <ChunkBoundary full title="Couldn’t open setup">
+      <Suspense fallback={null}>
+        <SetupSteps step={step} pass={pass} />
+      </Suspense>
+    </ChunkBoundary>
   );
 }

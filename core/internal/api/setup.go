@@ -5,6 +5,7 @@ import (
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
@@ -13,10 +14,11 @@ import (
 )
 
 // Setup reads all facts in one transaction, so that they fit together.
-func Setup(db *store.DB, ac *accounts.Service, ms *machines.Service) Handlers {
+func Setup(db *store.DB, log *events.Log, ac *accounts.Service, ms *machines.Service) Handlers {
 	return Handlers{
 		"GET /v1/setup": func(w http.ResponseWriter, r *http.Request) {
 			var out api.Setup
+			var head int64
 			err := db.Read(r.Context(), func(tx *store.Tx) (err error) {
 				if out.Accounts, err = ac.Connected(tx); err != nil {
 					return err
@@ -38,9 +40,14 @@ func Setup(db *store.DB, ac *accounts.Service, ms *machines.Service) Handlers {
 					return err
 				}
 				out.FirstProject = id.Project(first)
-				return nil
+				head, err = log.Head(tx)
+				return err
 			})
-			reply(w, r, out, err)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			replyAt(w, r, head, out)
 		},
 	}
 }
