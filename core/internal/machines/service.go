@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines/boat"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -149,12 +150,25 @@ const (
 )
 
 func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode leaseMode) (Lease, error) {
+	for {
+		l, err := s.tryAcquire(ctx, m, key, mode)
+		if !errors.Is(err, errUpdating) {
+			return l, err
+		}
+		if err = s.awaitUpdate(ctx, m); err != nil {
+			return Lease{}, err
+		}
+	}
+}
+
+func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode leaseMode) (Lease, error) {
 	l := Lease{id: m, service: s}
 	var hostname string
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
 		var state State
 		var attempt string
-		err := tx.QueryRow(`SELECT coalesce(host,''),generation,coalesce(token,''),coalesce(environment,''),coalesce(hostname,''),state,coalesce(setup_key,'') FROM machines WHERE id=?`, m).Scan(&l.host, &l.generation, &l.token, &l.environment, &hostname, &state, &attempt)
+		var updating bool
+		err := tx.QueryRow(`SELECT coalesce(host,''),generation,coalesce(token,''),coalesce(environment,''),coalesce(hostname,''),state,coalesce(setup_key,''),updating FROM machines WHERE id=?`, m).Scan(&l.host, &l.generation, &l.token, &l.environment, &hostname, &state, &attempt, &updating)
 		if errors.Is(err, sql.ErrNoRows) || state == Removing {
 			return problem.NotFound.Errorf("no such Machine")
 		}
@@ -163,6 +177,9 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode le
 		}
 		if state != Attached && !(state == SettingUp && (mode == setupLog || mode == networkSource || key != "" && key == attempt)) {
 			return problem.Unavailable.Errorf("Machine is not ready")
+		}
+		if updating {
+			return errUpdating
 		}
 		fault := s.fault(l.host)
 		s.mu.Lock()
@@ -184,6 +201,9 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode le
 	}
 	if err == nil && (mode == waitForReady || l.token != "" && mode != networkSource) {
 		err = s.waitForHost(ctx, l.host)
+		if errors.Is(err, errUpdating) && l.token == "" {
+			err = problem.Unavailable.Errorf("This computer needs a Host update")
+		}
 	}
 	if err == nil {
 		l.Machine, err = s.hosts.Machine(l.host)
@@ -207,6 +227,9 @@ func (s *Service) waitForHost(ctx context.Context, h id.Host) error {
 	if _, ready := s.hosts.Ready(h); ready {
 		return nil
 	}
+	if s.hostStatus(h).Problem == hosts.Outdated {
+		return errUpdating
+	}
 	if refresh, ok := s.hosts.(interface{ Refresh(id.Host) error }); ok {
 		_ = refresh.Refresh(h)
 	}
@@ -221,13 +244,16 @@ func (s *Service) waitForHost(ctx context.Context, h id.Host) error {
 		if _, ready := s.hosts.Ready(h); ready {
 			return nil
 		}
+		if s.hostStatus(h).Problem == hosts.Outdated {
+			return errUpdating
+		}
 	}
 }
 
 // HoldCommand checks the binding again and records the hold in the same
 // transaction that creates the command. The caller still releases the Lease.
 func (l Lease) HoldCommand(tx *store.Tx) error {
-	r, err := tx.Exec(`UPDATE machines SET command_holds=command_holds+1 WHERE id=? AND generation=?`, l.id, l.generation)
+	r, err := tx.Exec(`UPDATE machines SET command_holds=command_holds+1 WHERE id=? AND generation=? AND NOT updating`, l.id, l.generation)
 	if err != nil {
 		return err
 	}

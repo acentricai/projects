@@ -30,7 +30,7 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 	if r.token == "" {
 		return problem.Invalid.Errorf("Only Boat sandboxes can be restarted")
 	}
-	if r.State != Attached || r.Environment == "" {
+	if r.updating || r.State != Attached || r.Environment == "" {
 		return problem.Conflict.Errorf("Machine is not available for restart")
 	}
 	if r.holds != 0 {
@@ -41,7 +41,7 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 			return err
 		}
 	}
-	result, err := tx.Exec(`UPDATE machines SET state='restarting',restart_step='inspect',stop_id='',restart_issue='',generation=generation+1 WHERE id=? AND command_holds=0`, m)
+	result, err := tx.Exec(`UPDATE machines SET state='restarting',update_target='',update_attempts=0,update_after=0,update_issue='',restart_step='inspect',stop_id='',restart_issue='',generation=generation+1 WHERE id=? AND command_holds=0`, m)
 	if err != nil {
 		return err
 	}

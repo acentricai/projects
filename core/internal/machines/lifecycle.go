@@ -85,8 +85,14 @@ func (s *Service) signal() {
 // One worker per Machine. Requests only commit an intent and signal this
 // scanner. The periodic pass also retries failed commits and cleanup.
 func (s *Service) run() {
-	active := map[id.Machine]bool{}
-	done := make(chan id.Machine)
+	// A saved setup command can outlive a Core upgrade. Its observer
+	// must not prevent an incompatible Host from being replaced.
+	type work struct {
+		id     id.Machine
+		update bool
+	}
+	active := map[work]bool{}
+	done := make(chan work)
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
 	s.signal()
@@ -100,19 +106,23 @@ func (s *Service) run() {
 		case <-tick.C:
 		case <-s.wake:
 		}
-		var pending []id.Machine
+		var pending []work
 		err := s.db.Read(s.life, func(tx *store.Tx) error {
-			rows, err := tx.Query(`SELECT id FROM machines WHERE state IN ('removing','restarting') OR (state IN ('provisioning','setting_up') AND problem='')`)
+			rows, err := tx.Query(`SELECT id,0,'',0 FROM machines WHERE state IN ('removing','restarting') OR (state IN ('provisioning','setting_up') AND problem='')
+ UNION ALL SELECT id,1,host,updating OR update_issue='installation' FROM machines WHERE token IS NOT NULL AND state IN ('attached','setting_up') AND
+ (updating OR (? !='' AND version!=? AND (update_target!=? OR (update_attempts<? AND update_after<=?))))`, s.bundled, s.bundled, s.bundled, maxUpdates, time.Now().UnixMilli())
 			if err != nil {
 				return err
 			}
 			defer rows.Close()
 			for rows.Next() {
-				var m id.Machine
-				if err := rows.Scan(&m); err != nil {
+				var m work
+				var host id.Host
+				var recovering bool
+				if err := rows.Scan(&m.id, &m.update, &host, &recovering); err != nil {
 					return err
 				}
-				if !active[m] {
+				if !active[m] && (!m.update || recovering || s.needsUpdate(host)) {
 					pending = append(pending, m)
 				}
 			}
@@ -124,7 +134,11 @@ func (s *Service) run() {
 		for _, m := range pending {
 			active[m] = true
 			s.workers.Go(func() {
-				s.resume(m)
+				if m.update {
+					s.update(m.id)
+				} else {
+					s.resume(m.id)
+				}
 				select {
 				case done <- m:
 				case <-s.life.Done():
@@ -288,8 +302,8 @@ func (s *Service) remove(tx *store.Tx, m id.Machine, project id.Project) error {
 	if r.State == Removing {
 		return nil
 	}
-	if r.State == Restarting || (r.State == SettingUp || r.State == Provisioning) && r.Problem == "" {
-		return problem.Conflict.Errorf("a Machine is being set up or restarted")
+	if r.updating || r.State == Restarting || (r.State == SettingUp || r.State == Provisioning) && r.Problem == "" {
+		return problem.Conflict.Errorf("a Machine is being set up, updated or restarted")
 	}
 	if project == "" {
 		if s.busy(m) || r.holds > 0 {
