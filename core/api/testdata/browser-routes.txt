@@ -6,6 +6,7 @@ DELETE /v1/machine-links/{link}
 DELETE /v1/personal-machines/{machine}
 DELETE /v1/projects/{project}
 DELETE /v1/projects/{project}/manager/terminals/{terminal}
+DELETE /v1/projects/{project}/resources/{resource}
 GET /v1/accounts
 GET /v1/accounts/{account}
 GET /v1/accounts/{account}/limits
@@ -30,12 +31,15 @@ GET /v1/projects/{project}/manager/terminal
 GET /v1/projects/{project}/manager/terminals
 GET /v1/projects/{project}/members
 GET /v1/projects/{project}/members/{member}/messages
+GET /v1/projects/{project}/resources
+GET /v1/projects/{project}/resources/{resource}/tools
 GET /v1/projects/{project}/template
 GET /v1/setup
 GET /v1/status
 PATCH /v1/accounts/{account}
 PATCH /v1/owner
 PATCH /v1/projects/{project}
+PATCH /v1/projects/{project}/resources/{resource}
 POST /v1/account-logins
 POST /v1/account-logins/{login}
 POST /v1/accounts/{account}/sign-out
@@ -47,6 +51,8 @@ POST /v1/projects/{project}/attachments
 POST /v1/projects/{project}/members
 POST /v1/projects/{project}/members/{member}/messages
 POST /v1/projects/{project}/members/{member}/resume
+POST /v1/projects/{project}/resources
+POST /v1/projects/{project}/resources/{resource}/refresh
 POST /v1/projects/{project}/template
 PUT /v1/accounts/{account}/compaction
 PUT /v1/boat

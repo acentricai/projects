@@ -21,6 +21,7 @@ import (
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/gateway/internal/devices"
+	"github.com/acentricai/projects/gateway/internal/previews"
 )
 
 type Config struct {
@@ -36,6 +37,7 @@ type Server struct {
 	core    *core
 	limits  limiter
 	mux     *http.ServeMux
+	policy  string // Of the web client's page.
 }
 
 func New(c Config) (*Server, error) { return build(c, api.Routes) }
@@ -45,7 +47,7 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{origin: origin, devices: c.Devices, core: newCore(c.Core), mux: http.NewServeMux()}
+	s := &Server{origin: origin, devices: c.Devices, core: newCore(c.Core), mux: http.NewServeMux(), policy: pagePolicy(origin)}
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("GET /api/session", s.paired(s.session))
 	s.mux.HandleFunc("DELETE /api/session", s.paired(s.signOut))
@@ -111,12 +113,17 @@ func (s *Server) web(files fs.FS) error {
 	return nil
 }
 
-const (
-	// xterm makes style rules for the size and colors of its characters.
-	pagePolicy = "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
-	// Whatever Core returns, such as a file from a member, never runs as a page.
-	dataPolicy = "default-src 'none'; frame-ancestors 'none'"
-)
+// Whatever Core returns, such as a file from a member, never runs as a page.
+const dataPolicy = "default-src 'none'; frame-ancestors 'none'"
+
+// pagePolicy is for the web client. xterm makes style rules for the size and colors
+// of its characters. The pane shows previews and other sites in a frame, and sends
+// tickets to previews. web/journeys/fake.ts has the same policy.
+func pagePolicy(origin *url.URL) string {
+	connect := strings.TrimSpace("'self' " + previews.Origins(origin))
+	return "default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src " + connect + "; frame-src https:; img-src 'self' data:; " +
+		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+}
 
 // ServeHTTP checks what holds for every request, whoever sends it.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -125,7 +132,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", pagePolicy)
+	h.Set("Content-Security-Policy", s.policy)
 	if data {
 		h.Set("Content-Security-Policy", dataPolicy)
 	}

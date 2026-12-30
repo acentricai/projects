@@ -27,7 +27,7 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 
 - A piece imports only `api/`, `data/`, `ui/`, `app/route.ts` and `app/selection.ts`. `start/` may also use `account/` (sign-in), `project/` (access to models) and `chat/` (model picker), because creating a project shows the same controls. `src/pieces.test.ts` checks this.
 - Styles that only one piece uses go into its own directory, with class names that say so.
-- Browser tests of a piece are `*.journey.ts` files in its directory. They add what they need from Core with `fake.routes`. `withAccounts` in `journeys/accounts.ts` adds accounts with their models, GitHub, Boat, own computers and the creation of projects.
+- Browser tests of a piece are `*.journey.ts` files in its directory. They add what they need from Core with `fake.routes`, in a file of its own beside `journeys/fake.ts`. `journeys/chat.ts` has members and models. `withAccounts` in `journeys/accounts.ts` adds accounts with their models, GitHub, Boat, own computers and the creation of projects. Other pieces can use both.
 - The libraries of the old client are all in `package.json` already, such as xterm, cmdk and react-markdown.
 
 ## Showing data
@@ -42,7 +42,7 @@ const members = (project: string): Query<Member[]> => ({
 const { value, error } = useLive(members(project.id));
 ```
 
-`useLive` reads it, shares it with everyone who uses the same key, and reads again when a change arrives. **No screen needs its own polling, and no screen may rely on one event arriving.** Everything on screen is also read again on every new connection, on focus, when the page becomes visible, and every minute. After a failure the old value stays, `error` is set, and the next try follows after 3 seconds.
+`useLive` reads it, shares it with everyone who uses the same key, and reads again when a change arrives. **No screen needs its own polling, and no screen may rely on one event arriving.** Everything on screen is also read again on every new connection, on focus, when the page becomes visible, and every minute. `useLiveAll` does the same for a list of queries, such as one per account. After a failure the old value stays, `error` is set, and the next try follows after 3 seconds.
 
 After saving a change, call `live.edit(query, …)` from `useLiveStore()` to show the result at once. A read that began earlier cannot undo it.
 

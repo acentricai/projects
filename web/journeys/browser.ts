@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { after, afterEach, before } from "node:test";
-import { chromium, type Browser, type Page } from "playwright-core";
+import { chromium, type Browser, type Page, type Route } from "playwright-core";
 import { startFake, type Fake } from "./fake.ts";
 
 const screenshots = process.env.SCREENSHOTS;
@@ -11,6 +11,24 @@ export const phone = { width: 375, height: 812 };
 
 export const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 export const heading = (page: Page, name: string) => page.getByRole("heading", { name, exact: true }).waitFor();
+
+/**
+ * Handles the next requests of this method, one handler for each. Use it instead of
+ * page.unroute and { times }: when Playwright removes a route, requests that start at
+ * that moment never get an answer.
+ */
+export async function intercept(page: Page, method: string, address: string, ...handlers: ((route: Route) => Promise<unknown>)[]) {
+  await page.route(address, async (route) => {
+    const handler = route.request().method() === method && handlers.shift();
+    await (handler ? handler(route) : route.fallback());
+  });
+}
+
+/** Core gets the request, but the answer is lost. */
+export const loseAnswer = async (route: Route) => {
+  await route.fetch();
+  await route.abort();
+};
 
 /** Call it once per file. Each test starts its own fake, and gets pages that report mistakes. */
 export function journeys() {
