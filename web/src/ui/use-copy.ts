@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useToast } from "./toast.tsx";
 
-async function copyText(text: string) {
+/** Copies text. Returns whether it worked. */
+export async function copyText(text: string) {
   try {
     await navigator.clipboard.writeText(text);
     return true;

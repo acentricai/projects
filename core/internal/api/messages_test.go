@@ -47,7 +47,7 @@ func TestAttachmentTransfer(t *testing.T) {
 	check(t, err)
 	l, err := loop.New(t.Context(), db, log, ac)
 	check(t, err)
-	mail, err := messages.Open(t.Context(), db, log, l, storetest.Dir(t))
+	mail, err := messages.Open(t.Context(), db, log, l, nil, storetest.Dir(t))
 	check(t, err)
 	var project id.Project
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {

@@ -1,24 +1,4 @@
 /* Which models of an account a project may use. */
-.account-label {
-  display: grid;
-  gap: 2px;
-  line-height: 20px;
-  font-weight: 440;
-}
-.account-label span,
-.account-count {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.account-identity,
-.account-count {
-  font: 400 13px/20px var(--sans);
-  color: var(--muted);
-}
-.account-count {
-  max-width: 45%;
-}
 .model-row {
   border-top: var(--stroke);
   background: color-mix(in srgb, var(--app) 28%, var(--surface));

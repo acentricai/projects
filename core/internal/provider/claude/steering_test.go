@@ -316,3 +316,67 @@ data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text
 		})
 	}
 }
+
+// A message that was steered into a finished turn belongs to the conversation. A
+// later interrupted turn is rolled back around it, and the model still sees it.
+func TestRollbackKeepsSteer(t *testing.T) {
+	const correction = "use-revised-label"
+	ctx := t.Context()
+	r := example("kept", "original")
+	var p *testProvider
+	var steered bool
+	start, _ := fixture(t, func(_ int, req wire) string {
+		// The steer arrives with the tool result or just after the next answer.
+		messages := string(req.Messages)
+		switch {
+		case strings.Contains(messages, "interrupted-input"):
+			return lookup
+		case strings.Contains(messages, "follow-input"):
+			if strings.Count(messages, correction) != 1 || !strings.Contains(messages, "revised") {
+				t.Error("the rollback changed the conversation", messages)
+			}
+			return "done"
+		case !strings.Contains(messages, "tool_result"):
+			return lookup
+		case strings.Contains(messages, correction):
+			return "revised"
+		}
+		return "early"
+	})
+	p = start()
+	h := provider.Handlers{OnToolCall: func(ctx context.Context, c provider.ToolCall) (provider.ToolResult, error) {
+		if !steered {
+			steered = true
+			s, err := p.SessionStatus(ctx, r.SessionID)
+			if err != nil || s.RunRef == nil {
+				return provider.ToolResult{}, errors.New("missing run")
+			}
+			if _, err := p.Steer(ctx, provider.SteerRequest{Run: *s.RunRef, MessageID: "edit", Text: correction}); err != nil {
+				return provider.ToolResult{}, err
+			}
+		}
+		return adaptertest.Lookup(ctx, c)
+	}}
+	if res, err := p.Run(ctx, r, h); err != nil || res.Text != "revised" {
+		t.Fatal(res, err)
+	}
+	r.Input = "interrupted-input"
+	stop := errors.New("interrupted")
+	if _, err := p.Run(ctx, r, provider.Handlers{OnToolCall: func(context.Context, provider.ToolCall) (provider.ToolResult, error) {
+		return provider.ToolResult{}, stop
+	}}); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	p.Close()
+	p = start()
+	if report, err := p.InspectRecovery(ctx, r.SessionID); err != nil || !report.CanRollback {
+		t.Fatal(report, err)
+	}
+	if err := p.Rollback(ctx, r.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	r.Input = "follow-input"
+	if res, err := p.Run(ctx, r, h); err != nil || res.Text != "done" {
+		t.Fatal(res, err)
+	}
+}

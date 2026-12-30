@@ -1,14 +1,14 @@
 import { Check, Plus } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { saveBoatKey } from "../account/boat.ts";
+import { rejectedKey, saveBoatKey } from "../account/boat.ts";
 import { BoatKeyForm } from "../account/BoatKeyForm.tsx";
-import { accountSettings, gitHubSettings, startLogin, type Login, type Source } from "../account/logins.ts";
+import { accountSettings, gitHubSettings, startLogin } from "../account/logins.ts";
 import { SignIn } from "../account/SignIn.tsx";
-import { call, CallError, explain } from "../api/client.ts";
-import type { Query } from "../api/live.ts";
-import { useLive, useLiveStore } from "../api/useLive.ts";
+import { useAction } from "../account/use-action.ts";
+import { call, CallError } from "../api/client.ts";
+import { useLive } from "../api/useLive.ts";
 import { replaceRoute } from "../app/route.ts";
-import { BoatMark, Button, GitHubPicture, Input, ProviderMark, useToast, Welcome, WelcomeForm } from "../ui/index.ts";
+import { BoatMark, Button, GitHubPicture, Input, ProviderMark, Welcome, WelcomeForm } from "../ui/index.ts";
 import { providers, type ProviderId } from "../ui/providers.ts";
 import { nextStep, readPassed, setupFacts, writePassed, type Passed } from "./steps.ts";
 import "./setup.css";
@@ -55,35 +55,9 @@ export function Setup({ children }: { children: ReactNode }) {
   }
 }
 
-/** Runs one action at a time, tells why it failed, and then shows what Core has now. */
-function useAction(shown?: Query<{ login?: Login | object }>) {
-  const live = useLiveStore();
-  const notify = useToast();
-  const [busy, setBusy] = useState(false);
-
-  async function run(action: () => Promise<unknown>) {
-    if (busy) return;
-    notify(null);
-    setBusy(true);
-    try {
-      await action();
-    } catch (error) {
-      notify(explain(error), true);
-    }
-    // Buttons wait for the answer, so that nobody starts the same thing twice.
-    const read = async (query: Query<unknown>) => {
-      const value = await query.load(AbortSignal.timeout(10_000));
-      live.edit(query, () => value);
-    };
-    await Promise.allSettled([read(setupFacts), shown && read(shown)]);
-    setBusy(false);
-  }
-  return { busy, run: (action: () => Promise<unknown>) => void run(action) };
-}
-
 function Accounts({ pass }: { pass: () => void }) {
   const { value } = useLive(accountSettings);
-  const { busy, run } = useAction(accountSettings);
+  const { busy, run } = useAction(setupFacts, accountSettings);
   const [starting, setStarting] = useState<ProviderId>();
   if (!value) return null;
   if (value.login) return <SignIn key={value.login.id} login={value.login} busy={busy} run={run} />;
@@ -91,7 +65,7 @@ function Accounts({ pass }: { pass: () => void }) {
 
   function connect(provider: ProviderId) {
     setStarting(provider);
-    run(() => startLogin(provider));
+    void run(() => startLogin(provider));
   }
   return (
     <Welcome title="Connect your accounts">
@@ -152,22 +126,22 @@ function Accounts({ pass }: { pass: () => void }) {
 const Connected = () => <Check className="account-check" role="img" aria-label="Connected" />;
 
 function Boat() {
-  const { busy, run } = useAction();
+  const { busy, run } = useAction(setupFacts);
   return (
     <Welcome title="Connect Boat" logo={<BoatMark size={44} />}>
-      <BoatKeyForm busy={busy} save={(key) => run(() => saveBoatKey(key))} />
+      <BoatKeyForm busy={busy} save={(key) => void run(() => saveBoatKey(key), { denied: rejectedKey })} />
     </Welcome>
   );
 }
 
 function GitHub({ pass }: { pass: () => void }) {
   const { value } = useLive(gitHubSettings);
-  const { busy, run } = useAction(gitHubSettings);
+  const { busy, run } = useAction(setupFacts, gitHubSettings);
   const started = useRef(false);
   const login = value?.login;
   const accounts = value?.accounts ?? [];
   const connected = accounts.some((a) => a.connected);
-  const start = (account?: string) => run(() => startLogin("github", account));
+  const start = (account?: string) => void run(() => startLogin("github", account));
 
   // Asks for a code at once when nothing is connected yet, but only once.
   const automatic = !!value && !login && !accounts.length;
@@ -219,7 +193,7 @@ function GitHub({ pass }: { pass: () => void }) {
 }
 
 function Name() {
-  const { busy, run } = useAction();
+  const { busy, run } = useAction(setupFacts);
   const [name, setName] = useState("");
 
   async function save() {
@@ -238,7 +212,7 @@ function Name() {
       <WelcomeForm
         onSubmit={(e) => {
           e.preventDefault();
-          run(save);
+          void run(save);
         }}
       >
         <Input

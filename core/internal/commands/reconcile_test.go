@@ -259,3 +259,32 @@ func TestUnansweredDispatchIsolated(t *testing.T) {
 		t.Fatal(final)
 	}
 }
+
+func TestRestartRetiresClaims(t *testing.T) {
+	ctx := t.Context()
+	host := &linktest.Machine{}
+	f := open(t, host, Handlers{})
+	q := Spec{Machine: f.m, Kind: Owner, Key: "already-running", Script: "sleep"}
+	first, err := f.s.Start(ctx, q, nil)
+	check(t, err)
+	q.Key = "stalled"
+	reached, release := faulttest.Block(t, "commands/dispatch/before-send")
+	pending := make(chan Status, 1)
+	go func() { st, _ := f.s.Start(ctx, q, nil); pending <- st }()
+	receive(t, reached)
+	check(t, f.db.Write(ctx, func(tx *store.Tx) error { return f.s.InterruptMachine(tx, f.m) }))
+	release()
+	second := receive(t, pending)
+	host.Finish(first.Command.ID, 0, "late")
+	for _, st := range []Status{first, second} {
+		final := f.wait(t, st.ID)
+		if final.Command.State != link.Lost || final.Problem != OutcomeUnknown {
+			t.Fatal(final)
+		}
+	}
+	replay, err := f.s.Start(ctx, q, nil)
+	check(t, err)
+	if replay.ID != second.ID || host.Starts() != 1 {
+		t.Fatal(replay)
+	}
+}

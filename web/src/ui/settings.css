@@ -52,7 +52,8 @@
   color: var(--muted);
   font-size: 13px;
 }
-.settings-field.ade-input {
+.settings-field.ade-input,
+.setting-code {
   width: 300px;
   min-width: 0;
   padding: 0 10px;
@@ -87,6 +88,19 @@ button.settings-field {
   height: 14px;
   color: var(--muted);
 }
+.setting-code {
+  justify-content: space-between;
+  min-height: var(--input);
+  border: var(--stroke);
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+  padding-right: 3px;
+}
+.setting-code code {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.setting-code .ade-btn svg.lucide,
 .avatar-picker svg.lucide {
   width: 14px;
   height: 14px;
@@ -113,6 +127,21 @@ button.settings-field {
   padding-inline: 10px;
   background: var(--app);
   color: var(--secondary);
+}
+.danger-zone {
+  --danger-line: rgb(255 43 48 / 0.3);
+}
+.danger-zone .settings-card {
+  border-color: var(--danger-line);
+}
+.danger-zone .ade-btn.danger-button {
+  height: 32px;
+  color: #ff5657;
+  background: var(--app);
+  border-color: var(--danger-line);
+}
+.danger-zone .ade-btn.danger-button:hover {
+  background: color-mix(in srgb, var(--danger) 8%, var(--app));
 }
 body:has(.home[data-settings]) .ade-toasts {
   right: 16px;
@@ -145,7 +174,8 @@ body:has(.home[data-settings]) .ade-toast:not(:has(.red)) .ade-btn {
     flex-direction: column;
     align-items: flex-start;
   }
-  .settings-field.ade-input {
+  .settings-field.ade-input,
+  .setting-code {
     width: min(300px, 55cqw);
   }
 }
@@ -155,7 +185,8 @@ body:has(.home[data-settings]) .ade-toast:not(:has(.red)) .ade-btn {
     align-items: flex-start;
     gap: 10px;
   }
-  .settings-field.ade-input {
+  .settings-field.ade-input,
+  .setting-code {
     width: 100%;
   }
   .avatar-picker {
