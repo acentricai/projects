@@ -1,0 +1,54 @@
+.model-page .account-card {
+  overflow: clip;
+}
+.model-page .account-header {
+  width: 100%;
+  text-align: left;
+  gap: 12px;
+  padding: 14px 20px;
+  transition: background-color var(--ui);
+}
+.model-page .account-header:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 2%, transparent);
+}
+.model-page .account-header:focus-visible {
+  outline-offset: -2px;
+}
+.model-page .account-header > svg:first-child,
+.model-page .account-header > img {
+  flex: none;
+}
+.model-page .account-header .account-chevron {
+  color: var(--muted);
+  transition: transform var(--ui);
+}
+.model-page .account-header[aria-expanded="true"] .account-chevron {
+  transform: rotate(180deg);
+}
+.account-retry {
+  padding: 0 20px 14px;
+  text-align: right;
+}
+@container (width < 470px) {
+  .model-page .account-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px 10px;
+  }
+  .model-page .account-header > :first-child {
+    grid-row: 1/3;
+  }
+  .model-page .account-count {
+    grid-column: 2;
+    grid-row: 2;
+    max-width: none;
+  }
+  .model-page .account-header .account-chevron {
+    grid-column: 3;
+    grid-row: 1/3;
+  }
+  .model-page h1 {
+    font-size: 24px;
+  }
+}
