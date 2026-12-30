@@ -13,7 +13,7 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 | Directory | What is in it | Piece |
 |---|---|---|
 | `src/chat/` | Members in the sidebar, conversations, composer, model picker | `web-chat` |
-| `src/start/` | Setup and "Create project" | `web-start` |
+| `src/start/` | Setup and "Create project". `useCreation.ts` explains how the first project is created only once. | `web-start` |
 | `src/account/` | Account settings, devices, the sign-in screens and the form for the Boat key | `web-account` |
 | `src/project/` | The four pages of project settings | `web-project` |
 | `src/pane/` | Terminal and browser beside the Manager | `web-pane` |
@@ -27,7 +27,7 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 
 - A piece imports only `api/`, `data/`, `ui/`, `app/route.ts` and `app/selection.ts`. `start/` may also use `account/` (sign-in), `project/` (access to models) and `chat/` (model picker), because creating a project shows the same controls. `src/pieces.test.ts` checks this.
 - Styles that only one piece uses go into its own directory, with class names that say so.
-- Browser tests of a piece are `*.journey.ts` files in its directory. They add what they need from Core with `fake.routes`.
+- Browser tests of a piece are `*.journey.ts` files in its directory. They add what they need from Core with `fake.routes`. `withAccounts` in `journeys/accounts.ts` adds accounts with their models, GitHub, Boat, own computers and the creation of projects.
 - The libraries of the old client are all in `package.json` already, such as xterm, cmdk and react-markdown.
 
 ## Showing data

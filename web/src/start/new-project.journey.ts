@@ -138,12 +138,15 @@ test("creates a project with chosen models and a personal Machine or a sandbox",
   await shot(p, "new-machine-phone");
 
   // The first reply is lost after Core has created the project.
+  // Going offline too keeps Chrome from repeating the request by itself.
   core.after = () => {
+    core.fake.offline = true;
     throw new LostReply();
   };
   await button(p, "Create project").click();
   await p.getByRole("alert").waitFor();
   assert.equal(core.created.length, 1);
+  core.fake.offline = false;
   await button(p, "Create project").click();
   await button(p, "Open sidebar").click();
   await button(p, "Project, Atlas").locator("img").waitFor();
