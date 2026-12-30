@@ -532,3 +532,36 @@ func equal[T comparable](t *testing.T, what string, got []T, want ...T) {
 		t.Fatalf("%s: got %v, want %v", what, got, want)
 	}
 }
+
+func TestStatusBatch(t *testing.T) {
+	w := newWorld(t, nil)
+	first := w.member()
+	other := w.member()
+	archived := w.member()
+	w.write(func(tx *store.Tx) error {
+		return errors.Join(
+			w.loop.Pause(tx, other.Agent),
+			w.team.SetArchived(tx, archived.Agent, true),
+		)
+	})
+	w.read(func(tx *store.Tx) error {
+		empty, err := w.loop.Status(tx, nil)
+		if err != nil || len(empty) != 0 {
+			t.Fatalf("empty Status: %v %v", empty, err)
+		}
+		got, err := w.loop.Status(tx, []id.Agent{first.Agent, other.Agent, archived.Agent, "ag-missing", first.Agent})
+		if err != nil {
+			return err
+		}
+		if len(got) != 3 {
+			t.Fatalf("got %d entries, want 3: %+v", len(got), got)
+		}
+		if got[first.Agent].Activity != Idle || got[other.Agent].Activity != Paused || !got[other.Agent].Paused || got[archived.Agent].Activity != Archived {
+			t.Fatalf("unexpected statuses: %+v", got)
+		}
+		if _, ok := got["ag-missing"]; ok {
+			t.Fatal("missing agent included")
+		}
+		return nil
+	})
+}

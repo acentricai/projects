@@ -11,7 +11,6 @@ import (
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
@@ -293,50 +292,82 @@ type Status struct {
 // Status returns the state of each agent that exists.
 func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, error) {
 	out := make(map[id.Agent]Status, len(ids))
-	active, err := team.Active(tx, ids)
+	if len(ids) == 0 {
+		return out, nil
+	}
+	active, err := team.AgentStates(tx, ids)
+	if err != nil || len(active) == 0 {
+		return out, err
+	}
+	existing := make([]id.Agent, 0, len(active))
+	for a := range active {
+		existing = append(existing, a)
+	}
+	list, err := json.Marshal(existing)
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now().UnixMilli()
-	for _, a := range ids {
-		if _, err := team.Find(tx, a); errors.Is(err, problem.NotFound) {
-			continue
-		} else if err != nil {
-			return nil, err
-		}
-		st := Status{Activity: Idle}
-		var paused bool
-		var state, kind string
-		var due, reset, repair int64
-		var tries int
-		err := tx.QueryRow(`SELECT coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.kind, ''), coalesce(w.reset, 0),
+	rows, err := tx.Query(`SELECT a.value, coalesce(l.paused, 0), coalesce(l.problem, ''), coalesce(w.reason, ''), coalesce(w.due, 0), coalesce(w.kind, ''), coalesce(w.reset, 0),
  coalesce(t.run, ''), coalesce(t.state, ''), coalesce(t.account, ''), coalesce(t.model, ''), coalesce(t.reasoning, ''), coalesce(t.persistent, 0), coalesce(r.due, 0), coalesce(r.attempts, 0),
  (SELECT count(*) FROM inputs i WHERE i.agent=a.value AND i.run IS NULL)
- FROM (SELECT ? AS value) a LEFT JOIN loops l ON l.agent=a.value LEFT JOIN waits w ON w.agent=a.value
- LEFT JOIN turns t ON t.agent=a.value AND t.state IN ('active', 'uncertain') LEFT JOIN repairs r ON r.run=t.run`, a).
-			Scan(&paused, &st.Problem, &st.Waiting, &due, &kind, &reset, &st.Run, &state, &st.Choice.Account, &st.Choice.Model, &st.Choice.Reasoning, &st.Choice.Persistent, &repair, &tries, &st.Inputs)
-		if err != nil {
+ FROM json_each(?) a LEFT JOIN loops l ON l.agent=a.value LEFT JOIN waits w ON w.agent=a.value
+ LEFT JOIN turns t ON t.agent=a.value AND t.state IN ('active', 'uncertain') LEFT JOIN repairs r ON r.run=t.run`, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type row struct {
+		agent       id.Agent
+		st          Status
+		paused      bool
+		state, kind string
+		due, reset  int64
+		repair      int64
+		tries       int
+		at          ended
+	}
+	scanned := make([]row, 0, len(existing))
+	for rows.Next() {
+		r := row{st: Status{Activity: Idle}}
+		if err := rows.Scan(&r.agent, &r.paused, &r.st.Problem, &r.st.Waiting, &r.due, &r.kind, &r.reset,
+			&r.st.Run, &r.state, &r.st.Choice.Account, &r.st.Choice.Model, &r.st.Choice.Reasoning, &r.st.Choice.Persistent,
+			&r.repair, &r.tries, &r.st.Inputs); err != nil {
 			return nil, err
 		}
-		s.mu.Lock()
-		at := s.ended[a]
-		if at.run == "" || at.run != st.Run {
+		scanned = append(scanned, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	for i := range scanned {
+		r := &scanned[i]
+		at := s.ended[r.agent]
+		if at.run == "" || at.run != r.st.Run {
 			at = ended{}
-			if slot := s.slots[a]; slot != nil {
+			if slot := s.slots[r.agent]; slot != nil {
 				at.phase, at.since = slot.phase, slot.since
 			}
 		}
-		s.mu.Unlock()
-		if at.phase != "" && at.phase != Recovering && at.phase != Checking {
-			st.Activity, st.Phase, st.Since = Working, at.phase, at.since
+		r.at = at
+	}
+	s.mu.Unlock()
+
+	now := time.Now().UnixMilli()
+	for _, r := range scanned {
+		st, due := r.st, r.due
+		if r.at.phase != "" && r.at.phase != Recovering && r.at.phase != Checking {
+			st.Activity, st.Phase, st.Since = Working, r.at.phase, r.at.since
 		}
-		if at.phase == Recovering && state == "uncertain" {
-			st.Recovering = at.since
+		if r.at.phase == Recovering && r.state == "uncertain" {
+			st.Recovering = r.at.since
 		}
-		st.Stuck = at.phase == "" && hopeless(state, st.Problem, tries)
+		st.Stuck = r.at.phase == "" && hopeless(r.state, st.Problem, r.tries)
 		switch {
-		case state == "uncertain" && st.Phase == "" && st.Problem == "":
-			st.Problem, st.Waiting, due = ReconciliationRequired, Recovery, repair
+		case r.state == "uncertain" && st.Phase == "" && st.Problem == "":
+			st.Problem, st.Waiting, due = ReconciliationRequired, Recovery, r.repair
 		case st.Problem != "":
 			st.Waiting = ""
 		case due == 0, st.Waiting == Failure && due <= now:
@@ -344,21 +375,21 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		case due < 0:
 			st.Waiting = Ready
 		case st.Waiting == Limit:
-			st.Problem, st.WaitReason = LimitReached, kind
+			st.Problem, st.WaitReason = LimitReached, r.kind
 		}
-		if st.Paused = paused; paused {
+		if st.Paused = r.paused; r.paused {
 			st.Activity, st.Waiting = Paused, ""
 		}
 		if st.Waiting != "" && due > now {
 			st.NextCheck = moment(due)
-			if st.Waiting != Limit || reset > now {
+			if st.Waiting != Limit || r.reset > now {
 				st.Until = st.NextCheck
 			}
 		}
-		if !slices.Contains(active, a) {
+		if !active[r.agent] {
 			st.Activity = Archived
 		}
-		out[a] = st
+		out[r.agent] = st
 	}
 	return out, nil
 }

@@ -113,6 +113,33 @@ func Agents(tx *store.Tx, p id.Project) ([]id.Agent, error) {
 }
 
 // Active returns those of the given agents that are not archived.
+// AgentStates returns whether each existing agent is active (neither it nor its
+// member is archived). Missing agents are omitted from the map.
+func AgentStates(tx *store.Tx, given []id.Agent) (map[id.Agent]bool, error) {
+	if len(given) == 0 {
+		return map[id.Agent]bool{}, nil
+	}
+	list, err := json.Marshal(given)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT a.id, a.archived=0 AND m.archived=0 FROM json_each(?) given JOIN agents a ON a.id = given.value JOIN members m ON m.id = a.member`, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[id.Agent]bool, len(given))
+	for rows.Next() {
+		var a id.Agent
+		var active bool
+		if err := rows.Scan(&a, &active); err != nil {
+			return nil, err
+		}
+		out[a] = active
+	}
+	return out, rows.Err()
+}
+
 func Active(tx *store.Tx, given []id.Agent) ([]id.Agent, error) {
 	list, err := json.Marshal(given)
 	if err != nil {

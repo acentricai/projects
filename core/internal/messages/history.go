@@ -2,6 +2,7 @@ package messages
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"slices"
 	"time"
@@ -64,6 +65,40 @@ func page(tx *store.Tx, previews bool, limit int, where string, args ...any) (li
 		return nil, false, err
 	}
 	return list, more, attachments(tx, list)
+}
+
+// Unreads returns, for each member with unread messages to the owner, the
+// number of the newest unseen message.
+func Unreads(tx *store.Tx, members []id.Member) (map[id.Member]int64, error) {
+	out := make(map[id.Member]int64, len(members))
+	if len(members) == 0 {
+		return out, nil
+	}
+	list, err := json.Marshal(members)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT m.value, coalesce((
+ SELECT msg.number FROM messages msg
+ WHERE msg.member = m.value AND msg.recipient = 'human'
+   AND msg.number > coalesce(r.number, 0)
+ ORDER BY msg.number DESC LIMIT 1
+), 0) FROM json_each(?) m LEFT JOIN reads r ON r.member = m.value`, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var member id.Member
+		var number int64
+		if err := rows.Scan(&member, &number); err != nil {
+			return nil, err
+		}
+		if number > 0 {
+			out[member] = number
+		}
+	}
+	return out, rows.Err()
 }
 
 // Unread returns the number of the newest message to the owner if the owner has
