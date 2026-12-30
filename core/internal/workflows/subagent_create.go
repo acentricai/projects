@@ -7,7 +7,6 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
-	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 )
@@ -30,16 +29,15 @@ func (d Delegation) parent(tx *store.Tx) (team.Subject, error) {
 // ChildOptions never carries an account or instructions. Nil leaves a field
 // unchanged. A new child starts with the parent's model, reasoning and cwd.
 type ChildOptions struct {
-	Name, Cwd  *string
-	Model      string
-	Reasoning  provider.Reasoning
-	Persistent bool
+	Name, Cwd *string
+	Model     string
+	Effort    *accounts.Choice // Only Reasoning and Persistent are used.
 }
 
 func (d Delegation) choose(ctx context.Context, base team.Selection, grants accounts.Grants, o ChildOptions) (accounts.Choice, error) {
 	next := base.Choice
 	if o.Model != "" && o.Model != next.Model {
-		if o.Reasoning == "" && !o.Persistent {
+		if o.Effort == nil {
 			choice, err := d.Accounts.InitialChoice(ctx, next.Account, o.Model, grants)
 			if err != nil {
 				return accounts.Choice{}, unchecked(ctx, err)
@@ -48,8 +46,8 @@ func (d Delegation) choose(ctx context.Context, base team.Selection, grants acco
 		}
 		next.Model = o.Model
 	}
-	if o.Reasoning != "" || o.Persistent {
-		next.Persistent, next.Reasoning = o.Persistent, o.Reasoning
+	if o.Effort != nil {
+		next.Persistent, next.Reasoning = o.Effort.Persistent, o.Effort.Reasoning
 	}
 	checked, err := Choose(ctx, d.Accounts, []team.Selection{base}, grants, next)
 	if err != nil {

@@ -16,7 +16,7 @@ import (
 func (d Delegation) UpdateChild(ctx context.Context, ref string, o ChildOptions) (team.Subject, error) {
 	var child team.Subject
 	var plan move
-	if o.Model != "" || o.Reasoning != "" || o.Persistent {
+	if o.Model != "" || o.Effort != nil {
 		var grants accounts.Grants
 		err := d.DB.Read(ctx, func(tx *store.Tx) error {
 			parent, err := d.parent(tx)
