@@ -32,15 +32,15 @@ type childRow struct {
 
 type childDetails struct {
 	childOverview
-	Cwd          string         `json:"cwd"`
-	CreatedAt    time.Time      `json:"created_at"`
-	Phase        *childPhase    `json:"phase,omitempty"`
-	Commands     []childCommand `json:"commands,omitempty"`
-	ResumeAt     time.Time      `json:"resume_at,omitzero"`
-	NextCheck    time.Time      `json:"next_check,omitzero"`
-	WaitReason   string         `json:"wait_reason,omitempty"`
-	ActiveChoice *assignment    `json:"active_choice,omitempty"`
-	Error        *failure       `json:"error,omitempty"`
+	Cwd          string       `json:"cwd"`
+	CreatedAt    time.Time    `json:"created_at"`
+	Phase        *childPhase  `json:"phase,omitempty"`
+	Commands     []commandRow `json:"commands,omitempty"`
+	ResumeAt     time.Time    `json:"resume_at,omitzero"`
+	NextCheck    time.Time    `json:"next_check,omitzero"`
+	WaitReason   string       `json:"wait_reason,omitempty"`
+	ActiveChoice *assignment  `json:"active_choice,omitempty"`
+	Error        *failure     `json:"error,omitempty"`
 }
 
 type childPhase struct {
@@ -48,41 +48,22 @@ type childPhase struct {
 	StartedAt time.Time  `json:"started_at"`
 	ElapsedMS int64      `json:"elapsed_ms"`
 }
-type childCommand struct {
-	Command    string    `json:"command"`
-	Background bool      `json:"background"`
-	StartedAt  time.Time `json:"started_at"`
-}
 
-func childSummary(c team.ChildInfo, st loop.Status, jobs []childCommand) childRow {
-	v := childRow{childOverview: childOverview{ID: c.Agent, Name: c.Name, Model: c.Choice.Model, Reasoning: reasoning(c.Choice), Active: []string{}, Paused: st.Paused, Archived: c.Archived}}
+func childSummary(c team.ChildInfo, st loop.Status, background bool) childRow {
+	v := childRow{childOverview: childOverview{ID: c.Agent, Name: c.Name, Model: c.Choice.Model, Reasoning: reasoning(c.Choice), Active: []string{}, Paused: st.Paused, Archived: c.Archived, WaitingFor: waitingFor(st)}}
 	if st.Phase != "" {
 		v.Active = append(v.Active, "agent")
 	}
-	for _, job := range jobs {
-		if job.Background {
-			v.Active = append(v.Active, "background_commands")
-			break
-		}
+	if background {
+		v.Active = append(v.Active, "background_commands")
 	}
-	switch st.Waiting {
-	case loop.Limit:
-		v.WaitingFor = "provider_limit"
-	case loop.Failure:
-		v.WaitingFor = "temporary_failure"
-	case loop.Ready:
-		v.WaitingFor = "manual_resume"
-	case loop.Recovery:
-		v.WaitingFor = "recovery"
-	default:
-		if f := agentFailure(st); f != nil {
-			v.Error = f.Type
-		}
+	if f := agentFailure(st); f != nil {
+		v.Error = f.Type
 	}
 	return v
 }
 
-func detailsOfChild(row childRow, c team.ChildInfo, st loop.Status, jobs []childCommand) childDetails {
+func detailsOfChild(row childRow, c team.ChildInfo, st loop.Status, jobs []commandRow) childDetails {
 	out := childDetails{childOverview: row.childOverview, Cwd: c.Cwd, CreatedAt: c.Created, Commands: jobs, NextCheck: st.NextCheck, WaitReason: st.WaitReason}
 	if st.Waiting == loop.Limit {
 		out.ResumeAt = st.Until
@@ -123,17 +104,18 @@ func readChildren(ctx context.Context, d workflows.Delegation, ref string, archi
 		if err != nil {
 			return err
 		}
-		jobs, err := childCommands(tx, parent.Machine, ids, details)
+		background, err := inBackground(tx, ids)
 		if err != nil {
 			return err
 		}
 		rows := make([]childRow, 0, len(list))
 		for _, c := range list {
 			st := status[c.Agent]
-			row := childSummary(c, st, jobs[c.Agent])
+			row := childSummary(c, st, background[c.Agent])
 			if details {
-				out = detailsOfChild(row, c, st, jobs[c.Agent])
-				return nil
+				work, err := d.Active(tx, parent.Machine, []id.Agent{c.Agent})
+				out = detailsOfChild(row, c, st, commandRows(work, c.Agent))
+				return err
 			}
 			rows = append(rows, row)
 		}

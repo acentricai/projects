@@ -63,6 +63,17 @@ export interface AccountSignIn {
 
 export type AccountState = "connected" | "signed_out" | "unverified" | "identity_mismatch";
 
+/**
+ * Activity is what a member and its subagents do and have just done. Texts have up
+ * to 240 characters. The transcript has all of it.
+ */
+export interface Activity {
+  /** In the order it started. */
+  current: Work[];
+  /** The oldest first. */
+  recent: Glance[];
+}
+
 /** AttachMachine binds a Machine to an already enrolled Host. */
 export interface AttachMachine {
   host_id: string;
@@ -425,6 +436,19 @@ export interface GitHubSettings {
 export interface GitHubSignIn {
   /** For reconnect only. */
   account?: string;
+}
+
+/** Glance is an entry of a transcript in short. */
+export interface Glance {
+  position: number;
+  at: string;
+  agent: string;
+  kind: string;
+  /** Of the turn, see Entry. */
+  outcome: string;
+  text?: string;
+  tool?: string;
+  failed?: boolean;
 }
 
 /**
@@ -1061,6 +1085,19 @@ export interface UsageShare {
 export interface ValidateChoice {
   grants: Grants;
   choice: Choice;
+}
+
+/** Work is a turn or a command that runs now. */
+export interface Work {
+  agent: string;
+  /** Of the subagent. */
+  name?: string;
+  since: string;
+  /** starting, inference, tools, compacting, settling, recovering, or bash for a command */
+  phase: string;
+  model?: string;
+  command?: string;
+  background?: boolean;
 }
 
 /** Every route that a browser may call. */

@@ -51,6 +51,23 @@ func TestManagerHiresMember(t *testing.T) {
 		return nil
 	})
 	worker := members()[1].ID
+	var did, begin api.Activity
+	activity := project + "/members/" + string(worker) + "/activity"
+	eventually(t, func() error {
+		did = api.Activity{}
+		check(t, l.request(t, "GET", activity, "", nil, &did))
+		if len(did.Current) > 0 || did.Recent[len(did.Recent)-1].Outcome != "committed" {
+			return io.ErrNoProgress
+		}
+		return nil
+	})
+	check(t, l.request(t, "GET", activity+"?after=0&limit=1", "", nil, &begin))
+	if first := did.Recent[0]; first.Kind != "user_message" || !strings.Contains(first.Text, "do the work") || len(begin.Recent) != 1 || begin.Recent[0] != first {
+		t.Fatalf("%+v %+v", did, begin)
+	}
+	if call := did.Recent[1]; call.Kind != "tool_call" || call.Tool != "send_message" || call.Text != "worked" {
+		t.Fatalf("%+v", did)
+	}
 	l.crash(t)
 	l.script(t, scenes)
 	l.waitForHost(t)
