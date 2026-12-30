@@ -4,6 +4,10 @@ package api
 type Error struct {
 	Code    ErrorCode `json:"code"`
 	Message string    `json:"message"` // For people. Decide by the code.
+
+	// Only with "conflict", when an edit named an old revision: the object as it is
+	// now, in the form that the route answers with after a success.
+	Current any `json:"current,omitempty"`
 }
 
 type ErrorCode string

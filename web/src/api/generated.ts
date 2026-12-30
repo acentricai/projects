@@ -1,5 +1,13 @@
 // Made by `make types` from core/api. Do not edit.
 
+/** Avatar is a gradient or a picture. Exactly one is set. */
+export interface Avatar {
+  /** 0 to 5. */
+  gradient?: number;
+  /** The address of a PNG. A new picture has a new address. */
+  picture?: string;
+}
+
 /**
  * Change says that an object is new, different or gone. The client reads the
  * object to find out which. Numbers only grow. If an object changes several
@@ -17,6 +25,16 @@ export interface Change {
  */
 export interface ChangesStart {
   number: number;
+}
+
+/** Choice is the account, model and settings of an agent. */
+export interface Choice {
+  account: string;
+  model: string;
+  /** Left out is the default. */
+  reasoning?: string;
+  /** Left out is false. */
+  persistent?: boolean;
 }
 
 /** Command is a saved snapshot, not an instruction to run anything. */
@@ -52,14 +70,75 @@ export interface CoreKey {
   public_key: string;
 }
 
+/**
+ * CreateProject makes a project with its Manager. The answer comes before the
+ * Machine is ready.
+ *
+ * "denied" means that a model is not allowed or not offered any more, "busy" that
+ * the Machine is in use. "conflict" means that the key was used for something else.
+ * For the key "first-project", the project then exists already.
+ */
+export interface CreateProject {
+  /** Up to 256 bytes. */
+  name: string;
+  /** Left out is any gradient. */
+  avatar?: NewAvatar;
+  grants: Grants;
+  manager: Choice;
+  /**
+   * The Manager's Machine: the size of a new sandbox, or an own Machine of the
+   * owner that is free.
+   */
+  size?: string;
+  machine?: string;
+}
+
+/** DeleteProject repeats the current name, so that nobody deletes the wrong one. */
+export interface DeleteProject {
+  name: string;
+}
+
+/**
+ * EditOwner changes what is set. Revision is the one that the person saw. If it is
+ * not the current one, nothing changes, and Error.Current is the Owner.
+ */
+export interface EditOwner {
+  revision: number;
+  /** Up to 100 characters. */
+  name?: string;
+  avatar?: NewAvatar;
+}
+
+/**
+ * EditProject changes what is set. Revision is the one that the person saw. If it is
+ * not the current one, nothing changes, and Error.Current is the Project.
+ */
+export interface EditProject {
+  revision: number;
+  name?: string;
+  timezone?: string;
+  avatar?: NewAvatar;
+}
+
 /** Error is the body of every response that is not a success. */
 export interface Error {
   code: ErrorCode;
   /** For people. Decide by the code. */
   message: string;
+  /**
+   * Only with "conflict", when an edit named an old revision: the object as it is
+   * now, in the form that the route answers with after a success.
+   */
+  current?: unknown;
 }
 
 export type ErrorCode = "invalid" | "denied" | "not_found" | "conflict" | "too_large" | "busy" | "offline" | "unavailable" | "timeout" | "internal";
+
+/**
+ * Grants are the models that a project may use, by account and model ID. What is
+ * left out is not allowed.
+ */
+export type Grants = Record<string, Record<string, ModelGrant>>;
 
 export interface HostRegistered {
   id: string;
@@ -86,8 +165,41 @@ export interface HostStatus {
   problem?: string;
 }
 
+/** ModelGrant allows a model, except for some settings. */
+export interface ModelGrant {
+  disabled_reasoning?: string[];
+  disable_persistent?: boolean;
+}
+
+/** NewAvatar has either a gradient or a picture. */
+export interface NewAvatar {
+  /** 0 to 5. */
+  gradient?: number;
+  /** A PNG of 256×256 pixels and up to 320 KiB. */
+  picture?: string;
+}
+
 /** ObjectKind is the kind of an object that screens show. */
-export type ObjectKind = "account" | "machine" | "member" | "project";
+export type ObjectKind = "account" | "github" | "machine" | "member" | "owner" | "project";
+
+/** Owner is the person this Core belongs to. */
+export interface Owner {
+  /** Empty until setup is finished. */
+  name: string;
+  avatar: Avatar;
+  /** Goes up with every edit. */
+  revision: number;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  /** Such as "Europe/Berlin". Never empty. */
+  timezone: string;
+  avatar: Avatar;
+  /** Goes up with every edit. */
+  revision: number;
+}
 
 /**
  * StartCommand executes either a Bash script or a program with literal arguments.
@@ -113,5 +225,13 @@ export interface Status {
 /** Every route that a browser may call. */
 export interface Routes {
   "GET /v1/changes": { key: false; events: Change };
+  "GET /v1/owner/avatar/{version}": { key: false };
+  "GET /v1/owner": { key: false; response: Owner };
+  "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
+  "GET /v1/projects/{project}/avatar/{version}": { key: false };
+  "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
+  "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
+  "GET /v1/projects": { key: false; response: Project[] };
+  "POST /v1/projects": { key: true; request: CreateProject; response: Project };
   "GET /v1/status": { key: false; response: Status };
 }
