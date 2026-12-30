@@ -60,6 +60,8 @@ export type AccountLoginStatus = "starting" | "waiting" | "checking" | "failed";
 
 export type AccountProvider = "codex" | "claude" | "antigravity";
 
+export type AccountRefusal = "on_hold" | "unverified" | "not_allowed";
+
 /**
  * AccountSettings lists accounts oldest first, without contacting any provider.
  * GET one account to check its current identity and plan.
@@ -781,6 +783,12 @@ export interface Stop {
   resume: boolean;
   /** When it continues by itself, if that is known. */
   until?: string;
+  /**
+   * Only with StopSignIn: the provider does not accept the account, although its login
+   * is valid. Signing in again does not help then. Suggest another account, or to solve
+   * it with the provider.
+   */
+  account?: AccountRefusal;
 }
 
 export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "checking" | "authentication_required" | "selection_denied" | "model_unavailable" | "provider_unavailable" | "archive_unavailable" | "images_unavailable" | "failed";

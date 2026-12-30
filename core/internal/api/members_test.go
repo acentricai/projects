@@ -174,6 +174,18 @@ func TestOwnerMembers(t *testing.T) {
 	}
 	call(client, "POST", path+"/"+string(first.ID)+"/resume", "", nil, 409, nil)
 
+	// The provider does not accept the account, and has said why.
+	write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE loops SET problem='authentication_required', refusal='on_hold' WHERE agent=?`, manager.Agent)
+		return err
+	})
+	var refused api.Member
+	call(operator, "GET", path+"/"+string(manager.Member), "", nil, 200, &refused)
+	if refused.Stop == nil || *refused.Stop != (api.Stop{Reason: api.StopSignIn, Resume: true, Account: api.AccountOnHold}) {
+		t.Fatalf("%+v", refused.Stop)
+	}
+	call(client, "POST", path+"/"+string(manager.Member)+"/resume", "", nil, 200, nil)
+
 	// The rest is for the operator.
 	one := path + "/" + string(first.ID)
 	for _, r := range []struct{ method, path string }{{"GET", one}, {"PATCH", one}, {"DELETE", one}, {"GET", one + "/setup/logs"}, {"GET", one + "/activity"}} {

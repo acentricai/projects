@@ -35,3 +35,21 @@ var (
 	ErrProtocol    = errors.New("invalid native response")
 	ErrModel       = errors.New("model unavailable")
 )
+
+// RefusedError means that the provider does not accept an account, although its login
+// is valid. A new login does not change that. It also matches ErrLogin.
+type RefusedError struct{ Refusal Refusal }
+
+// Refusal is why a provider does not accept an account.
+type Refusal string
+
+const (
+	OnHold     Refusal = "on_hold"
+	Unverified Refusal = "unverified"  // The person has to verify something first.
+	NotAllowed Refusal = "not_allowed" // Its organization does not allow this use.
+)
+
+func (e *RefusedError) Error() string {
+	return "the provider refused the account: " + string(e.Refusal)
+}
+func (e *RefusedError) Unwrap() error { return ErrLogin }

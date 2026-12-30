@@ -92,6 +92,90 @@ func TestRefusedAccountStuck(t *testing.T) {
 	w.finish(a, y, "second answer")
 }
 
+// The provider can say why it does not accept the account. That stays with the problem,
+// also after a restart, and not longer.
+func TestRefusal(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	refused := func(refusal provider.Refusal) func(Status) bool {
+		return func(st Status) bool {
+			return st.Problem == AuthenticationRequired && st.Refusal == refusal && st.Run == "" && !st.Stuck
+		}
+	}
+	x := w.ask(a, "one")
+	err := error(&provider.RefusedError{Refusal: provider.OnHold})
+	w.reason.Store(&err)
+	x.Lose(provider.NativeRunInterrupted, "")
+	w.resting(a, "on hold", refused(provider.OnHold))
+	w.restart()
+	w.resting(a, "on hold", refused(provider.OnHold))
+
+	// The previous release knows only the problem.
+	w.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE loops SET problem='model_unavailable' WHERE agent=?`, a.Agent)
+		return err
+	})
+	if st := w.status(a); st.Problem != ModelUnavailable || st.Refusal != "" {
+		t.Fatal(st)
+	}
+	w.resume(a)
+	w.refuse(receive(t, w.turns), provider.NativeRunInterrupted)
+	w.resting(a, "signed out", refused(""))
+
+	// Before a turn is sent, too.
+	w.fail(err)
+	w.resume(a)
+	w.resting(a, "on hold again", refused(provider.OnHold))
+	w.move(a, w.second)
+	w.resume(a)
+	w.finish(a, receive(t, w.turns), "done")
+	if st := w.status(a); st.Refusal != "" {
+		t.Fatal(st)
+	}
+}
+
+// The owner can choose another account while a turn runs. What the first one refuses then
+// must not stop the second one.
+func TestRefusalAfterSwitch(t *testing.T) {
+	for _, err := range []error{&provider.RefusedError{Refusal: provider.OnHold}, provider.ErrLogin} {
+		w := newWorld(t, nil)
+		a := w.member()
+		w.start()
+		x := w.ask(a, "one")
+		w.move(a, w.second)
+		w.send(a, "two", team.Direct)
+		w.reason.Store(&err)
+		x.Lose(provider.NativeRunInterrupted, "")
+		y := receive(t, w.turns)
+		contains(t, "the prompt", y.Request.Input, true, "input one", "input two")
+		if st := w.status(a); st.Choice.Account != w.second || st.Problem != "" || st.Refusal != "" {
+			t.Fatal(st)
+		}
+		w.finish(a, y, "done")
+	}
+}
+
+// The first account can also refuse when Core looks at the turn. Then the turn stays open,
+// and the second account is not to blame for that either.
+func TestRefusalInRecovery(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		w, x, _ := cut(t)
+		if moved {
+			w.move(x.Subject, w.second)
+		}
+		w.loop.accounts = brokenRepair{w.process, &provider.RefusedError{Refusal: provider.OnHold}}
+		check(t, w.loop.recover(t.Context(), x.run, &slot{}))
+		problem, refusal := AuthenticationRequired, provider.OnHold
+		if moved {
+			problem, refusal = ReconciliationRequired, ""
+		}
+		if st := w.status(x.Subject); st.Problem != problem || st.Refusal != refusal || !st.Stuck {
+			t.Fatal(moved, st)
+		}
+	}
+}
+
 // A try that Core could not finish does not count, so a restart repeats it.
 func TestRefusedAccountRestart(t *testing.T) {
 	w := newWorld(t, nil)

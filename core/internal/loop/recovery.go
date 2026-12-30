@@ -85,11 +85,14 @@ func (s *Service) recover(ctx context.Context, run id.Run, slot *slot) error {
 		if !answered || stopped {
 			return s.touch(tx, t.Project, t.Member) // An earlier problem says more, see failed.
 		}
-		reason := ReconciliationRequired
 		if permanent(failure) {
-			reason = problemOf(failure)
+			if same, err := keepsAccount(tx, t.Agent, t.choice); err != nil {
+				return err
+			} else if same {
+				return s.halt(tx, t.Subject, problemOf(failure), refusalOf(failure))
+			}
 		}
-		return s.halt(tx, t.Subject, reason)
+		return s.halt(tx, t.Subject, ReconciliationRequired, "")
 	})
 }
 

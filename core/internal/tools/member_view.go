@@ -15,6 +15,7 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/core/internal/workflows"
@@ -27,6 +28,12 @@ type failure struct {
 	Message string `json:"message"`
 }
 
+var refusals = map[provider.Refusal]string{
+	provider.OnHold:     "it is on hold",
+	provider.Unverified: "it has to be verified first",
+	provider.NotAllowed: "its organization does not allow this use",
+}
+
 func agentFailure(st loop.Status) *failure {
 	if st.Problem == "" || st.Problem == loop.LimitReached || st.Waiting != "" {
 		return nil
@@ -37,6 +44,9 @@ func agentFailure(st loop.Status) *failure {
 		text = "The project no longer allows this account, model or reasoning level."
 	case loop.AuthenticationRequired:
 		text = "The provider account needs to sign in again."
+		if why, ok := refusals[st.Refusal]; ok {
+			text = "The provider does not accept this account: " + why + ". Signing in again does not help. Choose another account, or ask the owner to solve it with the provider."
+		}
 	case loop.ModelUnavailable:
 		text = "The provider cannot use the selected model or reasoning level."
 	case loop.ProviderUnavailable:

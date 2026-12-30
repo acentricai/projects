@@ -245,7 +245,10 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 		if open {
 			switch {
 			case permanent(failure):
-				return s.halt(tx, a.Subject, problemOf(failure))
+				if same, err := keepsAccount(tx, a.Agent, a.choice); err != nil || !same {
+					return err // The next turn uses another account. This one is only settled.
+				}
+				return s.halt(tx, a.Subject, problemOf(failure), refusalOf(failure))
 			case limited:
 				return nil // Stored with the turn, see settle.
 			case transient(failure) || errors.Is(failure, provider.ErrSessionLost):
@@ -263,8 +266,15 @@ func (s *Service) failed(ctx context.Context, a admission, failure error) error 
 			return s.hold(tx, a.Subject, a.choice, limit)
 		}
 		slog.Warn("an agent has stopped", "agent", a.Agent, "problem", problemOf(failure))
-		return s.halt(tx, a.Subject, problemOf(failure))
+		return s.halt(tx, a.Subject, problemOf(failure), refusalOf(failure))
 	})
+}
+
+// keepsAccount says whether the next turn of an agent uses the account of this choice.
+// A failure of one account says nothing about another.
+func keepsAccount(tx *store.Tx, a id.Agent, used accounts.Choice) (bool, error) {
+	now, _, err := team.AgentChoice(tx, a)
+	return now.Account == used.Account, err
 }
 
 // permanent failures stay the same until somebody signs in, changes the choice or

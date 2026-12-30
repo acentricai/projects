@@ -164,7 +164,7 @@ func TestAbandonNeedsTries(t *testing.T) {
 
 func TestAbandonBeforeRun(t *testing.T) {
 	w, x, _ := cut(t)
-	w.write(func(tx *store.Tx) error { return w.loop.halt(tx, x.Subject, ReconciliationRequired) })
+	w.write(func(tx *store.Tx) error { return w.loop.halt(tx, x.Subject, ReconciliationRequired, "") })
 	w.loop.tools = nil
 	want(t, w.abandon(x.run), problem.Busy)
 }

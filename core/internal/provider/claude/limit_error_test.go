@@ -63,6 +63,9 @@ func TestTurnLimitError(t *testing.T) {
 		{"allowed", rejected + `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}},` + refusal, provider.RateLimit, "", time.Time{}},
 		{"other", rejected + `{"type":"assistant","error":"server_error"}`, "", "", time.Time{}},
 		{"signed out", `{"type":"assistant","error":"authentication_failed"}`, "", "", time.Time{}},
+		{"on hold", `{"type":"assistant","error":"account_on_hold"}`, "", "", time.Time{}},
+		{"unverified", `{"type":"assistant","error":"verification_required"}`, "", "", time.Time{}},
+		{"not allowed", `{"type":"assistant","error":"oauth_org_not_allowed"}`, "", "", time.Time{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := bridgeFixture(t, `
@@ -78,8 +81,13 @@ exports.query = () => ({
 			if !errors.Is(err, provider.ErrSessionLost) || !errors.Is(err, ErrTurn) || ok != (tc.want != "") || ok && (limit.Kind != tc.want || limit.WindowID != tc.window || limit.ResetsAt != tc.reset) {
 				t.Fatalf("%v, limit %+v", err, limit)
 			}
-			if errors.Is(err, ErrLogin) != (tc.name == "signed out") {
-				t.Fatal(err)
+			want, refused := map[string]provider.Refusal{"signed out": "", "on hold": provider.OnHold, "unverified": provider.Unverified, "not allowed": provider.NotAllowed}[tc.name]
+			var got provider.Refusal
+			if e, ok := errors.AsType[*provider.RefusedError](err); ok {
+				got = e.Refusal
+			}
+			if errors.Is(err, ErrLogin) != refused || got != want {
+				t.Fatal(err, got)
 			}
 		})
 	}

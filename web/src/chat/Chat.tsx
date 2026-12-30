@@ -7,7 +7,7 @@ import { replaceRoute } from "../app/route.ts";
 import type { Project } from "../data/projects.ts";
 import { useToast } from "../ui/index.ts";
 import mark from "../ui/mark.svg";
-import { accountLabel } from "../ui/providers.ts";
+import { accountLabel, providers } from "../ui/providers.ts";
 import "./chat.css";
 import { Composer } from "./Composer.tsx";
 import { Conversation, preloadMarkdown } from "./Conversation.tsx";
@@ -96,7 +96,17 @@ function signInText(account: Account) {
   if (account.state === "identity_mismatch") return accountLabel(account) + " is signed in as somebody else.";
 }
 
-function refusedText(account?: Account) {
+const refusals: Record<NonNullable<Stop["account"]>, string> = {
+  on_hold: "it’s on hold",
+  unverified: "it has to be verified first",
+  not_allowed: "its organization doesn’t allow this use",
+};
+
+function refusedText({ account: refusal }: Stop, account?: Account) {
+  if (refusal) {
+    const name = account ? providers[account.provider].name : "The provider";
+    return `${account ? accountLabel(account) + ": " : ""}${name} doesn’t accept this account because ${refusals[refusal]}. Choose another account or fix it with ${account ? name : "the provider"}.`;
+  }
   const signedOut = account && signInText(account);
   if (signedOut) return signedOut + " Sign in again, then resume.";
   return (account ? accountLabel(account) + ": " : "") + "The provider refused the account. Sign in to it again, then resume.";
@@ -255,7 +265,7 @@ function RoomFooter({
   const refused = member?.stop?.reason === "authentication_required";
   // The notice about the stuck turn says it better.
   const unsettled = member?.stop?.reason === "checking" && !!member.stuck?.some(({ subagent }) => !subagent);
-  const status = member?.stop && !unsettled && (refused ? refusedText(accountOf(saved)) : stopText(member, member.stop));
+  const status = member?.stop && !unsettled && (refused ? refusedText(member.stop, accountOf(saved)) : stopText(member, member.stop));
   const disabled = sending || resuming || offline || (!isNew && !member);
 
   useEffect(() => {
@@ -392,7 +402,7 @@ function RoomFooter({
             </button>
           ) : (
             <>
-              {refused && (
+              {refused && !member?.stop?.account && (
                 <button type="button" onClick={openAccounts}>
                   Sign in
                 </button>
