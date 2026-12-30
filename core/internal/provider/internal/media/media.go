@@ -8,6 +8,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/acentricai/projects/core/internal/provider"
 	"golang.org/x/image/webp"
@@ -20,6 +22,21 @@ const (
 	MaxBytes  = 5 << 20
 	MaxTotal  = 10 << 20
 )
+
+// ValidateInput classifies only the content submitted by a caller. The
+// same image checks on a tool result must not reject the user's message.
+func ValidateInput(text string, images []provider.Image, layout provider.InputLayout) error {
+	if strings.TrimSpace(text) == "" || !utf8.ValidString(text) {
+		return fmt.Errorf("%w: expected nonblank UTF-8", provider.ErrInvalidInput)
+	}
+	if _, err := layout.Split(text, images); err != nil {
+		return fmt.Errorf("%w: inconsistent block layout", provider.ErrInvalidInput)
+	}
+	if err := Validate(images); err != nil {
+		return fmt.Errorf("%w: %w", provider.ErrInvalidInput, err)
+	}
+	return nil
+}
 
 func Validate(images []provider.Image) error {
 	if len(images) > MaxImages {
