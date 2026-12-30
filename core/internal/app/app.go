@@ -103,7 +103,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	engine.IsBoat = ms.IsBoat
-	mail, err := messages.Open(ctx, db, log, engine, c.State)
+	mail, err := messages.Open(ctx, db, log, engine, ms, c.State)
 	if err != nil {
 		return err
 	}
