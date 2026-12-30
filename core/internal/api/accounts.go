@@ -1,11 +1,15 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/json/v2"
+	"errors"
 	"net/http"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 )
@@ -18,6 +22,55 @@ func accountView(s *accounts.Service, a accounts.Account) api.Account {
 
 func Accounts(db *store.DB, s *accounts.Service) Handlers {
 	return Handlers{
+		"POST /v1/accounts": func(w http.ResponseWriter, r *http.Request) {
+			var in api.CreateAccount
+			if err := decode(w, r, &in); err != nil {
+				fail(w, r, err)
+				return
+			}
+			b, err := json.Marshal(in)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			req := store.Request{Actor: "owner", Operation: "accounts/create", Key: r.Header.Get(api.KeyHeader), Digest: sha256.Sum256(b)}
+			a, err := s.Create(r.Context(), req, string(in.Provider), in.Name)
+			reply(w, r, accountView(s, a), err)
+		},
+		"PATCH /v1/accounts/{account}": func(w http.ResponseWriter, r *http.Request) {
+			var in api.RenameAccount
+			if err := decode(w, r, &in); err != nil {
+				fail(w, r, err)
+				return
+			}
+			a, err := s.Rename(r.Context(), id.Account(r.PathValue("account")), in.Revision, in.Name)
+			if errors.Is(err, accounts.ErrStale) {
+				failStale(w, accountView(s, a))
+				return
+			}
+			reply(w, r, accountView(s, a), err)
+		},
+		"PUT /v1/accounts/{account}/compaction": func(w http.ResponseWriter, r *http.Request) {
+			// An explicit zero restores the default. Missing and null are not zero.
+			var in struct {
+				Revision int64  `json:"revision"`
+				Tokens   *int64 `json:"tokens"`
+			}
+			if err := decode(w, r, &in); err != nil {
+				fail(w, r, err)
+				return
+			}
+			if in.Tokens == nil {
+				fail(w, r, problem.Invalid.Errorf("specify the number of tokens"))
+				return
+			}
+			a, err := s.SetCompaction(r.Context(), id.Account(r.PathValue("account")), in.Revision, *in.Tokens)
+			if errors.Is(err, accounts.ErrStale) {
+				failStale(w, accountView(s, a))
+				return
+			}
+			reply(w, r, accountView(s, a), err)
+		},
 		"GET /v1/accounts": func(w http.ResponseWriter, r *http.Request) {
 			label, err := clientLabel(r)
 			if err != nil {

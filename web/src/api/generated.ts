@@ -303,6 +303,18 @@ export interface EditResource {
   bearer_token?: string;
 }
 
+/**
+ * Entry belongs to one turn, including turns that rolled back. Use its
+ * position as ?after= to read the next page.
+ */
+export interface Entry {
+  position: number;
+  at: string;
+  run: string;
+  outcome: string;
+  event: unknown;
+}
+
 /** Error is the body of every response that is not a success. */
 export interface Error {
   code: ErrorCode;
