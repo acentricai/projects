@@ -433,6 +433,49 @@ test("says why a member does not work, and resumes it with its own model", async
   await p.getByRole("img", { name: "Archived" }).waitFor({ state: "detached" });
 });
 
+test("says that a Machine hangs, and restarts it only after a question", async () => {
+  const { fake, chat } = await two();
+  const member = chat.add("pr-one", "Night shift");
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  await heading(p, "Night shift");
+  const reason = "The Machine has not answered for 5 minutes.";
+  for (const state of ["starting", "ready", "offline"] as const) {
+    const [read] = await Promise.all([
+      p.waitForResponse((r) => r.url().includes(member.id + "/messages")),
+      chat.set(member, { machine: { state, reason, restartable: true } }),
+    ]);
+    await read.finished();
+    await p.waitForTimeout(100);
+    assert.equal(await p.getByText(reason).count(), 0, state);
+  }
+  chat.set(member, { machine: { state: "not_answering", reason, restartable: false } });
+  await p.getByText(reason).waitFor(); // An own Machine: nobody can restart it from here.
+  assert.equal(await button(p, "Restart").count(), 0);
+  chat.set(member, { machine: { state: "not_answering", reason, restartable: true } });
+  await button(p, "Restart").click();
+  await p.getByRole("dialog", { name: "Restart this Machine?" }).waitFor();
+  await shot(p, "machine-restart");
+  await button(p, "Cancel").click();
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(chat.restarts, []);
+
+  // The answer is lost, and the notice of the change too. The person tries again.
+  fake.silent = true;
+  await button(p, "Restart").click();
+  await intercept(p, "POST", "**/machine/restart", loseAnswer);
+  await button(p, "Restart Machine").click();
+  await p.getByText("Can’t reach your core. Try again.").first().waitFor();
+  await button(p, "Restart Machine").click();
+  await p.getByText("Restarting the Machine…").waitFor();
+  assert.equal(await p.getByRole("dialog").count(), 0);
+  assert.equal(chat.restarts.length, 1);
+  fake.silent = false;
+  chat.set(member, { machine: { state: "ready", restartable: true } });
+  await p.getByText("Restarting the Machine…").waitFor({ state: "detached" });
+  await button(p, "Manager").click();
+  await p.getByText("Start your work in Default").waitFor();
+});
+
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {
   const { fake, chat } = await two();
   chat.add("pr-one", "Older");
