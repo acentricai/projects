@@ -139,35 +139,6 @@ export interface Choice {
   persistent?: boolean;
 }
 
-/** Command is a saved snapshot, not an instruction to run anything. */
-export interface Command {
-  id: string;
-  machine_id: string;
-  state: string;
-  submitted_at: string;
-  started_at?: string;
-  finished_at?: string;
-  stop_requested: boolean;
-  setup?: boolean;
-  problem?: string;
-  result?: CommandResult;
-}
-
-export interface CommandFile {
-  path: string;
-  size: number;
-}
-
-export interface CommandResult {
-  exit_code: number | null;
-  stopped_by: string;
-  duration_ms: number;
-  bytes: number;
-  lines: number;
-  tail: string;
-  files: CommandFile[];
-}
-
 /**
  * Conversation is one page of what the owner and a member wrote to each other, and
  * the member at the same moment. What an agent thinks or does is not part of it.

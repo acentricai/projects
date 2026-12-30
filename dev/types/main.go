@@ -122,12 +122,22 @@ func (g *generator) reach(name string, into map[string]bool) {
 		return
 	}
 	into[name] = true
-	ast.Inspect(g.types[i].Type, func(n ast.Node) bool {
-		if used, ok := n.(*ast.Ident); ok {
-			g.reach(used.Name, into)
+	var visit func(ast.Node) bool
+	visit = func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.Field: // Its name is not a type.
+			if n.Tag == nil || !strings.Contains(n.Tag.Value, `json:"-"`) {
+				ast.Inspect(n.Type, visit)
+			}
+			return false
+		case *ast.SelectorExpr: // Of another package.
+			return false
+		case *ast.Ident:
+			g.reach(n.Name, into)
 		}
 		return true
-	})
+	}
+	ast.Inspect(g.types[i].Type, visit)
 }
 
 func (g *generator) comment(indent, text string) {

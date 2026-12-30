@@ -55,7 +55,12 @@ type Thing struct {
 	Hidden string `+"`json:\"-\"`"+`
 }
 type Upload struct{}
-type Change struct { Kind Kind `+"`json:\"kind\"`"+` }
+type Change struct {
+	Kind Kind `+"`json:\"kind\"`"+`
+	Secret string `+"`json:\"secret\"`"+`
+	Other id.Secret `+"`json:\"other\"`"+`
+	Hidden *Secret `+"`json:\"-\"`"+`
+}
 type Kind string
 type HostStatus struct {
 	Kind Kind `+"`json:\"kind\"`"+`
@@ -68,6 +73,8 @@ type Secret struct{}`)
 	want := `
 export interface Change {
   kind: Kind;
+  secret: string;
+  other: string;
 }
 
 /** Color of a thing. */
