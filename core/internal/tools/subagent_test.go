@@ -31,7 +31,7 @@ import (
 
 func TestSubagentArguments(t *testing.T) {
 	for _, args := range [][]string{
-		{}, {"--message", " "}, {"--message", "hi", "--name="}, {"--message", "hi", "--reasoning="},
+		{}, {"--message", " "}, {"--message", "first", "--message", "second"}, {"--message", "hi", "--name="}, {"--message", "hi", "--reasoning="},
 		{"--message", "hi", "--account", "random"}, {"--message", "hi", "--instructions", "prompt"},
 		{"--message", "hi", "--idempotency-key", "retry"}, {"--message", "hi", "--attachment", "x"},
 	} {

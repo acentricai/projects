@@ -62,24 +62,21 @@ func (d Delegation) choose(ctx context.Context, base team.Selection, grants acco
 // the loop input) together. Only the commit can wake the child.
 func (d Delegation) CreateChild(ctx context.Context, o ChildOptions, brief string) (team.Subject, error) {
 	var parent team.Subject
-	var base team.Selection
+	var base accounts.Choice
+	var revision int64
 	var grants accounts.Grants
 	err := d.DB.Read(ctx, func(tx *store.Tx) error {
 		var err error
 		if parent, err = d.parent(tx); err != nil {
 			return err
 		}
-		list, g, err := team.Selections(tx, parent.Member)
-		if err != nil {
-			return err
-		}
-		base, grants = list[0], g
-		return nil
+		base, grants, revision, err = team.Assignment(tx, parent.Agent)
+		return err
 	})
 	if err != nil {
 		return team.Subject{}, err
 	}
-	choice, err := d.choose(ctx, base, grants, o)
+	choice, err := d.choose(ctx, team.Selection{Agent: parent.Agent, Choice: base}, grants, o)
 	if err != nil {
 		return team.Subject{}, err
 	}
@@ -99,12 +96,12 @@ func (d Delegation) CreateChild(ctx context.Context, o ChildOptions, brief strin
 		if err != nil {
 			return err
 		}
-		list, _, err := team.Selections(tx, current.Member)
+		choice, _, rev, err := team.Assignment(tx, current.Agent)
 		if err != nil {
 			return err
 		}
 		// Only the parent matters here. Concurrent sibling creations are fine.
-		if current != parent || list[0] != base {
+		if current != parent || choice != base || rev != revision {
 			return team.ErrChanged
 		}
 		if child, err = d.Team.CreateSubagent(tx, current, n); err != nil {
