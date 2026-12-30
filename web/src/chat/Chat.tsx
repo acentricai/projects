@@ -59,8 +59,6 @@ function stopText({ role }: Member, { reason, until }: Stop) {
       return "Waiting to reconnect to the provider.";
     case "checking":
       return "Checking how the last turn ended.";
-    case "authentication_required":
-      return "The provider refused the account. Sign in to it again, then resume.";
     case "selection_denied":
     case "model_unavailable":
       return "Choose an available model to continue.";
@@ -78,6 +76,12 @@ function stopText({ role }: Member, { reason, until }: Stop) {
 function signInText(account: Account) {
   if (account.state === "signed_out") return accountLabel(account) + " is signed out.";
   if (account.state === "identity_mismatch") return accountLabel(account) + " is signed in as somebody else.";
+}
+
+function refusedText(account?: Account) {
+  const signedOut = account && signInText(account);
+  if (signedOut) return signedOut + " Sign in again, then resume.";
+  return (account ? accountLabel(account) + ": " : "") + "The provider refused the account. Sign in to it again, then resume.";
 }
 
 /** Messages and composer. Without a mailbox, sending creates the member. */
@@ -105,10 +109,12 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
 
   const machine = member?.machine;
   const offline = !!error;
-  const account = models.accounts.find(({ id }) => id === choice?.account);
-  const signedOut = account && signInText(account);
+  const accountOf = (choice?: Choice) => models.accounts.find(({ id }) => id === choice?.account);
+  // The next message uses the choice on screen, but what has stopped used the saved one.
+  const next = accountOf(choice);
+  const signedOut = next && signInText(next);
   const refused = member?.stop?.reason === "authentication_required";
-  const status = !member?.stop || (refused && signedOut) ? undefined : (refused && account ? accountLabel(account) + ": " : "") + stopText(member, member.stop);
+  const status = member?.stop && (refused ? refusedText(accountOf(saved)) : stopText(member, member.stop));
   const disabled = sending || resuming || offline || (!isNew && !member);
 
   useEffect(() => {
@@ -311,7 +317,7 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
           )}
         </div>
       )}
-      {signedOut && (
+      {signedOut && !(refused && choice?.account === saved?.account) && (
         <div className="chat-problem flex">
           <span role="status">{signedOut}</span>
           <button type="button" onClick={openAccounts}>

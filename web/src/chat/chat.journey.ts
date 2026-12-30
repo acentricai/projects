@@ -498,6 +498,16 @@ test("names the account that is signed out, and leads to the account settings", 
   chat.set(chat.manager(), { stop: { reason: "authentication_required", resume: true } });
   await p.getByText("ChatGPT · Work: The provider refused the account. Sign in to it again, then resume.").waitFor();
   assert.equal(await button(p, "Sign in").count(), 1);
+  // It is about the account that was refused, not the one that is chosen for the next message.
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await model(p, "Claude Opus 5.6").waitFor();
+  await p.getByText(/^ChatGPT · Work: The provider refused/).waitFor();
+  assert.equal(await p.getByText(/^Claude.*(refused|signed out)/).count(), 0);
+  used.state = "signed_out";
+  fake.changed("account", used.id);
+  await p.getByText("ChatGPT · Work is signed out. Sign in again, then resume.").waitFor();
+  assert.equal(await button(p, "Sign in").count(), 1);
   await button(p, "Resume").click();
   await button(p, "Resume").waitFor({ state: "detached" });
 });
