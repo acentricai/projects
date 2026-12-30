@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Page } from "playwright-core";
+import type { Page, Route } from "playwright-core";
 import { button, heading, intercept, journeys, loseAnswer, phone, shot } from "../../journeys/browser.ts";
 import { fakeAccount, fakeChat, fakeModel } from "../../journeys/chat.ts";
 import { fakeProject } from "../../journeys/fake.ts";
@@ -229,6 +229,38 @@ test("uploads again after Core refused the files, and shows a model that changed
   await field(p).press("Enter");
   await said(p, "Manager").waitFor();
   assert.equal(chat.uploads, 3);
+});
+
+test("keeps the draft while the model cannot change yet", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await field(p).fill("Use the other model");
+  await p.getByLabel("Attach files").setInputFiles(notes);
+  const requests: unknown[] = [];
+  const seen = (route: Route) => {
+    const r = route.request();
+    requests.push([r.headers()["idempotency-key"], r.postDataJSON()]);
+  };
+  await intercept(
+    p,
+    "POST",
+    "**/messages",
+    (route) => (seen(route), route.fulfill({ status: 429, json: { code: "busy", message: "" } })),
+    (route) => (seen(route), route.fallback()),
+  );
+  await field(p).press("Enter");
+  await p.getByText("Your message wasn’t sent. The last turn hasn’t settled yet").first().waitFor();
+  assert.equal(await field(p).inputValue(), "Use the other model");
+  await button(p, "Remove notes.txt").waitFor();
+  await model(p, "Claude Opus 5.6").waitFor();
+  assert.equal(chat.messages.size, 0);
+
+  await field(p).press("Enter");
+  await said(p, "Manager").waitFor();
+  assert.deepEqual(requests[1], requests[0]);
+  assert.equal(chat.uploads, 1);
 });
 
 test("marks a message as read only when the person can see it", async () => {

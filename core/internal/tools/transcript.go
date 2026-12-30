@@ -8,8 +8,10 @@ import (
 	"flag"
 	"io"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/fault"
@@ -226,6 +228,26 @@ func discard(ctx context.Context, m link.Files, name string) {
 	_ = m.Remove(ctx, name)
 }
 
+// stages has the names of the unfinished files that exports of this Core write now.
+// A Host works for one Core only, so all others are left from one that has stopped.
+var stages sync.Map
+
+var stageName = regexp.MustCompile(`^\.export-[A-Z2-7]{26}$`)
+
+// removeStages deletes the unfinished files in a directory that nobody writes any
+// more. If it cannot, the next export tries again.
+func removeStages(ctx context.Context, m link.Files, dir string) {
+	files, err := m.ReadDir(ctx, dir)
+	if err != nil {
+		return
+	}
+	for _, f := range files {
+		if _, busy := stages.Load(f.Name); !busy && f.Mode.IsRegular() && stageName.MatchString(f.Name) {
+			discard(ctx, m, dir+f.Name)
+		}
+	}
+}
+
 // saveNew writes a file that does not exist yet. It appears under its name only
 // once it is complete.
 func saveNew(ctx context.Context, m link.Files, dest string, write func(io.Writer) error) (int64, error) {
@@ -246,7 +268,11 @@ func saveNew(ctx context.Context, m link.Files, dest string, write func(io.Write
 	if err := vacant(); err != nil {
 		return 0, err
 	}
-	stage := dir + ".export-" + rand.Text()
+	stage := ".export-" + rand.Text()
+	stages.Store(stage, true)
+	defer stages.Delete(stage)
+	removeStages(ctx, m, dir)
+	stage = dir + stage
 	defer discard(ctx, m, stage)
 	info, err := upload(ctx, m, stage, link.WriteOptions{}, write)
 	if err != nil {

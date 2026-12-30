@@ -1,5 +1,10 @@
 // Made by `make types` from core/api. Do not edit.
 
+/** AbandonTurn names the turn that the person saw, so that it never means a later one. */
+export interface AbandonTurn {
+  turn: string;
+}
+
 export interface Account {
   id: string;
   name: string;
@@ -62,6 +67,17 @@ export interface AccountSignIn {
 }
 
 export type AccountState = "connected" | "signed_out" | "unverified" | "identity_mismatch";
+
+/**
+ * Activity is what a member and its subagents do and have just done. Texts have up
+ * to 240 characters. The transcript has all of it.
+ */
+export interface Activity {
+  /** In the order it started. */
+  current: Work[];
+  /** The oldest first. */
+  recent: Glance[];
+}
 
 /** AttachMachine binds a Machine to an already enrolled Host. */
 export interface AttachMachine {
@@ -255,7 +271,11 @@ export interface CreditBalance {
   balance?: string;
 }
 
-/** DeleteProject repeats the current name, so that nobody deletes the wrong one. */
+/**
+ * DeleteProject repeats the exact name. A mismatch is invalid. All members,
+ * including the Manager, are archived before removal. A conflict leaves the
+ * project intact but archived; the owner can retry or send a direct message.
+ */
 export interface DeleteProject {
   name: string;
 }
@@ -425,6 +445,19 @@ export interface GitHubSettings {
 export interface GitHubSignIn {
   /** For reconnect only. */
   account?: string;
+}
+
+/** Glance is an entry of a transcript in short. */
+export interface Glance {
+  position: number;
+  at: string;
+  agent: string;
+  kind: string;
+  /** Of the turn, see Entry. */
+  outcome: string;
+  text?: string;
+  tool?: string;
+  failed?: boolean;
 }
 
 /**
@@ -598,6 +631,8 @@ export interface Member {
   busy: boolean;
   /** Left out if nothing keeps it from working. */
   stop?: Stop;
+  /** Turns that keep the member or a subagent from working until somebody acts. */
+  stuck?: StuckTurn[];
   /** How its Machine is. A member can think and answer while it is not ready. */
   machine: MemberMachine;
   /** Message.Number of the newest unread message to the owner. 0 if there is none. */
@@ -918,7 +953,9 @@ export interface SavedMachineDefaults {
  * "denied" means that the next choice is not allowed or not offered any more, and
  * "invalid" also that an attachment has expired or was sent already. "conflict"
  * with Error.Current, a Member, means that the choice is not Change.Before any more.
- * Then nothing was sent.
+ * "busy" means that it cannot change yet, because it is not known how a turn of the
+ * member or its subagents ended. In all these cases nothing was sent, and after
+ * "busy" the same request can be repeated.
  */
 export interface SendMessage {
   /** Up to 2 MiB. */
@@ -997,6 +1034,21 @@ export interface Stop {
 
 export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "checking" | "authentication_required" | "selection_denied" | "model_unavailable" | "provider_unavailable" | "archive_unavailable" | "images_unavailable" | "failed";
 
+/**
+ * StuckTurn is a turn of which Core could not find out how it ended. Its agent waits,
+ * and cannot get another account or model. Usually that is because the account of the
+ * turn does not work any more. Once it works again, resuming the agent can settle the turn.
+ *
+ * Otherwise a person can continue without it. Its messages are delivered again, and the
+ * agent hears what the turn did, so that it checks before it repeats anything. Say that
+ * the turn may have finished after all, and that its answer is lost then.
+ */
+export interface StuckTurn {
+  turn: string;
+  /** The name of the subagent, or empty for the member itself. */
+  subagent?: string;
+}
+
 export interface Terminal {
   id: string;
   /** Someone uses it. Connecting to it takes it over. */
@@ -1061,6 +1113,19 @@ export interface ValidateChoice {
   choice: Choice;
 }
 
+/** Work is a turn or a command that runs now. */
+export interface Work {
+  agent: string;
+  /** Of the subagent. */
+  name?: string;
+  since: string;
+  /** starting, inference, tools, compacting, settling, recovering, or bash for a command */
+  phase: string;
+  model?: string;
+  command?: string;
+  background?: boolean;
+}
+
 /** Every route that a browser may call. */
 export interface Routes {
   "DELETE /v1/account-logins/{login}": { key: false };
@@ -1106,6 +1171,7 @@ export interface Routes {
   "GET /v1/projects/{project}/manager/terminal": { key: false };
   "DELETE /v1/projects/{project}/manager/terminals/{terminal}": { key: false };
   "GET /v1/projects/{project}/manager/terminals": { key: false; response: Terminal[] };
+  "POST /v1/projects/{project}/members/{member}/abandon": { key: false; request: AbandonTurn; response: Member };
   "POST /v1/projects/{project}/members/{member}/machine/restart": { key: true; request: RestartMachine; response: MemberMachine };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };

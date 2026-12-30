@@ -86,6 +86,11 @@ func Members(work workflows.Members) Handlers {
 			})
 			reply(w, r, nil, err)
 		},
+		"GET " + memberPath + "/activity": func(w http.ResponseWriter, r *http.Request) {
+			var out api.Activity
+			err := db.Read(r.Context(), func(tx *store.Tx) (err error) { out, err = activity(tx, work, r); return err })
+			reply(w, r, out, err)
+		},
 		"GET " + memberPath: func(w http.ResponseWriter, r *http.Request) { answer(w, r, nil) },
 		"PATCH " + memberPath: func(w http.ResponseWriter, r *http.Request) {
 			var in api.EditMember

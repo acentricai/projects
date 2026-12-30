@@ -113,6 +113,10 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
         denied: "Model access changed. Review the latest settings and try again.",
         invalid: "Check the message and files, then try again.",
         conflict: "This message was already submitted with different content.",
+        // For a new member it is the project that is not ready, which Core says itself.
+        ...(!isNew && {
+          busy: "Your message wasn’t sent. The last turn hasn’t settled yet, so the model can’t change. Try again later, or send with the current model.",
+        }),
         not_found: isNew ? "This project no longer exists." : "This member no longer exists.",
       }),
       true,

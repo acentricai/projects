@@ -1,6 +1,8 @@
 package test
 
 import (
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -169,7 +171,8 @@ echo all-good`), 0600))
 	}
 }
 
-// Core dies when the whole export is on the Machine, but not under its name yet.
+// Core dies when the whole export is on the Machine, but not under its name yet. The
+// next export into the directory removes what is left.
 func TestTranscriptCommandCrash(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
@@ -179,10 +182,121 @@ func TestTranscriptCommandCrash(t *testing.T) {
 	path := l.create(t, l.attach(t, l.install(t)))
 	_ = l.request(t, "POST", path+"/messages", "one", api.SendMessage{Content: "look"}, nil)
 	l.stopped(t)
+	unfinished := func() []string {
+		left, err := filepath.Glob(filepath.Join(l.dir, ".export-*"))
+		check(t, err)
+		return left
+	}
 	if _, err := os.Lstat(filepath.Join(l.dir, "own.md")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("a file from an export that did not finish", err)
 	}
-	if left, err := filepath.Glob(filepath.Join(l.dir, ".export-*")); err != nil || len(left) != 1 {
-		t.Fatal("the stop came at another place", left, err)
+	if left := unfinished(); len(left) != 1 {
+		t.Fatal("the stop came at another place", left)
+	}
+	l.script(t, scenes)
+	l.waitForHost(t)
+	l.send(t, path, "two", "look again")
+	eventually(t, func() error { _, err := os.Lstat(filepath.Join(l.dir, "own.md")); return err })
+	if left := unfinished(); len(left) != 0 {
+		t.Fatal("left behind", left)
+	}
+}
+
+// addMember gives a Machine to a new member. Core must be stopped. A member that is
+// created in the usual way gets a sandbox, and there are none here.
+func (l *lab) addMember(t *testing.T, project string, m api.AttachedMachine, cwd string) (path string) {
+	t.Helper()
+	account, err := os.ReadFile(filepath.Join(l.dir, "scripted", "account-id"))
+	check(t, err)
+	db, err := sql.Open("sqlite", filepath.Join(l.dir, "core.db"))
+	check(t, err)
+	defer db.Close()
+	letters := strings.TrimPrefix(string(m.ID), "m-") // As good as any.
+	member, agent := "mb-"+letters, "ag-"+letters
+	_, err = db.Exec(`INSERT INTO members(id, project, role, name, creator, machine, account, created) VALUES(?, ?, 'member', 'Ada', 'manager', ?, ?, 1)`, member, project, m.ID, string(account))
+	check(t, err)
+	_, err = db.Exec(`INSERT INTO agents(id, member, model, reasoning, persistent, instructions, cwd, created) VALUES(?, ?, 'scripted', '', 0, '', ?, 1)`, agent, member, cwd)
+	check(t, err)
+	return "/projects/" + project + "/members/" + member
+}
+
+// A member reads its subagent. The Manager reads both on its own Machine, also when
+// theirs is away. Nobody reads anybody else.
+func TestTranscriptOfOthers(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.newHome(t)
+	other := &lab{dir: filepath.Join(l.dir, "b"), address: l.address, operator: l.operator} // The same Core.
+	check(t, os.Mkdir(other.dir, 0755))
+	other.newHome(t)
+	write := func(dir, name, text string) {
+		check(t, os.WriteFile(filepath.Join(dir, name), []byte("set -e\n"+text+"\necho passed "+name), 0600))
+	}
+	call := func(when, dir, name string) string {
+		return fmt.Sprintf(`{"when":%q,"steps":[{"calls":[{"id":%q,"name":"bash","arguments":{"cwd":%q,"wait":15,"timeout":20,"command":"sh %s"}}]},{"finish":"ended"}]}`, when, name, dir, name)
+	}
+	scenes := "[" + strings.Join([]string{`{"when":"scout-input","steps":[{"finish":"scout-answer"}]}`,
+		call("ask-scout", other.dir, "ask.sh"), call("read-scout", other.dir, "read.sh"), call("read-both", l.dir, "both.sh")}, ",") + "]"
+	l.script(t, scenes)
+	manager := l.create(t, l.attach(t, l.install(t)))
+	project, _, _ := strings.Cut(strings.TrimPrefix(manager, "/projects/"), "/")
+	machine := l.attach(t, other.install(t))
+	l.crash(t)
+	member := l.addMember(t, project, machine, other.dir)
+	id := filepath.Base(member)
+	l.script(t, scenes)
+	l.waitForHost(t)
+
+	read := func(dir, name string) string {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		check(t, err)
+		return string(data)
+	}
+	write(other.dir, "ask.sh", `tools subagent create --name Scout --message scout-input > scout.json`)
+	l.send(t, member, "one", "ask-scout")
+	l.waitFor(t, member, "committed", "passed ask.sh")
+	var created struct{ ID string }
+	check(t, json.Unmarshal([]byte(read(other.dir, "scout.json")), &created))
+	scout := created.ID
+	eventually(t, func() error {
+		var all []api.Entry
+		if err := l.request(t, "GET", member+"/transcript?agent="+scout, "", nil, &all); err != nil {
+			return err
+		}
+		if len(all) < 2 || all[len(all)-1].Outcome != "committed" {
+			return fmt.Errorf("the subagent has not answered: %d entries", len(all))
+		}
+		return nil
+	})
+	write(other.dir, "read.sh", fmt.Sprintf(`tools subagent transcript Scout > name.md
+tools subagent transcript %[1]s --output "$PWD/id.md"
+for bad in "member transcript %[2]s" "transcript --agent %[1]s" "subagent transcript %[2]s" "subagent transcript manager" "subagent transcript Nobody"; do
+  if tools $bad 2>>refused.log; then echo "accepted $bad"; exit 3; fi
+done`, scout, id))
+	l.send(t, member, "two", "read-scout")
+	l.waitFor(t, member, "committed", "passed read.sh")
+
+	check(t, other.host.Process.Kill())
+	_ = other.host.Wait()
+	write(l.dir, "both.sh", fmt.Sprintf(`tools member transcript %[2]s --output "$PWD/member.md"
+tools member transcript %[2]s --agent %[1]s > scout.md
+for bad in "subagent transcript Scout" "member transcript Ada" "member transcript %[1]s" "member transcript %[3]s" "member transcript %[2]s --agent ag-nobody" "member transcript"; do
+  if tools $bad 2>>refused.log; then echo "accepted $bad"; exit 3; fi
+done`, scout, id, filepath.Base(manager)))
+	l.send(t, manager, "three", "read-both")
+	l.waitFor(t, manager, "committed", "passed both.sh")
+
+	want := read(other.dir, "name.md")
+	if !strings.Contains(want, "scout-input") || !strings.Contains(want, "scout-answer") || strings.Contains(want, "ask-scout") {
+		t.Fatal(want)
+	}
+	if read(other.dir, "id.md") != want || read(l.dir, "scout.md") != want {
+		t.Fatal("the same transcript differs")
+	}
+	if text := read(l.dir, "member.md"); !strings.Contains(text, "ask-scout") || !strings.Contains(text, "read-scout") || strings.Contains(text, "read-both") {
+		t.Fatal(text)
+	}
+	if whole, _ := archives(t, filepath.Join(other.dir, "home")); len(whole) != 0 {
+		t.Fatal("an export wrote an archive", whole)
 	}
 }

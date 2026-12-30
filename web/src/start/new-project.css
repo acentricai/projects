@@ -115,3 +115,14 @@
 .setup-models[data-controls] .model-controls {
   padding-top: 12px;
 }
+.new-project .setup-connect {
+  justify-self: start;
+}
+.ade-dialog.connect-machine {
+  width: min(600px, calc(100vw - 32px));
+  container-type: inline-size;
+}
+.connect-machine section > .flex.between {
+  min-height: 32px;
+  margin-bottom: 12px;
+}

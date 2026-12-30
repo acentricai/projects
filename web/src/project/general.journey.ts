@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { button, journeys, phone, shot } from "../../journeys/browser.ts";
-import { fakeProject } from "../../journeys/fake.ts";
+import { Failure, fakeProject } from "../../journeys/fake.ts";
 import type { EditProject } from "../api/generated.ts";
 
 const { fake, paired } = journeys();
@@ -52,30 +52,59 @@ test("a name blur and avatar save are ordered; timezone and image survive reload
 
 test("deletion checks the exact name, refreshes on failure and selects the next project", async () => {
   const server = await fake();
-  const first = fakeProject("pr-orbit", "Orbit");
-  server.projects = [first, fakeProject("pr-studio", "Studio")];
+  const first = { ...fakeProject("pr-orbit", "Orbit"), member_count: 2 };
+  server.projects = [first, { ...fakeProject("pr-studio", "Studio"), member_count: 3 }];
   const p = await paired(server, { path: "/settings" });
+  await button(p, "Delete project").waitFor();
+  first.member_count = 0; // Opening the dialog must refresh the count.
   await button(p, "Delete project").click();
   const dialog = p.getByRole("dialog");
+  await dialog.getByText(/no other members/).waitFor();
   const confirm = dialog.getByRole("button", { name: "Delete project" });
   await dialog.getByRole("textbox").fill("orbit");
   assert.ok(await confirm.isDisabled());
   await dialog.getByRole("textbox").fill("Orbit");
   first.name = "Design";
-  await confirm.click(); // Missing handler → 404; the list must be read again.
+  first.member_count = 1;
+  server.routes.set("DELETE /v1/projects/pr-orbit", () => { throw new Failure("invalid"); });
+  await confirm.click(); // The list must be read again.
   await dialog.getByRole("alert").waitFor();
   await dialog.getByText("Design", { exact: true }).waitFor();
+  await dialog.getByText(/Manager and 1 member\./).waitFor();
   assert.ok(await confirm.isDisabled());
+  const reason = "A template build is still running. Wait for it to finish and try again.";
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  server.routes.set("DELETE /v1/projects/pr-orbit", async () => {
+    await held;
+    throw Object.assign(new Failure("conflict"), { message: reason });
+  });
+  await dialog.getByRole("textbox").fill("Design");
+  await confirm.click();
+  try {
+    await dialog.getByText("Deleting…").waitFor();
+    assert.ok(await button(p, "Cancel").isDisabled());
+    assert.ok(!(await dialog.getByRole("textbox").isEditable()));
+    await shot(p, "deleting");
+  } finally {
+    release();
+  }
+  await dialog.getByText(reason, { exact: true }).waitFor();
+  assert.equal(await dialog.getByRole("textbox").inputValue(), "Design");
+  await shot(p, "delete-retry");
   server.routes.set("DELETE /v1/projects/pr-orbit", ({ body }) => {
     assert.deepEqual(body, { name: "Design" });
     server.projects.shift();
   });
-  await dialog.getByRole("textbox").fill("Design");
   await confirm.click();
   await p.waitForURL(server.origin + "/");
   await button(p, "Project, Studio").waitFor();
   await p.goto(server.origin + "/settings");
   await button(p, "Delete project").click();
   await dialog.getByText(/last project/).waitFor();
+  await dialog.getByText(/Manager and 3 members\. The count includes archived members/).waitFor();
+  await dialog.getByText(/Attached computers will be released, not deleted/).waitFor();
   await shot(p, "delete");
+  await p.setViewportSize(phone);
+  await shot(p, "delete-phone");
 });

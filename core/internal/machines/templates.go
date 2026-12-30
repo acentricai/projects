@@ -148,7 +148,7 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 		t.StartedAt = time.Now().UTC()
 	case "clear":
 		if t.Active {
-			if err := checkTemplateLease(tx, p); err != nil {
+			if err := checkTemplateLease(tx, p, false); err != nil {
 				return t.Template, err
 			}
 			t.State, t.Busy, t.Error = "clearing", true, ""
@@ -184,9 +184,12 @@ func activeTemplate(tx *store.Tx, _ id.Machine, p id.Project) (string, error) {
 	return templateName(p), nil
 }
 
-func checkTemplateLease(tx *store.Tx, p id.Project) error {
+// Only recording the project's cleanup intent may ignore its own retiring
+// Machines. A provider call must wait for every lease, even a retiring one.
+func checkTemplateLease(tx *store.Tx, p id.Project, retiring bool) error {
 	var leased bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM machines WHERE snapshot=? AND snapshot!='')`, templateName(p)).Scan(&leased); err != nil {
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM machines WHERE snapshot=? AND snapshot!=''
+ AND NOT (? AND project=? AND state='removing'))`, templateName(p), retiring, p).Scan(&leased); err != nil {
 		return err
 	}
 	if leased {
@@ -205,7 +208,7 @@ func (s *Service) DeleteTemplate(tx *store.Tx, p id.Project) error {
 	if t.Busy {
 		return problem.Conflict.Errorf("template in use")
 	}
-	if err := checkTemplateLease(tx, p); err != nil {
+	if err := checkTemplateLease(tx, p, true); err != nil {
 		return err
 	}
 	if !t.Active {

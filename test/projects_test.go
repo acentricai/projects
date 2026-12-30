@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/acentricai/projects/core/api"
@@ -58,5 +59,36 @@ printf 'tested-%s' settings`
 	check(t, l.request(t, "GET", "/projects", "", nil, &projects))
 	if len(projects) != 0 {
 		t.Fatal("project still visible after deletion")
+	}
+}
+
+// The first transaction stops the team but destroys nothing. A killed Core
+// leaves the team intact and archived. Retrying needs no separate resume.
+func TestInterruptedProjectDeletion(t *testing.T) {
+	t.Setenv("BOAT_API_KEY", "")
+	l := newLab(t)
+	l.script(t, `[{"steps":[{"say":"started"},{"wait":true}]}]`, "-stop-at", "workflows/delete/after-archive")
+	manager := l.create(t, l.attach(t, l.install(t)))
+	project, _, _ := strings.Cut(manager, "/members/")
+	var m api.Member
+	check(t, l.request(t, "GET", manager, "", nil, &m))
+	var child api.Member
+	check(t, l.request(t, "POST", project+"/members", "hire", api.CreateMember{Content: "get started", Choice: m.Choice}, &child))
+	l.waitFor(t, project+"/members/"+string(child.ID), "active", "started")
+	remove := func() error { return l.request(t, "DELETE", project, "", api.DeleteProject{Name: "Join"}, nil) }
+	_ = remove()
+	l.stopped(t)
+	l.script(t, `[]`)
+	var list []api.Member
+	check(t, l.request(t, "GET", project+"/members", "", nil, &list))
+	if len(list) != 2 || !list[0].Archived || !list[1].Archived {
+		t.Fatal("partial archive after restart")
+	}
+	eventually(t, remove)
+	check(t, remove())
+	var projects []api.Project
+	check(t, l.request(t, "GET", "/projects", "", nil, &projects))
+	if len(projects) != 0 {
+		t.Fatal("the project was not deleted")
 	}
 }

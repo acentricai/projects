@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -50,6 +51,19 @@ func agentFailure(st loop.Status) *failure {
 	return &failure{string(st.Problem), text}
 }
 
+// waitingFor names what keeps an agent from working though nothing has failed.
+func waitingFor(st loop.Status) string {
+	switch st.Waiting {
+	case loop.Limit:
+		return "provider_limit"
+	case loop.Failure:
+		return "temporary_failure"
+	case loop.Ready:
+		return "manual_resume"
+	}
+	return string(st.Waiting)
+}
+
 // machineState describes the Machine of a member in one word, and its failure.
 func machineState(st machines.Status, err error) (string, *failure) {
 	switch {
@@ -67,13 +81,13 @@ func machineState(st machines.Status, err error) (string, *failure) {
 
 // overview is the part that member list and member get have in common.
 type overview struct {
-	ID         id.Member   `json:"id"`
-	Name       string      `json:"name"`
-	Active     []string    `json:"active"` // What works now, see the help of member list.
-	Paused     bool        `json:"paused"`
-	Archived   bool        `json:"archived"`
-	LastActive time.Time   `json:"last_activity_at,omitzero"`
-	WaitingFor loop.Reason `json:"waiting_for,omitzero"`
+	ID         id.Member `json:"id"`
+	Name       string    `json:"name"`
+	Active     []string  `json:"active"` // What works now, see the help of member list.
+	Paused     bool      `json:"paused"`
+	Archived   bool      `json:"archived"`
+	LastActive time.Time `json:"last_activity_at,omitzero"`
+	WaitingFor string    `json:"waiting_for,omitempty"`
 }
 
 type memberRow struct {
@@ -100,19 +114,25 @@ func (m Members) activity(tx *store.Tx, list []team.Family) (a activity, err err
 	if a.loops, err = m.Work.Loop.Status(tx, agents); err != nil {
 		return a, err
 	}
-	running, err := commands.Active(tx, agents)
-	a.jobs = map[id.Agent]bool{}
-	for _, c := range running {
-		a.jobs[c.Agent] = a.jobs[c.Agent] || c.Background
-	}
+	a.jobs, err = inBackground(tx, agents)
 	return a, err
+}
+
+// inBackground says which agents have a command that they do not wait for.
+func inBackground(tx *store.Tx, agents []id.Agent) (map[id.Agent]bool, error) {
+	running, err := commands.Active(tx, agents)
+	out := map[id.Agent]bool{}
+	for _, c := range running {
+		out[c.Agent] = out[c.Agent] || c.Background
+	}
+	return out, err
 }
 
 // overview adds up a member with its subagents. The failure of the Machine matters
 // most, then that of the first agent.
 func (a activity) overview(p team.Family, broken *failure) (overview, *failure) {
 	st := a.loops[p.Agent]
-	v := overview{ID: p.Member, Name: p.Name, Active: []string{}, Paused: st.Paused, Archived: p.Archived, WaitingFor: st.Waiting}
+	v := overview{ID: p.Member, Name: p.Name, Active: []string{}, Paused: st.Paused, Archived: p.Archived, WaitingFor: waitingFor(st)}
 	if broken == nil {
 		broken = agentFailure(st)
 	}
@@ -273,18 +293,42 @@ type memberMachine struct {
 	ID    id.Machine `json:"id"`
 	State string     `json:"state"`
 	Size  string     `json:"size,omitempty"`
+	Host  string     `json:"hostname,omitempty"` // In the network of the project.
 }
 
 type subagentRow struct {
-	ID         id.Agent    `json:"id"`
-	Name       string      `json:"name,omitempty"`
-	Model      string      `json:"model"`
-	Active     bool        `json:"active"`
-	Archived   bool        `json:"archived,omitempty"`
-	Paused     bool        `json:"paused,omitempty"`
-	WaitingFor loop.Reason `json:"waiting_for,omitzero"`
-	ResumeAt   time.Time   `json:"resume_at,omitzero"`
-	Error      string      `json:"error,omitempty"`
+	ID         id.Agent  `json:"id"`
+	Name       string    `json:"name,omitempty"`
+	Model      string    `json:"model"`
+	Active     bool      `json:"active"`
+	Archived   bool      `json:"archived,omitempty"`
+	Paused     bool      `json:"paused,omitempty"`
+	WaitingFor string    `json:"waiting_for,omitempty"`
+	ResumeAt   time.Time `json:"resume_at,omitzero"`
+	Error      string    `json:"error,omitempty"`
+}
+
+type commandRow struct {
+	Agent      id.Agent  `json:"subagent_id,omitempty"`
+	Command    string    `json:"command"` // Its beginning.
+	Background bool      `json:"background"`
+	StartedAt  time.Time `json:"started_at"`
+}
+
+// commandRows are the commands in what agents do. A row of the agent that is shown
+// does not name it.
+func commandRows(all []workflows.Work, shown id.Agent) (out []commandRow) {
+	for _, x := range all {
+		if x.Phase != "" {
+			continue
+		}
+		row := commandRow{Agent: x.Agent, Command: x.Command, Background: x.Background, StartedAt: x.Since}
+		if x.Agent == shown {
+			row.Agent = ""
+		}
+		out = append(out, row)
+	}
+	return out
 }
 
 type memberDetails struct {
@@ -295,6 +339,7 @@ type memberDetails struct {
 	Current   *assignment   `json:"active_choice,omitempty"` // Of the running turn.
 	Machine   memberMachine `json:"machine"`
 	Subagents []subagentRow `json:"subagents"`
+	Commands  []commandRow  `json:"commands,omitempty"` // Of all its agents.
 	ResumeAt  time.Time     `json:"resume_at,omitzero"`
 	Error     *failure      `json:"error,omitempty"`
 }
@@ -336,20 +381,27 @@ func (m Members) get(ctx context.Context, who workflows.Who, call Call) (any, er
 		}
 		first := now.loops[p.Agent]
 		d = memberDetails{overview: v, CreatedBy: p.Creator, CreatedAt: p.Created, assignment: assigned(choices[p.Agent]),
-			Machine: memberMachine{p.Machine, state, st.Size}, Subagents: []subagentRow{}, ResumeAt: first.Until, Error: f}
+			Machine: memberMachine{ID: p.Machine, State: state, Size: st.Size}, Subagents: []subagentRow{}, ResumeAt: first.Until, Error: f}
 		if first.Run != "" {
 			d.Current = new(assigned(first.Choice))
 		}
 		for _, s := range p.Subagents {
 			sub := now.loops[s.Agent]
 			row := subagentRow{ID: s.Agent, Name: s.Name, Model: choices[s.Agent].Model, Active: sub.Phase != "", Archived: s.Archived,
-				Paused: sub.Paused, WaitingFor: sub.Waiting, ResumeAt: sub.Until}
+				Paused: sub.Paused, WaitingFor: waitingFor(sub), ResumeAt: sub.Until}
 			if f := agentFailure(sub); f != nil {
 				row.Error = f.Type
 			}
 			d.Subagents = append(d.Subagents, row)
 		}
-		return nil
+		net, err := m.Machines.Network(tx, p.Machine)
+		if err != nil && !errors.Is(err, problem.NotFound) {
+			return err
+		}
+		d.Machine.Host = net.Hostname
+		all, err := m.Work.Active(tx, p.Machine, p.Agents())
+		d.Commands = commandRows(all, p.Agent)
+		return err
 	})
 	if problemOf, _ := problem.Of(err); problemOf == problem.NotFound {
 		err = problem.NotFound.Errorf("There is no member %s.", member.Member)
