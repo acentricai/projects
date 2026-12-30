@@ -134,6 +134,46 @@ export interface Error {
 
 export type ErrorCode = "invalid" | "denied" | "not_found" | "conflict" | "too_large" | "busy" | "offline" | "unavailable" | "timeout" | "internal";
 
+export interface GitHubAccount {
+  id: string;
+  name: string;
+  /** If false, ask the owner to reconnect. */
+  connected: boolean;
+  /** API path to the saved avatar. */
+  picture?: string;
+}
+
+export interface GitHubLogin {
+  id: string;
+  account?: string;
+  status: GitHubLoginStatus;
+  url?: string;
+  user_code?: string;
+  expires_at?: string;
+  /** declined, expired, wrong_github or sign_in_failed. */
+  problem?: string;
+}
+
+/** GitHubLoginStatus disappears with the login after success or cancellation. */
+export type GitHubLoginStatus = "starting" | "waiting" | "failed";
+
+/**
+ * GitHubSettings lists accounts in connection order. Commands use the first
+ * connected one. To disconnect an account, pass ?next= with the ID of the
+ * first connected account that would remain.
+ */
+export interface GitHubSettings {
+  accounts: GitHubAccount[];
+  access_url: string;
+  /** Only for the client that started it. */
+  login?: GitHubLogin;
+}
+
+export interface GitHubSignIn {
+  /** For reconnect only. */
+  account?: string;
+}
+
 /**
  * Grants are the models that a project may use, by account and model ID. What is
  * left out is not allowed.
@@ -225,6 +265,12 @@ export interface Status {
 /** Every route that a browser may call. */
 export interface Routes {
   "GET /v1/changes": { key: false; events: Change };
+  "POST /v1/github/check": { key: false; response: GitHubSettings };
+  "GET /v1/github/picture/{version}": { key: false };
+  "DELETE /v1/github/sign-in/{login}": { key: false };
+  "POST /v1/github/sign-in": { key: false; request: GitHubSignIn };
+  "DELETE /v1/github/{account}": { key: false };
+  "GET /v1/github": { key: false; response: GitHubSettings };
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };

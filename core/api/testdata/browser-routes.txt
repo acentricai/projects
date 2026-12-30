@@ -1,5 +1,9 @@
+DELETE /v1/github/sign-in/{login}
+DELETE /v1/github/{account}
 DELETE /v1/projects/{project}
 GET /v1/changes
+GET /v1/github
+GET /v1/github/picture/{version}
 GET /v1/owner
 GET /v1/owner/avatar/{version}
 GET /v1/projects
@@ -7,4 +11,6 @@ GET /v1/projects/{project}/avatar/{version}
 GET /v1/status
 PATCH /v1/owner
 PATCH /v1/projects/{project}
+POST /v1/github/check
+POST /v1/github/sign-in
 POST /v1/projects

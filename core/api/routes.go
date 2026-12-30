@@ -7,6 +7,7 @@ var Routes = slices.Concat(
 	statusRoutes,
 	changesRoutes,
 	clientRoutes,
+	githubRoutes,
 	hostRoutes,
 	ownerRoutes,
 	projectRoutes,
