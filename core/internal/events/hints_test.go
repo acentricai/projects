@@ -45,7 +45,10 @@ func TestHints(t *testing.T) {
 		l.Hint(Member, "a") // The pause begins again.
 		next(2*time.Second, "a")
 		time.Sleep(time.Minute)
-		if len(h.New) != 0 || len(l.hints.recent) != 0 {
+		l.hints.mu.Lock()
+		left := len(l.hints.recent)
+		l.hints.mu.Unlock()
+		if len(h.New) != 0 || left != 0 {
 			t.Fatal("something is left of hints that were taken")
 		}
 		l.Hint(Member, "a")

@@ -74,8 +74,8 @@ func TestRecoveryIsAnnounced(t *testing.T) {
 	w.start()
 	w.ask(a, "one")
 	w.kill()
-	reached, release := faulttest.Block(t, "loop/undo/after-intent")
 	w.open()
+	reached, release := faulttest.Block(t, "loop/undo/after-intent")
 	if st := w.status(a); !st.Recovering.IsZero() {
 		t.Fatal("nobody looks at the turn yet", st)
 	}
