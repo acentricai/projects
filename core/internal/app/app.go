@@ -114,10 +114,10 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	callers := tools.Callers{DB: db, Jobs: jobs, Machines: ms}
-	if err := tools.RegisterAutomations(registry, callers, rules, c.MachineOrigin); err != nil {
+	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
 		return err
 	}
-	if err := tools.RegisterMessages(registry, callers, mail); err != nil {
+	if err := tools.RegisterAutomations(registry, callers, rules, c.MachineOrigin); err != nil {
 		return err
 	}
 	server, err := handlers.New(
