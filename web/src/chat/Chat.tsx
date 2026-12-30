@@ -240,7 +240,6 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
           thread={thread}
           lastSent={lastSent}
           read={(number) => void read(number)}
-          waiting={thread.member.busy && !status && !offline}
           earlier={thread.older ? earlier : undefined}
           loadingOlder={loadingOlder}
         />
@@ -254,6 +253,21 @@ function Room({ project, route, inert, mailbox, thread: { value: thread, error }
               <h1>
                 {isNew ? "New member in " + project.name : member?.role === "member" ? member.name : "Start your work in " + project.name}
               </h1>
+            </>
+          )}
+        </div>
+      )}
+      {/* Its room is always there, so nothing moves when the work starts or ends. */}
+      {!isNew && (
+        <div className="chat-now" role="status">
+          {member?.busy && !status && !offline && (
+            <>
+              <span className="chat-dots" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
+              Working…
             </>
           )}
         </div>
