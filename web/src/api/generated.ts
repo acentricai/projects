@@ -255,7 +255,11 @@ export interface CreditBalance {
   balance?: string;
 }
 
-/** DeleteProject repeats the current name, so that nobody deletes the wrong one. */
+/**
+ * DeleteProject repeats the exact name. A mismatch is invalid. All members,
+ * including the Manager, are archived before removal. A conflict leaves the
+ * project intact but archived; the owner can retry or send a direct message.
+ */
 export interface DeleteProject {
   name: string;
 }
