@@ -1,7 +1,7 @@
 // Members, conversations and models, as Core answers. Every member replies to
 // every message, unless a test takes over with `auto = false`.
 import { randomUUID } from "node:crypto";
-import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, RestartMachine, SendMessage, Stop } from "../src/api/generated.ts";
+import type { Account, Attachment, Choice, CreateMember, MarkRead, Member, MemberMachine, Message, Model, RestartMachine, RetrySetup, SendMessage, Stop } from "../src/api/generated.ts";
 import { Failure, Raw, type Call, type Fake } from "./fake.ts";
 
 const astra: Choice = { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" };
@@ -59,6 +59,8 @@ export function fakeChat(fake: Fake) {
     restarts: [] as string[],
     /** The retries of a failed setup, one for each key. */
     retries: new Map<string, { member: string; body: unknown }>(),
+    /** Whether a setup script ran, or the failure came before it. */
+    scriptRan: true,
 
     manager: (project = fake.projects[0]!.id) => list(project)[0]!,
     add(project: string, name: string, more: Partial<Member> = {}) {
@@ -136,7 +138,7 @@ export function fakeChat(fake: Fake) {
   }
 
   function retry(member: Member, { key, body }: Call) {
-    if (!key) throw new Failure("invalid");
+    if (!key || ((body as RetrySetup).use_project_setup && !chat.scriptRan)) throw new Failure("invalid");
     const machine: MemberMachine = { state: "starting", restartable: false, retryable: false };
     if (!chat.retries.has(key)) chat.set(member, { machine });
     chat.retries.set(key, { member: member.id, body });

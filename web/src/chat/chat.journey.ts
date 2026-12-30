@@ -499,21 +499,29 @@ test("starts a failed setup again, for a member and for the Manager", async () =
   await again.click();
   await again.waitFor({ state: "detached" });
   assert.equal(chat.retries.size, 1); // The same request, sent twice.
-  assert.deepEqual([...chat.retries.values()], [{ member: member.id, body: { use_project_setup: false } }]);
+  assert.deepEqual([...chat.retries.values()], [{ member: member.id, body: { use_project_setup: true } }]);
   fake.silent = false;
   chat.set(member, failed);
   await again.click();
   await again.waitFor({ state: "detached" });
   assert.equal(chat.retries.size, 2); // A new failure.
-
-  await button(p, "Manager").click();
-  chat.set(chat.manager(), failed);
+  chat.scriptRan = false;
+  chat.set(member, failed);
   await again.click();
   await again.waitFor({ state: "detached" });
-  assert.deepEqual([...chat.retries.values()].at(-1), {
-    member: fake.projects[0]!.manager,
-    body: { attempt: 2, use_project_setup: false },
-  });
+  assert.deepEqual([...chat.retries.values()].slice(1).map(({ body }) => body), [{ use_project_setup: true }, { use_project_setup: false }]);
+
+  await button(p, "Manager").click();
+  for (const latest of [false, true]) {
+    chat.scriptRan = latest;
+    chat.set(chat.manager(), failed);
+    await again.click();
+    await again.waitFor({ state: "detached" });
+    assert.deepEqual([...chat.retries.values()].at(-1), {
+      member: fake.projects[0]!.manager,
+      body: { attempt: 2, use_project_setup: latest },
+    });
+  }
 });
 
 test("lists the newest member first, and returns to the Manager when one is gone", async () => {

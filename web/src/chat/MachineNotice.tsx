@@ -1,6 +1,6 @@
 import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useRef, useState } from "react";
-import { call, explain } from "../api/client.ts";
+import { call, CallError, explain } from "../api/client.ts";
 import type { Member, MemberMachine } from "../api/generated.ts";
 import type { Project } from "../data/projects.ts";
 import { Button, useToast } from "../ui/index.ts";
@@ -53,18 +53,24 @@ export function MachineNotice({ project, member, machine, onChange }: Props) {
       setOpen(false);
     });
 
+  /** The Manager and its Machine are set up with the project. */
+  async function provision(latest: boolean, key: string) {
+    const params = { project: project.id, member: member.id };
+    if (member.role === "member")
+      return call("POST /v1/projects/{project}/members/{member}/provision", { params, key, body: { use_project_setup: latest } });
+    const body = { attempt: project.setup?.attempt ?? 0, use_project_setup: latest };
+    await call("POST /v1/projects/{project}/provision", { params: { project: project.id }, key, body });
+  }
+
   const retry = () =>
     send(async () => {
-      key.current ||= crypto.randomUUID();
-      const params = { project: project.id, member: member.id };
-      if (member.role === "member") {
-        onChange(await call("POST /v1/projects/{project}/members/{member}/provision", { params, key: key.current, body: { use_project_setup: false } }));
-        return;
-      }
-      // The Manager and its Machine are set up with the project.
-      const body = { attempt: project.setup?.attempt ?? 0, use_project_setup: false };
-      await call("POST /v1/projects/{project}/provision", { params: { project: project.id }, key: key.current, body });
-      onChange();
+      const first = (key.current ||= crypto.randomUUID());
+      // Somebody may have corrected the setup script. Core refuses that if the failure came before any script ran.
+      const machine = await provision(true, first).catch((error) => {
+        if (error instanceof CallError && error.code === "invalid") return provision(false, first + "-same");
+        throw error;
+      });
+      onChange(machine || undefined);
     });
 
   if (machine.state === "restarting")
