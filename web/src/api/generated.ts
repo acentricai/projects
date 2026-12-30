@@ -8,6 +8,16 @@ export interface Avatar {
   picture?: string;
 }
 
+/** BoatAccount describes the current connection without exposing the key. */
+export interface BoatAccount {
+  name: string;
+  /** disconnected, connected, rejected, or unavailable */
+  state: string;
+  /** Server supplies the key. It cannot be replaced here. */
+  managed: boolean;
+  revision: string;
+}
+
 /**
  * Change says that an object is new, different or gone. The client reads the
  * object to find out which. Numbers only grow. If an object changes several
@@ -99,6 +109,15 @@ export interface DeleteProject {
 }
 
 /**
+ * EditBoat connects a key for the first time or replaces one on the same account.
+ * Send the revision from GET even for a first connection. On conflict read again.
+ */
+export interface EditBoat {
+  key: string;
+  revision: string;
+}
+
+/**
  * EditOwner changes what is set. Revision is the one that the person saw. If it is
  * not the current one, nothing changes, and Error.Current is the Owner.
  */
@@ -165,6 +184,48 @@ export interface HostStatus {
   problem?: string;
 }
 
+export interface JoinMachineNetwork {
+  network_id: string;
+}
+
+export interface MachineNetwork {
+  network_id: string;
+  hostname: string;
+}
+
+export interface MachinePower {
+  state: string;
+  sleep_at?: string;
+  data_expires_at?: string;
+}
+
+export interface MachineSetup {
+  state: string;
+  attempt: number;
+  command_id?: string;
+  exit_code?: number;
+  reason?: string;
+}
+
+/** MachineStatus is passive: it never wakes compute to answer a status request. */
+export interface MachineStatus {
+  id: string;
+  state: string;
+  created: string;
+  provider: string;
+  environment_id?: string;
+  host_id?: string;
+  ready: boolean;
+  online: boolean;
+  active_holds: number;
+  power_problem: boolean;
+  size?: string;
+  install_version?: string;
+  capabilities: string[];
+  setup?: MachineSetup;
+  problem?: string;
+}
+
 /** ModelGrant allows a model, except for some settings. */
 export interface ModelGrant {
   disabled_reasoning?: string[];
@@ -201,6 +262,11 @@ export interface Project {
   revision: number;
 }
 
+export interface RetryMachineSetup {
+  attempt: number;
+  use_project_setup: boolean;
+}
+
 /**
  * StartCommand executes either a Bash script or a program with literal arguments.
  * Idempotency-Key identifies the request. WaitMS may change across retries.
@@ -224,6 +290,8 @@ export interface Status {
 
 /** Every route that a browser may call. */
 export interface Routes {
+  "GET /v1/boat": { key: false; response: BoatAccount };
+  "PUT /v1/boat": { key: false; request: EditBoat; response: BoatAccount };
   "GET /v1/changes": { key: false; events: Change };
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
