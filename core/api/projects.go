@@ -15,6 +15,7 @@ type Project struct {
 	Name     string     `json:"name"`
 	Timezone string     `json:"timezone"` // Such as "Europe/Berlin". Never empty.
 	Avatar   Avatar     `json:"avatar"`
+	Manager  id.Member  `json:"manager"`
 	Revision int64      `json:"revision"` // Goes up with every edit.
 }
 

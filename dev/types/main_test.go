@@ -53,7 +53,8 @@ type Thing struct {
 	Even map[id.Account]map[string]Thing `+"`json:\"even\"`"+`
 	Data json.RawMessage `+"`json:\"data\"`"+`
 	Hidden string `+"`json:\"-\"`"+`
-}`)
+}
+type Upload struct{}`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +77,8 @@ export interface Thing {
   even: Record<string, Record<string, Thing>>;
   data: unknown;
 }
+
+export type Upload = Blob;
 
 /** Every route that a browser may call. */
 export interface Routes {
