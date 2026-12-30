@@ -176,6 +176,7 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
           project={project.id}
           role={thread.member.role}
           messages={thread.messages}
+          abandoned={thread.abandoned}
           unread={thread.unread}
           lastSent={lastSent}
           read={read}
