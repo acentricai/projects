@@ -71,7 +71,7 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
     size.observe(frame);
     return () => size.disconnect();
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (dragging) return;
     try {
       if (preferred == null) localStorage.removeItem(widthKey);
@@ -114,6 +114,7 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
     if (view === "Browser") widen(true);
     const same = tabs.filter((t) => t.view === view);
     if (same.length && view === "Terminal") {
+      if (open && same[0].id === active) focusInput();
       select(same[0].id);
       return;
     }
@@ -140,18 +141,21 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
   }
   useEffect(() => {
     function keys(e: KeyboardEvent) {
+      const modifier = (e.metaKey || e.ctrlKey) && !e.altKey;
       if (
+        (!modifier && e.key !== "Escape") ||
         blocked ||
         e.defaultPrevented ||
         e.repeat ||
         e.isComposing ||
-        document.querySelector('[role="dialog"],[role="menu"]')
+        document.querySelector(':is([role="dialog"],[role="menu"]):not([data-state="closed"])')
       )
         return;
-      const modifier = (e.metaKey || e.ctrlKey) && !e.altKey;
       if (e.key === "Escape" && overlay && open) hide();
-      else if (modifier && e.code === "Backslash" && e.shiftKey) open ? hide() : show(true);
-      else if (modifier && e.code === "KeyJ" && !e.shiftKey) add("Terminal");
+      else if (modifier && e.code === "Backslash" && e.shiftKey) {
+        if (open) hide();
+        else show(true);
+      } else if (modifier && e.code === "KeyJ" && !e.shiftKey) add("Terminal");
       else if (modifier && e.code === "KeyB" && e.shiftKey) add("Browser");
       else return;
       e.preventDefault();
@@ -207,6 +211,7 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
                   ),
                 );
             }}
+            onPointerUp={() => drag(false)}
             onLostPointerCapture={() => drag(false)}
           />
         )}
