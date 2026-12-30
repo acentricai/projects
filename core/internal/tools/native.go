@@ -173,6 +173,10 @@ func (n *Native) Call(ctx context.Context, at loop.Attempt, c provider.ToolCall,
 		return toolError("New input arrived before dispatch. Command was not started.")
 	case errors.Is(err, link.ErrInvalid):
 		return toolError("Invalid Bash arguments. Check command, cwd, wait and timeout.")
+	case errors.Is(err, problem.Unavailable):
+		// Public admission errors include a failed Machine setup. Nothing
+		// reached the Host: this is not an uncertain command outcome.
+		return toolError(err.Error())
 	case errors.Is(err, link.ErrOffline), errors.Is(err, link.ErrUnavailable):
 		return toolError("Machine unavailable. Check its connection before retrying.")
 	default:
