@@ -15,6 +15,7 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/internal/link/protocol"
 )
 
@@ -147,4 +148,23 @@ func eventOperation(ctx context.Context, db *store.DB, log *events.Log, scope fu
 		return p, err
 	}
 	return map[string]any{"events": p.Events, "cursor": events.Ref(p.Cursor)}, nil
+}
+
+// RegisterEvents exposes the project journal to active primary agents only.
+func RegisterEvents(registry *Registry, c Callers, log *events.Log) error {
+	return registerEvents(registry, c.DB, log, func(tx *store.Tx, h id.Host, inv string) (events.Scope, error) {
+		who, err := c.Resolve(tx, h, inv)
+		if err != nil {
+			return events.Scope{}, err
+		}
+		switch who.Role {
+		case team.Manager:
+			return events.Scope{Project: who.Project}, nil
+		case team.Member:
+			if who.Member != "" {
+				return events.Scope{Project: who.Project, Member: who.Member}, nil
+			}
+		}
+		return events.Scope{}, problem.Denied
+	})
 }
