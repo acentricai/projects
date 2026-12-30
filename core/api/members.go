@@ -23,7 +23,9 @@ type Member struct {
 	Choice   Choice     `json:"choice"`        // For the next turn.
 	Busy     bool       `json:"busy"`          // A turn runs, or something waits to start one.
 	Stop     *Stop      `json:"stop,omitzero"` // Left out if nothing keeps it from working.
-	Unread   int64      `json:"unread"`        // Message.Number of the newest unread message to the owner. 0 if there is none.
+	// How its Machine is. A member can think and answer while it is not ready.
+	Machine MemberMachine `json:"machine"`
+	Unread  int64         `json:"unread"` // Message.Number of the newest unread message to the owner. 0 if there is none.
 }
 
 type MemberRole string

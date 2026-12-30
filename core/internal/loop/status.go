@@ -200,6 +200,18 @@ func stillAllowed(c accounts.Choice, before, after accounts.Grants) bool {
 	})
 }
 
+// Unsettled says whether one of these agents has a turn of which nobody knows yet how
+// it ended. Its choice must stay until that is settled.
+func Unsettled(tx *store.Tx, agents []id.Agent) (open bool, err error) {
+	list, err := json.Marshal(agents)
+	if err != nil {
+		return false, err
+	}
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM turns WHERE state IN ('active', 'uncertain') AND state='uncertain'
+ AND agent IN (SELECT value FROM json_each(?)))`, string(list)).Scan(&open)
+	return open, err
+}
+
 // InUse says whether a turn that is running or uncertain needs this account. It
 // must not be removed then.
 func InUse(tx *store.Tx, account id.Account) (used bool, err error) {
@@ -243,6 +255,7 @@ func (s *Service) setPhase(slot *slot, p Phase) {
 // which can be busy while the agent is idle.
 type Status struct {
 	Activity Activity
+	Paused   bool            // Also while the agent is archived.
 	Phase    Phase           // Only while a turn is prepared, runs or settles.
 	Since    time.Time       // Of the phase.
 	Run      id.Run          // The turn that is running or uncertain.
@@ -307,7 +320,7 @@ func (s *Service) Status(tx *store.Tx, ids []id.Agent) (map[id.Agent]Status, err
 		case st.Waiting == Limit:
 			st.Problem, st.WaitReason = LimitReached, kind
 		}
-		if paused {
+		if st.Paused = paused; paused {
 			st.Activity, st.Waiting = Paused, ""
 		}
 		if st.Waiting != "" && due > now {

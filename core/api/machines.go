@@ -28,7 +28,7 @@ type MemberMachine struct {
 type MachineState string
 
 const (
-	MachineStarting     MachineState = "starting"
+	MachineStarting     MachineState = "starting" // With a reason, setting it up has failed and nobody tries again by itself.
 	MachineReady        MachineState = "ready"
 	MachineOffline      MachineState = "offline"
 	MachineNotAnswering MachineState = "not_answering"
