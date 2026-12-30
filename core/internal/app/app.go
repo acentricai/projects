@@ -77,7 +77,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	if err := links.Start(ctx, hosts.Endpoints{Tools: tools.Serve}); err != nil {
+	if err := links.Start(ctx, hosts.Endpoints{Tools: tools.New().Serve}); err != nil {
 		return err
 	}
 	defer links.Close()
