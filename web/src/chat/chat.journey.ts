@@ -72,7 +72,8 @@ test("writes to the Manager with another model, and repeats a lost send only onc
     next: { account: "a-claude", model: "claude-opus-5-6", reasoning: "high" },
   });
   assert.equal(await conversation(p).getByRole("article").count(), 2);
-  assert.equal(await field(p).inputValue(), "");
+  // The reply can overtake the answer to the send.
+  await p.waitForFunction(() => document.querySelector("textarea")!.value === "");
   assert.equal(await reply.getByRole("blockquote").count(), 0); // It answers the message above.
   assert.equal((await composer.boundingBox())!.y, before.y);
   await shot(p, "manager-chat");
