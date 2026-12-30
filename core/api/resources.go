@@ -44,11 +44,11 @@ type ResourceTool struct {
 }
 
 type CreateResource struct {
-	Name        string          `json:"name"`                  // Lowercase letter, then lowercase letters, digits or hyphens. Up to 64 bytes.
-	Description string          `json:"description,omitempty"` // Up to 4096 bytes.
-	URL         string          `json:"url"`                   // HTTPS or loopback HTTP. Up to 4096 bytes.
+	Name        string          `json:"name"`                   // Lowercase letter, then lowercase letters, digits or hyphens. Up to 64 bytes.
+	Description string          `json:"description,omitempty"`  // Up to 4096 bytes.
+	URL         string          `json:"url"`                    // HTTPS or loopback HTTP. Up to 4096 bytes.
 	BearerToken string          `json:"bearer_token,omitempty"` // Write only. Up to 8192 bytes.
-	Manager     *ResourceRights `json:"manager,omitempty"`     // Neither right by default. Settings grants both.
+	Manager     *ResourceRights `json:"manager,omitempty"`      // Neither right by default. Settings grants both.
 }
 
 // EditResource changes only the supplied fields. Changing the URL of a
