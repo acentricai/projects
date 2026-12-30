@@ -113,15 +113,13 @@ func (l *Links) Issue(ctx context.Context, label, key string) (MachineLink, erro
 	return result, err
 }
 
-func (l *Links) Current(ctx context.Context, label string) ([]MachineLink, error) {
+func (l *Links) Current(tx *store.Tx, label string) ([]MachineLink, error) {
 	if label == "" || l.origin == "" {
 		return nil, nil
 	}
 	var m id.Machine
 	var expiry int64
-	err := l.core.db.Read(ctx, func(tx *store.Tx) error {
-		return tx.QueryRow(`SELECT id,expires FROM install_links WHERE label=? AND expires>?`, label, time.Now().UnixMilli()).Scan(&m, &expiry)
-	})
+	err := tx.QueryRow(`SELECT id,expires FROM install_links WHERE label=? AND expires>?`, label, time.Now().UnixMilli()).Scan(&m, &expiry)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -138,6 +136,7 @@ func (l *Links) Cancel(ctx context.Context, label string, m id.Machine) error {
 		return err
 	})
 }
+
 func (l *Links) DropClient(ctx context.Context, label string) error {
 	return l.core.db.Write(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`DELETE FROM install_links WHERE label=?`, label)
@@ -175,6 +174,7 @@ var installer string
 func (l *Links) Script(a Invitation, token string) string {
 	return strings.NewReplacer("@origin@", quote(l.origin), "@address@", quote(l.callback), "@public@", quote(base64.StdEncoding.EncodeToString(l.core.PublicKey())), "@version@", a.Version, "@token@", token, "@transaction@", string(a.ID)).Replace(installer)
 }
+
 func (l *Links) Archive(a Invitation, version, platform string) ([]byte, error) {
 	if version != a.Version {
 		return nil, ErrInvitation

@@ -6,20 +6,43 @@ import (
 	"strings"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/workflows"
 )
 
-func Personal(p workflows.Personal) Handlers {
+func Personal(p workflows.Personal, log *events.Log) Handlers {
+	// Pin the change number and the rows to the same SQLite snapshot.
+	list := func(w http.ResponseWriter, r *http.Request, read func(*store.Tx) (any, error)) {
+		var number int64
+		var value any
+		err := p.DB.Read(r.Context(), func(tx *store.Tx) error {
+			var err error
+			if number, err = log.Head(tx); err != nil {
+				return err
+			}
+			value, err = read(tx)
+			return err
+		})
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		replyAt(w, r, number, value)
+	}
+
 	return Handlers{
 		"GET /v1/personal-machines": func(w http.ResponseWriter, r *http.Request) {
-			list, err := p.List(r.Context())
-			var out []api.PersonalMachine
-			for _, m := range list {
-				out = append(out, api.PersonalMachine(m))
-			}
-			reply(w, r, out, err)
+			list(w, r, func(tx *store.Tx) (any, error) {
+				list, err := p.List(tx)
+				var out []api.PersonalMachine
+				for _, m := range list {
+					out = append(out, api.PersonalMachine(m))
+				}
+				return out, err
+			})
 		},
 		"DELETE /v1/personal-machines/{machine}": func(w http.ResponseWriter, r *http.Request) {
 			m, err := id.Parse[id.Machine](r.PathValue("machine"))
@@ -34,12 +57,14 @@ func Personal(p workflows.Personal) Handlers {
 				fail(w, r, err)
 				return
 			}
-			links, err := p.Links.Current(r.Context(), label)
-			var out []api.MachineLink
-			for _, link := range links {
-				out = append(out, api.MachineLink(link))
-			}
-			reply(w, r, out, err)
+			list(w, r, func(tx *store.Tx) (any, error) {
+				links, err := p.Links.Current(tx, label)
+				var out []api.MachineLink
+				for _, link := range links {
+					out = append(out, api.MachineLink(link))
+				}
+				return out, err
+			})
 		},
 		"POST /v1/machine-links": func(w http.ResponseWriter, r *http.Request) {
 			label, err := clientLabel(r)

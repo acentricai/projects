@@ -71,7 +71,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Changes(db, log),
 		handlers.Clients(git.DropClient, invitations.DropClient),
 		handlers.GitHub(git),
-		handlers.Personal(personal),
+		handlers.Personal(personal, log),
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.Commands(jobs),

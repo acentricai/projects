@@ -71,12 +71,15 @@ func TestDeviceLinks(t *testing.T) {
 	l.core.Close()
 	check(t, l.core.db.Close())
 	l = linksFixture(t, dir)
-	if links, err := l.Current(ctx, "one"); err != nil || len(links) != 1 || links[0] != first {
-		t.Fatal("link did not survive restart")
-	}
-	if links, err := l.Current(ctx, "two"); err != nil || len(links) != 0 {
-		t.Fatal("exposed a link to another client")
-	}
+	check(t, l.core.db.Read(ctx, func(tx *store.Tx) error {
+		if links, err := l.Current(tx, "one"); err != nil || len(links) != 1 || links[0] != first {
+			t.Fatal("link did not survive restart")
+		}
+		if links, err := l.Current(tx, "two"); err != nil || len(links) != 0 {
+			t.Fatal("exposed a link to another client")
+		}
+		return nil
+	}))
 	check(t, l.Cancel(ctx, "two", first.ID))
 	for range 2 {
 		a, err := l.Authorize(ctx, token)

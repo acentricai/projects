@@ -25,13 +25,8 @@ type PersonalMachine struct {
 	Project           id.Project
 }
 
-func (p Personal) List(ctx context.Context) ([]PersonalMachine, error) {
-	var attached []machines.Personal
-	err := p.DB.Read(ctx, func(tx *store.Tx) error {
-		var err error
-		attached, err = p.Machines.PersonalComputers(tx)
-		return err
-	})
+func (p Personal) List(tx *store.Tx) ([]PersonalMachine, error) {
+	attached, err := p.Machines.PersonalComputers(tx)
 	if err != nil {
 		return nil, err
 	}
