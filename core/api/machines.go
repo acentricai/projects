@@ -8,7 +8,6 @@ import (
 
 var machineRoutes = []Route{
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/machine/restart", For: Browser, Key: true, Request: RestartMachine{}, Response: MemberMachine{}},
-	{Method: "POST", Path: "/v1/machines/{machine}/restart", For: Operator, Key: true, Request: RestartMachine{}, Response: MemberMachine{}},
 	{Method: "POST", Path: "/v1/machines", For: Operator, Key: true, Request: AttachMachine{}, Response: AttachedMachine{}},
 }
 

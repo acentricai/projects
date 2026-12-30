@@ -17,13 +17,12 @@ var memberRoutes = []Route{
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/abandon", For: Browser, Request: AbandonTurn{}, Response: Member{}},
 	// Prepares the Machine again after a failure, see MemberMachine.Retryable.
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/provision", For: Browser, Key: true, Request: RetrySetup{}, Response: MemberMachine{}},
+	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/pause", For: Operator, Response: Member{}}, // The only way to stop a Manager.
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}", For: Operator, Response: Member{}},
 	{Method: "PATCH", Path: "/v1/projects/{project}/members/{member}", For: Operator, Request: EditMember{}, Response: Member{}},
 	// For good, with the Machine and the conversation. "busy" or "conflict" while
 	// something of the member runs. Deleting it again is fine.
 	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}", For: Operator},
-	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/archive", For: Operator, Response: Member{}},
-	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/unarchive", For: Operator, Response: Member{}},
 	// The latest entries, or with ?after= those behind a position. Zero is the start.
 	// ?agent=, ?kind= and ?limit= are those of the transcript.
 	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/activity", For: Operator, Response: Activity{}},

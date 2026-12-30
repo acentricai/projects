@@ -127,7 +127,7 @@ func TestDeleteMember(t *testing.T) {
 		if _, err := tx.Exec(`INSERT INTO exposures(machine,port,ensure) VALUES(?,80,'')`, m.Machine); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO resources(id,project,name,description,endpoint,bearer,tools,managed_by,delegate) VALUES('rs-1',?,'files','','','','[]','human',1)`, m.Project); err != nil {
+		if _, err := tx.Exec(`INSERT INTO resources(id,project,name,description,endpoint,bearer,tools,managed_by) VALUES('rs-1',?,'files','','','','[]','human')`, m.Project); err != nil {
 			return err
 		}
 		if err := resources.InitialGrants(tx, manager, m.Member, []id.Resource{"rs-1"}); err != nil {

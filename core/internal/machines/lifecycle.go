@@ -18,7 +18,6 @@ import (
 type Handlers struct {
 	Templates       TemplateHandlers
 	Interrupt       func(*store.Tx, id.Machine) error
-	Prepare         func(*store.Tx, id.Machine) error
 	Finished        func(*store.Tx, id.Machine) error
 	Failed          func(*store.Tx, id.Machine, string) error
 	Setup           func(*store.Tx, id.Machine) (string, error)
@@ -210,19 +209,6 @@ func (s *Service) settle(r record, reason string) {
 		}
 		return nil
 	})
-}
-
-// OperatorPrepare gates a manual retry on an assigned Machine. Only the
-// project workflow can identify a Manager and mark it pending atomically.
-func (s *Service) OperatorPrepare(tx *store.Tx, m id.Machine) error {
-	project, err := s.Project(tx, m)
-	if err != nil || project == "" {
-		return err
-	}
-	if s.handlers.Prepare == nil {
-		return problem.Conflict.Errorf("Machine belongs to a project")
-	}
-	return s.handlers.Prepare(tx, m)
 }
 
 // Provision is idempotent even for an attached but sleeping Machine. A

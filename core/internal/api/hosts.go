@@ -54,13 +54,6 @@ func Hosts(s *hosts.Service) Handlers {
 			st, err := s.Status(h)
 			reply(w, r, api.HostStatus(st), err)
 		},
-		"POST /v1/hosts/{host}/refresh": func(w http.ResponseWriter, r *http.Request) {
-			h, err := id.Parse[id.Host](r.PathValue("host"))
-			if err == nil {
-				err = s.Refresh(h)
-			}
-			reply(w, r, nil, err)
-		},
 		"POST /v1/hosts/{host}/probe": func(w http.ResponseWriter, r *http.Request) {
 			host, err := id.Parse[id.Host](r.PathValue("host"))
 			if err == nil {

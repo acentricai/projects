@@ -13,7 +13,6 @@ var hostRoutes = []Route{
 	{Method: "POST", Path: "/v1/hosts/{host}/probe", For: Operator},
 	{Method: "DELETE", Path: "/v1/hosts/{host}", For: Operator},
 	{Method: "GET", Path: "/v1/hosts/{host}", For: Operator, Response: HostStatus{}},
-	{Method: "POST", Path: "/v1/hosts/{host}/refresh", For: Operator},
 
 	{Method: "GET", Path: "/v1/personal-machines", For: Browser, Response: []PersonalMachine{}},
 	{Method: "DELETE", Path: "/v1/personal-machines/{machine}", For: Browser},

@@ -38,7 +38,7 @@ func TestResourceConcurrentChanges(t *testing.T) {
 	defer server.Close()
 	defer cancel()
 	spec := Spec{Name: "parallel", Endpoint: Endpoint{URL: server.URL}}
-	r, err := s.owner.Register(ctx, "reg", spec, "", &Rights{Use: true})
+	r, err := s.owner.Register(ctx, "reg", spec, "")
 	require(t, err, nil)
 	require(t, s.owner.SetMember(t.Context(), s.job.Member, r.ID, true), nil)
 	calls := make(chan error, 2)
@@ -91,7 +91,7 @@ func TestResourceProtocolErrors(t *testing.T) {
 	}))
 	defer server.Close()
 	spec := Spec{Name: "private", Endpoint: Endpoint{URL: server.URL}}
-	r, err := s.owner.Register(ctx, "reg", spec, "private-token", &Rights{Use: true})
+	r, err := s.owner.Register(ctx, "reg", spec, "private-token")
 	require(t, err, nil)
 	require(t, s.owner.SetMember(t.Context(), s.job.Member, r.ID, true), nil)
 	moved := Spec{Name: "private", Endpoint: Endpoint{URL: target.URL}}
@@ -124,7 +124,7 @@ func TestResourceProtocolErrors(t *testing.T) {
 		}
 	}
 	for _, secret := range []string{"a\nb", "b c", "Bearer example", "a=b", strings.Repeat("x", 8193)} {
-		_, err = s.owner.Register(ctx, "bad", moved, secret, nil)
+		_, err = s.owner.Register(ctx, "bad", moved, secret)
 		require(t, err, ErrInvalid)
 	}
 	if hits.Load() != 0 {
@@ -155,15 +155,13 @@ func TestResourceLostReply(t *testing.T) {
 		c.Close()
 	}))
 	defer server.Close()
-	r, err := s.owner.Register(t.Context(), "reg", Spec{Name: "once", Endpoint: Endpoint{URL: server.URL}}, "", nil)
+	r, err := s.owner.Register(t.Context(), "reg", Spec{Name: "once", Endpoint: Endpoint{URL: server.URL}}, "")
 	require(t, err, nil)
 	require(t, s.owner.SetMember(t.Context(), s.job.Member, r.ID, true), nil)
-	_, err = s.owner.Call(t.Context(), "key", r.ID, Input{Tool: "info"})
+	_, err = invoke(t.Context(), s.member, r, Input{Tool: "info"})
 	require(t, err, ErrUnavailable)
-	_, err = s.owner.Call(t.Context(), "key", r.ID, Input{Tool: "info"})
-	require(t, err, ErrUnknown)
 	if calls.Load() != 1 {
-		t.Fatal("replayed side effect after disconnect")
+		t.Fatal("repeated a call after a disconnect")
 	}
 }
 
@@ -186,7 +184,7 @@ func TestResourceCancellation(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	r, err := s.owner.Register(t.Context(), "reg", Spec{Name: "cancel", Endpoint: Endpoint{URL: server.URL}}, "", nil)
+	r, err := s.owner.Register(t.Context(), "reg", Spec{Name: "cancel", Endpoint: Endpoint{URL: server.URL}}, "")
 	require(t, err, nil)
 	require(t, s.owner.SetMember(t.Context(), s.job.Member, r.ID, true), nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

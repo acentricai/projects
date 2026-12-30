@@ -192,8 +192,7 @@ func TestCreateMemberLeavesNothing(t *testing.T) {
 	want(t, err, problem.Busy)
 }
 
-// The Manager passes on what it may delegate, and that counts when the member is
-// saved. A repeated request asks for nothing.
+// The resources must still be there when the member is saved. A repeated request asks for nothing.
 func TestCreateMemberResources(t *testing.T) {
 	d := newDesk(t)
 	s := d.members()
@@ -220,26 +219,28 @@ func TestCreateMemberResources(t *testing.T) {
 		}))
 		return out
 	}
-	for name, delegate := range map[string]bool{"files": true, "mail": true, "bank": false} {
-		set(`INSERT INTO resources(id,project,name,description,endpoint,bearer,tools,managed_by,delegate) VALUES(?,?,?,'','','','[]','human',?)`, "r-"+name, d.member.Project, name, delegate)
+	add := func(name string) {
+		set(`INSERT INTO resources(id,project,name,description,endpoint,bearer,tools,managed_by) VALUES(?,?,?,'','','','[]','human')`, "r-"+name, d.member.Project, name)
 	}
+	add("files")
+	add("mail")
 	n := NewMember{Name: "New", Resources: []string{"mail", "files"}, Choice: accounts.Choice{Account: d.one, Model: "both"}}
 	before := d.facts()
-	for name, x := range map[string]error{"bank": problem.Denied, "gone": problem.NotFound, "files": problem.Invalid} {
+	for name, x := range map[string]error{"gone": problem.NotFound, "files": problem.Invalid} {
 		bad := n
 		bad.Resources = []string{"files", name}
 		_, err := s.Create(t.Context(), d.as(team.Manager), "k", bad)
 		want(t, err, x)
 	}
-	d.old.check = func() error { set(`UPDATE resources SET delegate=0 WHERE name='files'`); return nil }
+	d.old.check = func() error { set(`DELETE FROM resources WHERE name='files'`); return nil }
 	_, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
-	want(t, err, problem.Denied)
+	want(t, err, problem.NotFound)
 	if d.facts() != before || granted() != nil {
 		t.Fatal(d.facts(), granted())
 	}
 
 	d.old.check = func() error { return nil }
-	set(`UPDATE resources SET delegate=1 WHERE name='files'`)
+	add("files")
 	first, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
 	check(t, err)
 	if got := granted(); !slices.Equal(got, []string{"files New", "mail New"}) {

@@ -20,8 +20,8 @@ func TestRemoveProjectSandbox(t *testing.T) {
 	// installer nor an unconfirmed remote delete should hold up the project.
 	s.boat = &sandbox{t: t}
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,project,command_holds) VALUES
-		 ('sandbox','a','token','box','project',1), ('computer','b',NULL,NULL,'project',0)`)
+		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,project,hostname,command_holds) VALUES
+		 ('sandbox','a','token','box','project','one',1), ('computer','b',NULL,NULL,'project','two',0)`)
 		return err
 	}))
 	check(t, s.Start(ctx, Handlers{Interrupt: s.ReleaseCommand}))

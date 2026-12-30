@@ -37,7 +37,10 @@ func TestMachineLifecycleOperator(t *testing.T) {
 			return err
 		}
 		free, err = ms.Reserve(tx, machines.Spec{SetupScript: "private-script"})
-		return err
+		if err != nil {
+			return err
+		}
+		return ms.Provision(tx, free)
 	}))
 	handlers := MachineLifecycle(db, ms)
 	var routes []api.Route
@@ -53,11 +56,10 @@ func TestMachineLifecycleOperator(t *testing.T) {
 	if status, _ := get(t, client, "GET", base); status != 404 {
 		t.Fatal("machines exposed to browser")
 	}
-	request := func(method, path, key, body string, want int) string {
+	request := func(method, path string, want int) string {
 		t.Helper()
-		r, err := http.NewRequestWithContext(t.Context(), method, "http://core"+base+path, strings.NewReader(body))
+		r, err := http.NewRequestWithContext(t.Context(), method, "http://core"+base+path, nil)
 		check(t, err)
-		r.Header.Set(api.KeyHeader, key)
 		resp, err := operator.Do(r)
 		check(t, err)
 		defer resp.Body.Close()
@@ -68,7 +70,7 @@ func TestMachineLifecycleOperator(t *testing.T) {
 		}
 		return string(data)
 	}
-	list := request("GET", "", "", "", 200)
+	list := request("GET", "", 200)
 	for _, private := range []string{"private-script", "token", "endpoint", "setup_key"} {
 		if strings.Contains(list, private) {
 			t.Error("private state leaked")
@@ -76,37 +78,14 @@ func TestMachineLifecycleOperator(t *testing.T) {
 	}
 	a, b, c := "/"+string(attached), "/"+string(managed), "/"+string(free)
 	var st api.MachineStatus
-	check(t, json.Unmarshal([]byte(request("GET", a, "", "", 200)), &st))
-	if st.Ready || st.Online || st.Provider != "existing" || len(st.Capabilities) == 0 {
-		t.Fatal("offline capabilities", st)
+	check(t, json.Unmarshal([]byte(request("GET", a, 200)), &st))
+	if st.Ready || st.Online || st.Provider != "existing" {
+		t.Fatal("wrong offline Machine", st)
 	}
-	if !strings.Contains(request("GET", b+"/power", "", "", 200), "unallocated") {
-		t.Fatal("power allocated compute")
-	}
-	request("DELETE", b, "", "", 409)
-	request("POST", b+"/provision", "operator", "", 409)
-	request("POST", c+"/provision", "", "", 400)
-	request("POST", c+"/provision", "operator", "", 200)
-	request("POST", c+"/provision", "operator", "", 200)
-	request("POST", a+"/provision", "operator", "", 409)
-	request("POST", c+"/setup/retry", "key", `{"attempt":1}`, 409)
-	request("POST", c+"/setup/retry", "key", `{"script":"manual"}`, 400)
-	request("PUT", a+"/network", "", `{"network_id":"`+string(project)+`"}`, 403)
-	n := request("PUT", a+"/network", "", `{"network_id":"manual"}`, 200)
-	if got := request("GET", a+"/network", "", "", 200); got != n || !strings.Contains(got, ".project.internal") {
-		t.Fatal(got)
-	}
-	host.SetOnline(true)
-	lease, err := ms.Acquire(t.Context(), attached)
-	check(t, err)
-	if got := request("PUT", a+"/network", "", `{"network_id":"manual"}`, 200); got != n {
-		t.Fatal("membership changed on replay")
-	}
-	request("PUT", a+"/network", "", `{"network_id":"other"}`, 409)
-	lease.Release()
-	request("DELETE", c, "", "", 409)
-	request("DELETE", a, "", "", 204)
-	request("DELETE", a, "", "", 204)
+	request("DELETE", b, 409)
+	request("DELETE", c, 409)
+	request("DELETE", a, 204)
+	request("DELETE", a, 204)
 }
 
 func TestDisconnectRejectsBusyAndManagedMachines(t *testing.T) {
@@ -126,8 +105,7 @@ func TestDisconnectRejectsBusyAndManagedMachines(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = ms.JoinNetwork(tx, personal, "manual")
-		return err
+		return ms.Assign(tx, personal, id.New[id.Project]())
 	}))
 	mux := http.NewServeMux()
 	for pattern, h := range Personal(workflows.Personal{DB: db, Hosts: hs, Machines: ms}, log) {

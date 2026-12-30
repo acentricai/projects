@@ -67,7 +67,7 @@ export function ResourceDialog({
               params: { project, resource: row.id }, body: { ...body, revision: row.revision }, timeout,
             })
           : await call("POST /v1/projects/{project}/resources", {
-              params: { project }, body: { ...body, manager: { use: true, delegate: true } }, key: key.current ??= crypto.randomUUID(), timeout,
+              params: { project }, body, key: key.current ??= crypto.randomUUID(), timeout,
             }));
       }
     } catch (e) {

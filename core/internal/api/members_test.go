@@ -175,16 +175,22 @@ func TestOwnerMembers(t *testing.T) {
 
 	// The rest is for the operator.
 	one := path + "/" + string(first.ID)
-	for _, r := range []struct{ method, path string }{{"GET", one}, {"PATCH", one}, {"DELETE", one}, {"POST", one + "/archive"}, {"POST", one + "/unarchive"}, {"GET", one + "/setup/logs"}, {"GET", one + "/activity"}} {
+	for _, r := range []struct{ method, path string }{{"GET", one}, {"PATCH", one}, {"DELETE", one}, {"GET", one + "/setup/logs"}, {"GET", one + "/activity"}} {
 		call(client, r.method, r.path, "", nil, 404, nil)
 	}
 	var now, edited api.Member
-	call(operator, "POST", one+"/unarchive", "", nil, 200, &now)
+	write(func(tx *store.Tx) error {
+		who, err := team.Primary(tx, manager.Project, first.ID)
+		if err != nil {
+			return err
+		}
+		return work.Reopen(tx, who)
+	})
+	call(operator, "GET", one, "", nil, 200, &now)
 	if now.Archived {
 		t.Fatal(now)
 	}
 	next := api.Choice{Account: account.ID, Model: scripted.Model, Reasoning: "high"}
-	call(operator, "GET", one, "", nil, 200, &now)
 	call(operator, "PATCH", one, "", api.EditMember{Name: "No revision"}, 400, nil)
 	call(operator, "PATCH", one, "", api.EditMember{Revision: now.Revision, Name: "Else", Choice: &next}, 200, &edited)
 	if edited.Name != "Else" || edited.Choice != next || edited.Revision <= now.Revision {

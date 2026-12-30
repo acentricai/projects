@@ -22,12 +22,17 @@ import (
 func TestTerminalOutlivesCore(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
+	l.shell = "/bin/sh"
 	l.boot(t, "core")
-	path := "/machines/" + string(l.attach(t, l.install(t)).ID) + "/terminal"
+	m := l.attach(t, l.install(t))
+	l.crash(t)
+	path := "/projects/" + l.addProject(t, m) + "/manager/terminal"
+	l.boot(t, "core")
+	l.waitForHost(t)
 
 	connect := func(open string) *websocket.Conn {
 		t.Helper()
-		conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: onSocket(l.dir + "/operator.sock")})
+		conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: onSocket(l.dir + "/client.sock")})
 		check(t, err)
 		t.Cleanup(func() { conn.CloseNow() })
 		check(t, conn.Write(t.Context(), websocket.MessageText, []byte(open)))
@@ -46,7 +51,8 @@ func TestTerminalOutlivesCore(t *testing.T) {
 			seen.Write(data)
 		}
 	}
-	first := connect(`{"command":"stty -echo; echo up; while read -r l; do last=\"$last$l\"; echo \"got $last\"; done"}`)
+	first := connect(`{"cols":80,"rows":24}`)
+	check(t, first.Write(t.Context(), websocket.MessageBinary, []byte(`stty -echo; echo u""p; while read -r l; do last="$last$l"; echo "got $last"; done`+"\n")))
 	until(first, "up")
 	check(t, first.Write(t.Context(), websocket.MessageBinary, []byte("a\n")))
 	until(first, "got a")
@@ -54,12 +60,12 @@ func TestTerminalOutlivesCore(t *testing.T) {
 	l.crash(t)
 	l.boot(t, "core")
 	l.waitForHost(t)
-	var list []api.MachineTerminal
+	var list []api.Terminal
 	check(t, l.request(t, "GET", path+"s", "", nil, &list))
 	if len(list) != 1 {
 		t.Fatal(list)
 	}
-	again := connect(`{"id":"` + list[0].ID + `"}`)
+	again := connect(`{"id":"` + list[0].ID + `","cols":80,"rows":24}`)
 	until(again, "got a") // From the scrollback.
 	check(t, again.Write(t.Context(), websocket.MessageBinary, []byte("b\n")))
 	until(again, "got ab")

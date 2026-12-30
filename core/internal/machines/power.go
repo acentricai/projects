@@ -10,20 +10,6 @@ import (
 	"github.com/acentricai/projects/internal/link"
 )
 
-func (s *Service) PowerStatus(ctx context.Context, m id.Machine) (boat.PowerStatus, error) {
-	r, err := s.read(ctx, m)
-	if err != nil {
-		return boat.PowerStatus{}, err
-	}
-	if r.token == "" {
-		return boat.PowerStatus{State: "external"}, nil
-	}
-	if r.Environment == "" {
-		return boat.PowerStatus{State: "unallocated"}, nil
-	}
-	return s.boat.Inspect(ctx, r.Environment, r.token)
-}
-
 type cycle struct {
 	signal   chan struct{}
 	done     chan struct{}

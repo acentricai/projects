@@ -78,25 +78,6 @@ func (s Provisioning) Setup(tx *store.Tx, m id.Machine) (string, error) {
 	return setup, err
 }
 
-// Prepare decides whether an operator may prepare the Machine again. For a member,
-// its project does that.
-func (s Provisioning) Prepare(tx *store.Tx, m id.Machine) error {
-	// OperatorPrepare calls us only for an assigned Machine. Fail closed if
-	// its project and the Manager's binding disagree.
-	p, err := s.Machines.Project(tx, m)
-	if err != nil {
-		return err
-	}
-	manager, err := team.Primary(tx, p, "")
-	if err != nil {
-		return err
-	}
-	if manager.Machine != m {
-		return problem.Conflict.Errorf("only the Manager's Machine can be prepared here")
-	}
-	return s.touch(tx, manager)
-}
-
 // RetrySetup prepares the Machine of a member again after a failure. Attempt is the
 // setup that the caller has seen fail. Latest runs the current script of the project
 // instead of the one that failed.

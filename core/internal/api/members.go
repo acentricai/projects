@@ -67,10 +67,8 @@ func Members(work workflows.Members) Handlers {
 	}
 	const path = "/v1/projects/{project}/members"
 	return Handlers{
-		"POST " + memberPath + "/pause":     control(work.Pause),
-		"POST " + memberPath + "/resume":    control(work.Resume),
-		"POST " + memberPath + "/archive":   control(work.Archive),
-		"POST " + memberPath + "/unarchive": control(work.Reopen),
+		"POST " + memberPath + "/pause":  control(work.Pause),
+		"POST " + memberPath + "/resume": control(work.Resume),
 		"DELETE " + memberPath: func(w http.ResponseWriter, r *http.Request) {
 			err := db.Write(r.Context(), func(tx *store.Tx) error {
 				if _, err := team.Resolve(tx, team.Owner(id.Project(r.PathValue("project")))); err != nil {

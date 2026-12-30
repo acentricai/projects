@@ -179,7 +179,6 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.MachineRestart(db, ms),
 		handlers.Boat(ms),
 		handlers.Templates(db, log, ms),
-		handlers.MachineTerminals(ms),
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
@@ -243,7 +242,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := ms.Start(ctx, machines.Handlers{
 		Commands: jobs, Interrupt: jobs.InterruptMachine, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,
-		Setup: provision.Setup, Prepare: provision.Prepare,
+		Setup:     provision.Setup,
 		Templates: templateHandlers(git, engine),
 	}); err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {

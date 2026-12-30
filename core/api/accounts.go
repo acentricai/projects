@@ -23,13 +23,7 @@ var accountRoutes = []Route{
 	{Method: "GET", Path: "/v1/projects/{project}/accounts", For: Browser, Response: []Account{}},
 	{Method: "GET", Path: "/v1/projects/{project}/accounts/{account}/models", For: Browser, Response: []Model{}},
 	{Method: "GET", Path: "/v1/projects/{project}/accounts/{account}/models/{model}", For: Browser, Response: Model{}},
-	{Method: "POST", Path: "/v1/accounts/{account}/models/preview", For: Operator, Request: PreviewModels{}, Response: []Model{}},
-	{Method: "POST", Path: "/v1/accounts/{account}/models/validate", For: Operator, Request: ValidateChoice{}, Response: Choice{}},
 	{Method: "GET", Path: "/v1/accounts/{account}/limits", For: Browser, Response: Limits{}},
-	{Method: "POST", Path: "/v1/accounts/{account}/limits/preview", For: Operator, Request: PreviewLimits{}, Response: Limits{}},
-	{Method: "GET", Path: "/v1/accounts/{account}/usage", For: Operator, Response: Usage{}},
-	{Method: "GET", Path: "/v1/accounts/{account}/sessions/{session}/usage", For: Operator, Response: Usage{}},
-	{Method: "GET", Path: "/v1/members/{member}/usage", For: Operator, Response: MemberUsage{}},
 }
 
 // AccountSettings lists accounts oldest first, without contacting any provider.
@@ -140,20 +134,6 @@ type Model struct {
 	Persistent        *bool     `json:"persistent"`         // null: unknown.
 }
 
-type PreviewModels struct {
-	Grants Grants `json:"grants"`
-}
-
-type ValidateChoice struct {
-	Grants Grants `json:"grants"`
-	Choice Choice `json:"choice"`
-}
-
-type PreviewLimits struct {
-	Grants Grants `json:"grants"`
-	Model  string `json:"model,omitempty"` // Empty for every selectable granted model.
-}
-
 // Limits is a point-in-time observation. An absent control is unknown.
 // A full window alone says nothing about other pools or paid overage.
 type Limits struct {
@@ -207,36 +187,4 @@ type LimitWindow struct {
 	Exhausted        bool      `json:"exhausted"`
 	ResetsAt         time.Time `json:"resets_at,omitzero"`
 	NeedsRefresh     bool      `json:"needs_refresh,omitempty"`
-}
-
-// Usage counts settled turns separately from pending ones. Null means no
-// measurement. Each missing count refers only to settled turns.
-type Usage struct {
-	Runs              int64        `json:"runs"`
-	Pending           int64        `json:"pending"`
-	InputTokens       *int64       `json:"input_tokens"`
-	CachedInputTokens *int64       `json:"cached_input_tokens"`
-	CacheWriteTokens  *int64       `json:"cache_write_tokens"`
-	OutputTokens      *int64       `json:"output_tokens"`
-	Missing           MissingUsage `json:"missing"`
-}
-
-type MissingUsage struct {
-	Input  int64 `json:"input"`
-	Cached int64 `json:"cached"`
-	Writes int64 `json:"writes"`
-	Output int64 `json:"output"`
-}
-
-type MemberUsage struct {
-	Total  Usage        `json:"total"`
-	Shares []UsageShare `json:"shares"`
-}
-
-type UsageShare struct {
-	Account  id.Account `json:"account"`
-	Agent    id.Agent   `json:"agent"`
-	Provider string     `json:"provider"`
-	Model    string     `json:"model"`
-	Usage    Usage      `json:"usage"`
 }

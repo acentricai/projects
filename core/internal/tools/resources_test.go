@@ -12,7 +12,7 @@ import (
 func TestResourceManagedDetail(t *testing.T) {
 	// The manager must see token presence even when false, but only on a
 	// manager registration. Never send nested policy or raw endpoint fields.
-	v := resources.Resource{Spec: resources.Spec{Name: "files", Endpoint: resources.Endpoint{URL: "https://example.org"}}, Policy: &resources.Policy{ManagedBy: team.Manager, Manager: resources.Rights{Delegate: true}}}
+	v := resources.Resource{Spec: resources.Spec{Name: "files", Endpoint: resources.Endpoint{URL: "https://example.org"}}, Policy: &resources.Policy{ManagedBy: team.Manager}}
 	read := func() map[string]any {
 		t.Helper()
 		out, err := jsonResult(resourceView(v))
@@ -23,8 +23,8 @@ func TestResourceManagedDetail(t *testing.T) {
 		return detail
 	}
 	detail := read()
-	if detail["url"] != v.Endpoint.URL || detail["has_bearer_token"] != false || detail["can_use"] != false || detail["can_delegate"] != true {
-		t.Fatal("missing permission or presence flag")
+	if detail["url"] != v.Endpoint.URL || detail["has_bearer_token"] != false {
+		t.Fatal("missing presence flag")
 	}
 	v.Policy.ManagedBy = team.Human
 	v.HasBearerToken = true

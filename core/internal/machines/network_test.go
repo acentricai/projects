@@ -34,9 +34,6 @@ func TestNetworkAssignment(t *testing.T) {
 		m, err = s.Attach(tx, host)
 		return err
 	}))
-	if err := db.Write(ctx, func(tx *store.Tx) error { _, err := s.JoinNetwork(tx, m, string(project)); return err }); !errors.Is(err, problem.Denied) {
-		t.Fatalf("joined another project: %v", err)
-	}
 	var n Network
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		if err := s.Assign(tx, m, project); err != nil {
@@ -47,10 +44,10 @@ func TestNetworkAssignment(t *testing.T) {
 			return err
 		}
 		n = src
-		if member != m || n.ID != string(project) || n.Hostname == "" {
+		if member != m || n.Project != project || n.Hostname == "" {
 			t.Error("missing membership")
 		}
-		target, err := s.ResolveNetwork(tx, n.ID, n.Hostname)
+		target, err := s.ResolveNetwork(tx, n.Project, n.Hostname)
 		if target != m {
 			t.Error("wrong target")
 		}
@@ -64,7 +61,7 @@ func TestNetworkAssignment(t *testing.T) {
 	}
 	lease.Release()
 	check(t, db.Write(ctx, unassign))
-	if err := db.Read(ctx, func(tx *store.Tx) error { _, err := s.ResolveNetwork(tx, n.ID, n.Hostname); return err }); !errors.Is(err, problem.Denied) {
+	if err := db.Read(ctx, func(tx *store.Tx) error { _, err := s.ResolveNetwork(tx, n.Project, n.Hostname); return err }); !errors.Is(err, problem.Denied) {
 		t.Fatal("returned Machine still reachable", err)
 	}
 }
