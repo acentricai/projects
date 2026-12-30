@@ -26,6 +26,7 @@ type setupHost struct {
 	calls chan link.RunOptions
 }
 
+func (*setupHost) Release(string) (string, error)        { return "", link.ErrUnavailable }
 func (h setupHost) Probe(context.Context, id.Host) error { return nil }
 func (h setupHost) Bash(ctx context.Context, script string, opts link.RunOptions) (link.Command, error) {
 	cmd, err := h.Machine.Bash(ctx, script, opts)
