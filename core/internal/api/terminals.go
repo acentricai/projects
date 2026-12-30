@@ -17,7 +17,10 @@ import (
 )
 
 const (
-	openLimit    = 10 * time.Second // For the client to say what it wants.
+	// For the client to say what it wants.
+	openLimit         = 10 * time.Second
+	operatorOpenLimit = 15 * time.Second
+
 	writeLimit   = 30 * time.Second // For a client that does not read, such as a phone that sleeps.
 	maxInput     = 1 << 20
 	outputBuffer = 32 << 10
@@ -56,7 +59,7 @@ func closeTerminal(ctx context.Context, l machines.Lease, r *http.Request) error
 }
 
 func (ws *workspace) terminal(w http.ResponseWriter, r *http.Request) {
-	serveTerminal(w, r, func(c *terminalClient, open api.TerminalOpen) (api.TerminalEnd, error) {
+	serveTerminal(w, r, openLimit, func(c *terminalClient, open api.TerminalOpen) (api.TerminalEnd, error) {
 		size := link.TerminalSize{Cols: open.Cols, Rows: open.Rows}
 		if size.Validate() != nil {
 			return api.TerminalInvalid, nil
@@ -101,14 +104,21 @@ func MachineTerminals(m *machines.Service) Handlers {
 			reply(w, r, nil, use(r, func(l machines.Lease) error { return closeTerminal(r.Context(), l, r) }))
 		},
 		"GET /v1/machines/{machine}/terminal": func(w http.ResponseWriter, r *http.Request) {
-			serveTerminal(w, r, func(c *terminalClient, open api.OpenMachineTerminal) (api.TerminalEnd, error) {
+			serveTerminal(w, r, operatorOpenLimit, func(c *terminalClient, open api.OpenMachineTerminal) (api.TerminalEnd, error) {
 				opts := link.TerminalOptions{Command: open.Command, Cwd: open.Cwd, Env: open.Env, Size: link.TerminalSize{Cols: open.Cols, Rows: open.Rows}}
-				if opts.Validate() != nil || open.ID != "" && (open.Command != "" || open.Cwd != "" || open.Env != nil) {
+				if opts.Validate() != nil {
 					return api.TerminalInvalid, nil
+				}
+				var t link.TerminalID
+				if open.ID != nil {
+					t = link.TerminalID(*open.ID)
+					if t.Validate() != nil || open.Command != "" || open.Cwd != "" || open.Env != nil || opts.Size != (link.TerminalSize{}) {
+						return api.TerminalInvalid, nil
+					}
 				}
 				var end api.TerminalEnd
 				err := use(r, func(l machines.Lease) error {
-					end = c.run(r.Context(), l.Machine, link.TerminalID(open.ID), opts)
+					end = c.run(r.Context(), l.Machine, t, opts)
 					return nil
 				})
 				return end, err
@@ -125,7 +135,7 @@ type terminalClient struct {
 
 // serveTerminal accepts the WebSocket, reads the opening message and says in the
 // close frame why it ended. Browsers cannot see an HTTP error in its place.
-func serveTerminal[T any](w http.ResponseWriter, r *http.Request, run func(*terminalClient, T) (api.TerminalEnd, error)) {
+func serveTerminal[T any](w http.ResponseWriter, r *http.Request, limit time.Duration, run func(*terminalClient, T) (api.TerminalEnd, error)) {
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return // Accept has answered.
@@ -133,7 +143,7 @@ func serveTerminal[T any](w http.ResponseWriter, r *http.Request, run func(*term
 	defer conn.CloseNow()
 	conn.SetReadLimit(maxInput)
 	c := &terminalClient{conn, r.Context()}
-	ctx, cancel := context.WithTimeout(c.ctx, openLimit)
+	ctx, cancel := context.WithTimeout(c.ctx, limit)
 	kind, data, err := conn.Read(ctx)
 	cancel()
 	if err != nil {

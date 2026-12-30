@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -389,10 +390,69 @@ func TestMachineTerminals(t *testing.T) {
 	if o := d.machine[1].opened[0]; o.Command != "top" || o.Cwd != "/tmp" || o.Env["A"] != "b" {
 		t.Fatal(o)
 	}
-	d.shell(d.operator, path, `{"id":"t1","command":"top"}`).ends(api.TerminalInvalid)
+	// A mistake neither starts a shell nor takes one over.
+	for _, open := range []string{`{"id":""}`, `{"id":" "}`, `{"id":"t1","command":"top"}`, `{"id":"t1","cwd":"/"}`, `{"id":"t1","env":{}}`, `{"id":"t1","cols":80,"rows":24}`, `{"cols":80}`} {
+		d.shell(d.operator, path, open).ends(api.TerminalInvalid)
+	}
+	s.send(websocket.MessageBinary, "still mine")
+	s.want("still mine")
+	if len(d.machine[1].opened) != 1 {
+		t.Fatal("started another shell")
+	}
 	d.shell(d.operator, path, `{"id":"t1"}`).want(`{"type":"ready","id":"t1"}`)
 	s.ends(api.TerminalDetached)
 	d.call("GET", path+"s", "", "not_found") // Not on client.sock.
+}
+
+// pipes is a listener without a network, for simulated time.
+type pipes chan net.Conn
+
+func (p pipes) Accept() (net.Conn, error) {
+	if c, ok := <-p; ok {
+		return c, nil
+	}
+	return nil, net.ErrClosed
+}
+func (p pipes) Close() error   { return nil }
+func (p pipes) Addr() net.Addr { return &net.UnixAddr{Name: "pipe"} }
+
+// An operator has 15 seconds to say what to open, a browser 10.
+func TestTerminalOpenLimit(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mux := http.NewServeMux()
+		for _, g := range []Handlers{Workspace(nil, nil, nil, nil), MachineTerminals(nil)} {
+			for pattern, h := range g {
+				mux.HandleFunc(pattern, h)
+			}
+		}
+		ln := make(pipes)
+		srv := &http.Server{Handler: mux}
+		go srv.Serve(ln)
+		defer func() { close(ln); srv.Close() }()
+		client := &http.Client{Transport: &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			near, far := net.Pipe()
+			ln <- far
+			return near, nil
+		}}}
+		for path, limit := range map[string]time.Duration{"/v1/projects/x/manager/terminal": 10 * time.Second, "/v1/machines/x/terminal": 15 * time.Second} {
+			dial := func() *shell {
+				conn, _, err := websocket.Dial(t.Context(), "ws://core"+path, &websocket.DialOptions{HTTPClient: client})
+				check(t, err)
+				return &shell{t, conn}
+			}
+			s := dial()
+			time.Sleep(limit - time.Second)
+			s.send(websocket.MessageText, `[]`)
+			s.ends(api.TerminalInvalid)
+
+			s, begin := dial(), time.Now()
+			_, _, err := s.conn.Read(t.Context())
+			if took := time.Since(begin); err == nil || took != limit {
+				t.Errorf("%s: %v after %s", path, err, took)
+			}
+			s.conn.CloseNow()
+		}
+	})
 }
 
 // tunnel opens a preview connection by hand, as Gateway does.

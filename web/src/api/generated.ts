@@ -557,8 +557,8 @@ export interface NewAvatar {
 export type ObjectKind = "account" | "github" | "machine" | "member" | "owner" | "project";
 
 /**
- * OpenMachineTerminal connects to a terminal that is running, or starts one. Command,
- * Cwd and Env are only for a new one. Without a size, a new one has 80 by 24.
+ * OpenMachineTerminal starts a terminal, or connects to one that is running. With an
+ * ID, nothing else may be set. Without a size, a new one has 80 by 24.
  */
 export interface OpenMachineTerminal {
   id?: string;

@@ -76,10 +76,10 @@ type MachineTerminal struct {
 	StartedAt time.Time `json:"started_at"`
 }
 
-// OpenMachineTerminal connects to a terminal that is running, or starts one. Command,
-// Cwd and Env are only for a new one. Without a size, a new one has 80 by 24.
+// OpenMachineTerminal starts a terminal, or connects to one that is running. With an
+// ID, nothing else may be set. Without a size, a new one has 80 by 24.
 type OpenMachineTerminal struct {
-	ID      string            `json:"id,omitempty"`
+	ID      *string           `json:"id,omitzero"`
 	Command string            `json:"command,omitempty"` // Runs with bash -c. Left out is the login shell.
 	Cwd     string            `json:"cwd,omitempty"`
 	Env     map[string]string `json:"env,omitempty"`
