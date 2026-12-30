@@ -66,9 +66,10 @@ func (s *Service) RegisterAt(tx *store.Tx, key link.PublicKey, endpoint string) 
 	var saved id.Host
 	var address string
 	var previous []byte
-	err = tx.QueryRow(`SELECT id, public_key, endpoint FROM hosts WHERE id=? OR public_key=?`, host, key).Scan(&saved, &previous, &address)
+	var installing bool
+	err = tx.QueryRow(`SELECT id, public_key, endpoint, installing IS NOT NULL FROM hosts WHERE id=? OR public_key=?`, host, key).Scan(&saved, &previous, &address, &installing)
 	if err == nil {
-		if saved != host || !bytes.Equal(key, previous) || address != endpoint {
+		if installing || saved != host || !bytes.Equal(key, previous) || address != endpoint {
 			return "", problem.Conflict.Errorf("different Host pin or route")
 		}
 		return host, nil
@@ -98,7 +99,7 @@ func (s *Service) ReplaceRoute(tx *store.Tx, host id.Host, key link.PublicKey, e
 		return problem.Conflict.Errorf("Host key mismatch")
 	}
 	var previous string
-	if err := tx.QueryRow(`SELECT endpoint FROM hosts WHERE id=? AND public_key=?`, host, key).Scan(&previous); err != nil {
+	if err := tx.QueryRow(`SELECT endpoint FROM hosts WHERE id=? AND public_key=? AND installing IS NULL`, host, key).Scan(&previous); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return problem.NotFound.Errorf("unknown Host pin")
 		}
