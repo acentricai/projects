@@ -26,10 +26,13 @@ site() {
     local host=127.0.0.1:8788 origin=http://127.0.0.1:8788
     if (( $# == 0 )); then
         if [[ -n $previous && -f $previous/site.env ]]; then
-            cat "$previous/site.env"
-            return
+            local PROJECTS_HOST PROJECTS_ORIGIN PROJECTS_PORT
+            # shellcheck disable=SC1091
+            source "$previous/site.env"
+            host=$PROJECTS_HOST origin=$PROJECTS_ORIGIN port=$PROJECTS_PORT
+        else
+            port=
         fi
-        port=
     else
         case $1 in
             --no-tls) port=; shift ;;
@@ -45,6 +48,10 @@ site() {
         origin=https://$host
     fi
     printf 'PROJECTS_HOST=%s\nPROJECTS_ORIGIN=%s\nPROJECTS_PORT=%s\n' "$host" "$origin" "$port"
+    # Private installations expose only Gateway, not /machine/*.
+    local machine=
+    if [[ $origin == https:* ]]; then machine=$origin; fi
+    printf 'PROJECTS_MACHINE_ORIGIN=%s\n' "$machine"
 }
 
 healthy() {

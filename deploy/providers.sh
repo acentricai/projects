@@ -17,12 +17,6 @@ fetch() {
     echo "$2  $work/download" | "$3" --check --quiet
 }
 
-node_version=$(cat .node-version)
-node=node-v$node_version-linux-x64
-fetch "https://nodejs.org/dist/v$node_version/$node.tar.xz" \
-    6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6 sha256sum
-tar -C "$cli/node" -xJf "$work/download" --strip-components=1 "$node/bin/node" "$node/LICENSE"
-
 codex=$(version CodexVersion)
 fetch "https://registry.npmjs.org/@openai/codex/-/codex-$codex-linux-x64.tgz" \
     27834356eb39a264c22bea2737e6bc28551c5e63f675d737141fc53e292b1907c8539789c8c67fe60bb96efa78f7ef696dbbf1d98c0ee950ccaa64fe6ab73242 sha512sum
@@ -36,6 +30,17 @@ fetch "https://storage.googleapis.com/antigravity-public/antigravity-cli/$agy-52
 tar -C "$cli/agy" -xzf "$work/download" antigravity
 mv "$cli/agy/antigravity" "$cli/agy/agy"
 [[ $(AGY_CLI_DISABLE_AUTO_UPDATE=true "$cli/agy/agy" --version) = "$agy" ]]
+
+# The contract job needs these two binaries, not the distribution archives.
+if [[ ${2:-} == --cli-only ]]; then
+    exit 0
+fi
+
+node_version=$(cat .node-version)
+node=node-v$node_version-linux-x64
+fetch "https://nodejs.org/dist/v$node_version/$node.tar.xz" \
+    6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6 sha256sum
+tar -C "$cli/node" -xJf "$work/download" --strip-components=1 "$node/bin/node" "$node/LICENSE"
 
 cp core/internal/provider/claude/{*.mjs,package.json,package-lock.json} "$bridge/"
 npm ci --prefix "$bridge" --include=optional --ignore-scripts --omit=dev --no-audit --no-fund
