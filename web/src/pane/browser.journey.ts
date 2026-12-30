@@ -82,7 +82,7 @@ test("lists ports and keeps a sandboxed preview alive across tabs, with its own 
   await shot(page, "pane-ports");
   await button(page, "localhost:5173 vite").click();
   await iframe.contentFrame().getByText("Socket ready").waitFor();
-  await iframe.contentFrame().getByRole("button", { name: "Run" }).click();
+  await iframe.contentFrame().getByRole("button", { name: "Run" }).press("Enter");
   await iframe.contentFrame().getByText("App ready").waitFor();
   await draft.fill("unsaved");
   assert.deepEqual(ports, [{ port: 5173 }]);
