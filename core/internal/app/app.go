@@ -107,6 +107,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	}
 	rules := automations.New(db, log, mail, jobs, ms.Ready)
 	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Messages: mail, Automations: rules}
+	members := workflows.Members{Mail: post, Machines: ms, Loop: engine}
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post}
 	callbacks := commands.Handlers{
 		// Setup already belongs to a project, even before a member can use it.
@@ -135,6 +136,9 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := tools.RegisterTemplates(registry, callers); err != nil {
 		return err
 	}
+	if err := tools.RegisterMembers(registry, tools.Members{Callers: callers, Work: members}); err != nil {
+		return err
+	}
 	server, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
@@ -154,7 +158,8 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Projects(db, log, ac, ms, group),
 		handlers.Owner(db, group),
 		handlers.Setup(db, ac, ms),
-		handlers.Messages(db, log, engine, post),
+		handlers.Members(members),
+		handlers.Messages(db, log, engine, ms, post),
 		handlers.Attachments(mail),
 		handlers.Transcript(db, engine),
 	)

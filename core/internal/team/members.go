@@ -1,6 +1,7 @@
 package team
 
 import (
+	"strings"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/id"
@@ -36,7 +37,7 @@ func FindMember(tx *store.Tx, p id.Project, m id.Member) (Profile, error) {
 // profiles returns the member m, or all if it is empty.
 func profiles(tx *store.Tx, p id.Project, m id.Member) ([]Profile, error) {
 	rows, err := tx.Query(`SELECT CASE WHEN a.parent IS NULL THEN m.role ELSE 'subagent' END, m.project, m.id, a.id, coalesce(a.parent, ''),
- coalesce(a.name, m.name), m.machine, a.cwd, a.archived OR m.archived, m.creator, m.created FROM agents a JOIN members m ON m.id = a.member
+ CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived, m.creator, m.created FROM agents a JOIN members m ON m.id = a.member
  WHERE m.project=? AND (?='' OR m.id=?) ORDER BY m.role <> 'manager', m.created, m.id, a.parent IS NOT NULL, a.created, a.id`, p, m, m)
 	if err != nil {
 		return nil, err
@@ -63,3 +64,14 @@ func profiles(tx *store.Tx, p id.Project, m id.Member) ([]Profile, error) {
 
 // Revision changes with the grants of a project. Compare it after slow work.
 func Revision(tx *store.Tx, p id.Project) (int64, error) { return projectRevision(tx, p) }
+
+// Rename gives a member another name. Two members can have the same one.
+func (s *Service) Rename(tx *store.Tx, m id.Member, name string) error {
+	if !validName(name) {
+		return errName
+	}
+	if _, err := tx.Exec(`UPDATE members SET name=? WHERE id=?`, strings.TrimSpace(name), m); err != nil {
+		return err
+	}
+	return s.touch(tx, m)
+}

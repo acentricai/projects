@@ -553,6 +553,8 @@ export interface Member {
   busy: boolean;
   /** Left out if nothing keeps it from working. */
   stop?: Stop;
+  /** How its Machine is. A member can think and answer while it is not ready. */
+  machine: MemberMachine;
   /** Message.Number of the newest unread message to the owner. 0 if there is none. */
   unread: number;
 }

@@ -1,0 +1,284 @@
+package workflows
+
+import (
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+)
+
+func (d *desk) members() Members { return Members{Mail: d.Mail, Machines: d.machines, Loop: d.loop} }
+
+// as asks for the first agent of a member, for the Manager or for the owner.
+func (d *desk) as(r team.Role) Who {
+	return func(tx *store.Tx) (team.Subject, error) {
+		if r == team.Human {
+			return team.Resolve(tx, team.Owner(d.member.Project))
+		}
+		if r == team.Manager {
+			return team.Primary(tx, d.member.Project, "")
+		}
+		return team.Find(tx, d.member.Agent)
+	}
+}
+
+// facts counts what a creation leaves behind.
+func (d *desk) facts() (out struct{ members, machines, receipts, messages int }) {
+	d.t.Helper()
+	check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT (SELECT count(*) FROM members), (SELECT count(*) FROM machines), (SELECT count(*) FROM receipts), (SELECT count(*) FROM messages)`).
+			Scan(&out.members, &out.machines, &out.receipts, &out.messages)
+	}))
+	return out
+}
+
+func (d *desk) profile(m id.Member) (p team.Profile, c accounts.Choice) {
+	d.t.Helper()
+	check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) (err error) {
+		if p, err = team.FindMember(tx, d.member.Project, m); err == nil {
+			c, _, _, err = team.Assignment(tx, p.Agent)
+		}
+		return err
+	}))
+	return p, c
+}
+
+func (d *desk) grant(g accounts.Grants) error {
+	return d.write(func(tx *store.Tx) error { return d.Team.SetGrants(tx, d.member.Project, g) })
+}
+
+func TestCreateMember(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	n := NewMember{Name: "Review", Prefer: true, Message: "Look at it", Choice: accounts.Choice{Account: d.one, Model: "both"}}
+	before := d.facts()
+	first, err := s.Create(t.Context(), d.as(team.Manager), "once", n)
+	check(t, err)
+	p, choice := d.profile(first.Member)
+	if p.Name != "Review" || p.Creator != team.Manager || choice.Reasoning != provider.ReasoningHigh {
+		t.Fatal(p, choice)
+	}
+	st, err := d.machines.Status(t.Context(), first.Machine)
+	if err != nil || st.Size != "small" || st.Project != first.Project {
+		t.Fatal(st, err)
+	}
+	// It is not ready yet, and the message waits for it.
+	check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
+		if ready, err := d.machines.Ready(tx, first.Machine); err != nil || ready {
+			t.Error("ready", err)
+		}
+		list, _, err := messages.After(tx, first.Member, 0)
+		if err != nil || len(list) != 0 {
+			t.Error("the owner sees what the Manager wrote", list, err)
+		}
+		in, err := d.loop.Inputs(tx, first.Agent, 0, 10)
+		if err != nil || len(in) != 1 {
+			t.Error("input", in, err)
+		}
+		return nil
+	}))
+	after := d.facts()
+	if after.members != before.members+1 || after.machines != before.machines+1 || after.receipts != before.receipts+1 || after.messages != before.messages+1 {
+		t.Fatal(before, after)
+	}
+
+	// The key finds the member again, whatever is allowed or named how by now.
+	check(t, d.write(func(tx *store.Tx) error { return d.Team.Rename(tx, first.Member, "Other") }))
+	check(t, d.grant(nil))
+	again, err := s.Create(t.Context(), d.as(team.Manager), "once", n)
+	if err != nil || again.Member != first.Member || again.Name != "Other" {
+		t.Fatal(again, err)
+	}
+	other := n
+	other.Size = "large"
+	_, err = s.Create(t.Context(), d.as(team.Manager), "once", other)
+	want(t, err, store.ErrConflict)
+	if d.facts() != after {
+		t.Fatal(d.facts())
+	}
+	// Not even a member that is gone frees the key.
+	check(t, d.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM members WHERE id=?`, first.Member)
+		return err
+	}))
+	_, err = s.Create(t.Context(), d.as(team.Manager), "once", n)
+	want(t, err, problem.NotFound)
+}
+
+// The owner and the Manager can use the same key. An option of one member is not
+// for the next one.
+func TestCreateMemberSizes(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	n := NewMember{Name: "a", Size: "xlarge", Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
+	size := func(by team.Role, want string) id.Member {
+		t.Helper()
+		m, err := s.Create(t.Context(), d.as(by), "k", n)
+		check(t, err)
+		st, err := d.machines.Status(t.Context(), m.Machine)
+		if p, _ := d.profile(m.Member); err != nil || st.Size != want || p.Creator != by {
+			t.Fatal(st.Size, p.Creator, err)
+		}
+		return m.Member
+	}
+	a := size(team.Manager, "xlarge")
+	n.Size = ""
+	if size(team.Human, "small") == a {
+		t.Fatal("the owner got the member of the Manager")
+	}
+}
+
+// Whatever goes wrong, there is no member, Machine, message or used key.
+func TestCreateMemberLeavesNothing(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	good := NewMember{Name: "a", Message: "Go", Choice: accounts.Choice{Account: d.one, Model: "both"}}
+	before := d.facts()
+	for what, x := range map[string]struct {
+		by   team.Role
+		edit func(*NewMember)
+		want error
+	}{
+		"a member asks":     {team.Member, func(*NewMember) {}, problem.Denied},
+		"no name":           {team.Manager, func(n *NewMember) { n.Name = " " }, problem.Invalid},
+		"long name":         {team.Manager, func(n *NewMember) { n.Name = strings.Repeat("x", 257) }, problem.Invalid},
+		"no account":        {team.Manager, func(n *NewMember) { n.Choice.Account = "" }, problem.Denied},
+		"no model":          {team.Manager, func(n *NewMember) { n.Choice.Model = "" }, problem.Invalid},
+		"no grant":          {team.Manager, func(n *NewMember) { n.Choice.Model = "other" }, problem.Denied},
+		"unknown size":      {team.Manager, func(n *NewMember) { n.Size = "bogus" }, problem.Invalid},
+		"long message":      {team.Manager, func(n *NewMember) { n.Message = strings.Repeat("x", 2<<20+1) }, problem.TooLarge},
+		"file is gone":      {team.Human, func(n *NewMember) { n.Uploads = []id.Attachment{"at-gone"} }, problem.Invalid},
+		"file, no message":  {team.Human, func(n *NewMember) { n.Uploads, n.Message = []id.Attachment{"at-gone"}, "" }, problem.Invalid},
+		"unknown reasoning": {team.Manager, func(n *NewMember) { n.Choice.Reasoning = "bogus" }, problem.Invalid},
+	} {
+		n := good
+		x.edit(&n)
+		if _, err := s.Create(t.Context(), d.as(x.by), "k", n); !errors.Is(err, x.want) {
+			t.Errorf("%s: %v", what, err)
+		}
+		if d.facts() != before {
+			t.Fatal(what, d.facts())
+		}
+	}
+	check(t, d.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE machines SET state='provisioning'`)
+		return err
+	}))
+	_, err := s.Create(t.Context(), d.as(team.Manager), "k", good)
+	want(t, err, problem.Busy)
+}
+
+// A grant that is taken away while the provider checks the choice counts.
+func TestCreateMemberRevokedMeanwhile(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	before := d.facts()
+	d.old.check = func() error { return d.grant(accounts.Grants{d.two: {"both": {}}}) }
+	n := NewMember{Name: "a", Choice: accounts.Choice{Account: d.one, Model: "both"}}
+	_, err := s.Create(t.Context(), d.as(team.Manager), "k", n)
+	want(t, err, problem.Denied)
+	if d.facts() != before {
+		t.Fatal(d.facts())
+	}
+	n.Choice.Account = d.two
+	_, err = s.Create(t.Context(), d.as(team.Manager), "k", n)
+	check(t, err)
+}
+
+func TestUpdateMember(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	level := func(r provider.Reasoning) func(accounts.Choice) accounts.Choice {
+		return func(c accounts.Choice) accounts.Choice { c.Reasoning, c.Persistent = r, false; return c }
+	}
+	edit := func(target error, e Edit) accounts.Choice {
+		t.Helper()
+		_, c, err := s.Update(t.Context(), d.as(team.Member), e)
+		want(t, err, target)
+		if err != nil {
+			return accounts.Choice{}
+		}
+		if _, saved := d.profile(d.member.Member); saved != c {
+			t.Fatal("got", c, "but saved", saved)
+		}
+		return c
+	}
+	start := d.models()
+	edit(problem.Invalid, Edit{Name: "Rejected", Account: d.two})
+	edit(problem.Invalid, Edit{Account: d.two, Reasoning: level("low")})
+	edit(problem.Denied, Edit{Name: "Rejected", Model: "other"})
+	edit(problem.Invalid, Edit{Name: strings.Repeat("x", 257), Model: "both"})
+	d.new.check = func() error { return errors.New("private text of the provider") }
+	edit(problem.Unavailable, Edit{Name: "Rejected", Account: d.two, Model: "both"})
+	d.new.check = func() error { return nil }
+	if p, _ := d.profile(d.member.Member); p.Name != "Ada" || d.models() != start {
+		t.Fatal("changed only a part", p, d.models())
+	}
+	if c := edit(nil, Edit{Reasoning: level("low")}); c.Reasoning != "low" || c.Model != scripted.Model {
+		t.Fatal(c)
+	}
+	if c := edit(nil, Edit{Account: d.one, Model: scripted.Model}); c.Reasoning != "low" {
+		t.Fatal("the same model lost its reasoning", c)
+	}
+	if c := edit(nil, Edit{Model: "old"}); c.Reasoning != "high" {
+		t.Fatal("another model did not prefer high", c)
+	}
+	if c := edit(nil, Edit{Model: "both", Reasoning: level("low")}); c.Reasoning != "low" {
+		t.Fatal(c)
+	}
+	if got := d.models(); got != "one both both old" {
+		t.Fatal("the subagents changed with the model", got)
+	}
+	// Another account is for the family. What it cannot do becomes the member's choice.
+	check(t, d.control(s.Pause, d.member.Agent))
+	if c := edit(nil, Edit{Name: " After ", Account: d.two, Model: scripted.Model}); c.Account != d.two || c.Reasoning != "high" {
+		t.Fatal(c)
+	}
+	if p, _ := d.profile(d.member.Member); p.Name != "After" || d.models() != "two scripted both scripted" {
+		t.Fatal(p, d.models())
+	}
+	if got := d.states(d.member); got[0] != "paused" {
+		t.Fatal("another account resumed it", got)
+	}
+}
+
+// Two changes at the same time: the later one starts again with what the first has
+// left, and neither is lost.
+func TestUpdateMemberMeanwhile(t *testing.T) {
+	d := newDesk(t)
+	s := d.members()
+	other := true
+	d.new.check = func() error {
+		if other {
+			other = false
+			_, _, err := s.Update(t.Context(), d.as(team.Member), Edit{Name: "First", Model: "old"})
+			return err
+		}
+		return nil
+	}
+	m, _, err := s.Update(t.Context(), d.as(team.Member), Edit{Account: d.two, Model: "both"})
+	check(t, err)
+	if m.Name != "First" || d.models() != "two both both both" {
+		t.Fatal(m, d.models())
+	}
+	// It gives up if there is always something new.
+	d.new.check = func() error {
+		return d.write(func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE agents SET revision=revision+1 WHERE id=?`, d.member.Agent)
+			return err
+		})
+	}
+	_, _, err = s.Update(t.Context(), d.as(team.Member), Edit{Name: "Lost", Model: scripted.Model})
+	want(t, err, team.ErrChanged)
+	if p, _ := d.profile(d.member.Member); p.Name != "First" {
+		t.Fatal(p)
+	}
+}

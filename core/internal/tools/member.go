@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/acentricai/projects/core/internal/accounts"
-	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
@@ -20,7 +19,6 @@ import (
 type Members struct {
 	Callers
 	Work workflows.Members
-	Log  *events.Log
 }
 
 // RegisterMembers adds the member commands. Everybody else does not see them.
@@ -58,9 +56,16 @@ func RegisterMembers(r *Registry, m Members) error {
 			false, m.list),
 		add("get", "ID", "Inspect a member's assignment, Machine, subagents and current activity.",
 			"Includes waits and failures when present.", false, m.get),
-		add("pause", "ID", "Pause the primary agent. Subagents and dispatched commands continue.", "", false, m.pause),
+		add("update", "ID [--name NAME] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
+			"Changing accounts requires --model. Subagents keep compatible settings or inherit the member's new selection. A new model prefers high when available. Use --reasoning persistent where supported. Active turns finish on their original selection. Resume separately after a pause or a limit.",
+			false, m.update),
+		add("pause", "ID", "Pause the primary agent. Subagents and dispatched commands continue.", "", false, m.control("paused", true, m.Work.Pause)),
 		add("resume", "ID", "Resume pending work in the primary agent.",
-			"Retries a provider wait immediately. If there is no pending work the agent stays idle. A direct message also clears a pause.", false, m.resume),
+			"Retries a provider wait immediately. If there is no pending work the agent stays idle. A direct message also clears a pause.", false, m.control("paused", false, m.Work.Resume)),
+		add("archive", "ID", "Interrupt the member and its subagents and suspend automations. Keep the Machine and dispatched commands.",
+			"", false, m.control("archived", true, m.Work.Archive)),
+		add("unarchive", "ID", "Reopen the member and its automations. Preserve individual pauses and provider waits.",
+			"", false, m.control("archived", false, m.Work.Reopen)),
 		add("setup logs", "ID", "Read the member's latest setup command output.", "", false, m.setupLogs),
 		add("setup retry", "ID [--latest]", "Retry failed provisioning on the same Machine.",
 			"Reuse the saved setup script. After a script failure, use --latest to retry with the current project machine-setup script.", false, m.setupRetry),
@@ -136,38 +141,59 @@ func parseCreate(call Call) (n workflows.NewMember, key string, err error) {
 	return n, key, nil
 }
 
-type pauseReceipt struct {
-	ID     id.Member `json:"id"`
-	Paused bool      `json:"paused"`
-}
-
-func (m Members) pause(ctx context.Context, who workflows.Who, call Call) (any, error) {
-	return m.control(ctx, who, call, true)
-}
-
-func (m Members) resume(ctx context.Context, who workflows.Who, call Call) (any, error) {
-	return m.control(ctx, who, call, false)
-}
-
-func (m Members) control(ctx context.Context, who workflows.Who, call Call, pause bool) (any, error) {
+func (m Members) update(ctx context.Context, who workflows.Who, call Call) (any, error) {
 	name, rest, err := target(call.Args)
-	if err != nil || len(rest) > 0 {
+	if err != nil {
+		return nil, err
+	}
+	var e workflows.Edit
+	f := newFlags()
+	f.StringVar(&e.Name, "name", "", "")
+	account := f.String("account", "", "")
+	f.StringVar(&e.Model, "model", "", "")
+	level := f.String("reasoning", "", "")
+	if err := f.read(rest); err != nil || len(f.set) == 0 {
 		return nil, errUsage
 	}
-	var member team.Subject
-	err = m.DB.Write(ctx, func(tx *store.Tx) (err error) {
-		if member, err = find(tx, who, name); err != nil {
-			return err
+	e.Account = id.Account(*account)
+	if f.set["reasoning"] {
+		e.Reasoning = func(c accounts.Choice) accounts.Choice { return withReasoning(c, *level) }
+	}
+	member, choice, err := m.Work.Update(ctx, func(tx *store.Tx) (team.Subject, error) { return find(tx, who, name) }, e)
+	if err != nil {
+		return nil, err
+	}
+	out := struct {
+		ID   id.Member `json:"id"`
+		Name string    `json:"name,omitempty"`
+		*assignment
+	}{ID: member.Member}
+	if f.set["name"] {
+		out.Name = member.Name
+	}
+	if f.set["account"] || f.set["model"] || f.set["reasoning"] {
+		out.assignment = new(assigned(choice))
+	}
+	return out, nil
+}
+
+// control returns a command that changes how a member works, and that then says how
+// the field of its receipt is.
+func (m Members) control(field string, value bool, change func(*store.Tx, team.Subject) error) func(context.Context, workflows.Who, Call) (any, error) {
+	return func(ctx context.Context, who workflows.Who, call Call) (any, error) {
+		name, rest, err := target(call.Args)
+		if err != nil || len(rest) > 0 {
+			return nil, errUsage
 		}
-		if member.Archived {
-			return problem.Conflict.Errorf("The member is archived.")
-		}
-		if pause {
-			return m.Work.Loop.Pause(tx, member.Agent)
-		}
-		return m.Work.Loop.Resume(tx, member.Agent)
-	})
-	return pauseReceipt{member.Member, pause}, err
+		err = m.DB.Write(ctx, func(tx *store.Tx) error {
+			member, err := find(tx, who, name)
+			if err != nil {
+				return err
+			}
+			return change(tx, member)
+		})
+		return map[string]any{"id": name, field: value}, err
+	}
 }
 
 // one reads the member that is the only argument.
@@ -215,7 +241,7 @@ func (m Members) setupRetry(ctx context.Context, who workflows.Who, call Call) (
 		if _, err := find(tx, who, name); err != nil {
 			return err
 		}
-		return workflows.Provisioning{Log: m.Log, Machines: m.Machines, Loop: m.Work.Loop}.RetrySetup(tx, member, seen, *latest)
+		return workflows.Provisioning{Log: m.Work.Log, Machines: m.Machines, Loop: m.Work.Loop}.RetrySetup(tx, member, seen, *latest)
 	})
 	if err != nil {
 		return nil, err

@@ -184,3 +184,89 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 	}
 	return member, s.Machines.Provision(tx, machine)
 }
+
+// Edit is what changes about a member. The zero value of a field keeps what there is.
+type Edit struct {
+	Name    string
+	Account id.Account // Another account needs a model too.
+	Model   string
+	// Reasoning changes the reasoning of a choice. Without it, another model gets
+	// what Core prefers for it.
+	Reasoning func(accounts.Choice) accounts.Choice
+}
+
+// Update changes a member, all of it or nothing. A new account is for its subagents
+// too, see Choose. A running turn keeps its choice, and nothing resumes.
+func (s Members) Update(ctx context.Context, find Who, e Edit) (member team.Subject, choice accounts.Choice, err error) {
+	for range 3 { // The choices can change while the new one is checked.
+		var plan move
+		var grants accounts.Grants
+		err = s.DB.Read(ctx, func(tx *store.Tx) error {
+			if member, err = find(tx); err != nil {
+				return err
+			}
+			plan.before, grants, err = team.Selections(tx, member.Member)
+			return err
+		})
+		if err != nil {
+			return member, choice, err
+		}
+		choice = plan.before[0].Choice
+		if e.Account != "" || e.Model != "" || e.Reasoning != nil {
+			if choice, err = s.edited(ctx, choice, e, grants); err != nil {
+				return member, choice, err
+			}
+			if plan.next, err = Choose(ctx, s.Accounts, plan.before, grants, choice); err != nil {
+				return member, choice, err
+			}
+			choice = plan.next[0].Choice
+		}
+		err = s.DB.Write(ctx, func(tx *store.Tx) error {
+			if member, err = find(tx); err != nil {
+				return err
+			}
+			if plan.next != nil {
+				if err := s.Team.SetSelections(tx, member.Member, plan.before, plan.next); err != nil {
+					return err
+				}
+			}
+			if e.Name == "" {
+				return nil
+			}
+			if err := s.Team.Rename(tx, member.Member, e.Name); err != nil {
+				return err
+			}
+			member, err = find(tx)
+			return err
+		})
+		if !errors.Is(err, team.ErrChanged) {
+			return member, choice, err
+		}
+	}
+	return member, choice, err
+}
+
+func (s Members) edited(ctx context.Context, c accounts.Choice, e Edit, g accounts.Grants) (accounts.Choice, error) {
+	moves := e.Account != "" && e.Account != c.Account
+	if moves && e.Model == "" {
+		return c, problem.Invalid.Errorf("another account needs a model too")
+	}
+	other := moves || e.Model != "" && e.Model != c.Model
+	if other {
+		c = accounts.Choice{Account: c.Account, Model: e.Model}
+		if moves {
+			c.Account = e.Account
+		}
+	}
+	if e.Reasoning != nil {
+		return e.Reasoning(c), nil
+	}
+	if !other {
+		return c, nil
+	}
+	c, err := s.Accounts.InitialChoice(ctx, c.Account, c.Model, g)
+	if err != nil {
+		err = unchecked(ctx, err)
+	}
+	return c, err
+}

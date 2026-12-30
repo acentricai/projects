@@ -1,0 +1,197 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/workflows"
+)
+
+func Members(work workflows.Members) Handlers {
+	db, v := work.DB, views{work.Loop, work.Machines}
+	control := func(change func(*store.Tx, team.Subject) error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			var m api.Member
+			err := db.Write(r.Context(), func(tx *store.Tx) error {
+				who, err := ownerMember(tx, r)
+				if err != nil {
+					return err
+				}
+				if err = change(tx, who); err != nil {
+					return err
+				}
+				m, err = v.member(tx, who)
+				return err
+			})
+			reply(w, r, m, err)
+		}
+	}
+	const path = "/v1/projects/{project}/members"
+	return Handlers{
+		"POST " + memberPath + "/pause":  control(work.Pause),
+		"POST " + memberPath + "/resume": control(work.Resume),
+		"GET " + path: func(w http.ResponseWriter, r *http.Request) {
+			var out []api.Member
+			var head int64
+			err := db.Read(r.Context(), func(tx *store.Tx) error {
+				owner, err := team.Resolve(tx, team.Owner(id.Project(r.PathValue("project"))))
+				if err != nil {
+					return err
+				}
+				list, err := team.Members(tx, owner.Project)
+				if err != nil {
+					return err
+				}
+				slices.Reverse(list[1:]) // The Manager stays first.
+				var all []team.Subject
+				for _, m := range list {
+					all = append(all, m.Subject)
+				}
+				if out, err = v.members(tx, all); err != nil {
+					return err
+				}
+				head, err = work.Log.Head(tx)
+				return err
+			})
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			replyAt(w, r, head, out)
+		},
+		"POST " + path: func(w http.ResponseWriter, r *http.Request) {
+			var in api.CreateMember
+			if err := decodeUpTo(w, r, &in, 4<<20); err != nil {
+				fail(w, r, err)
+				return
+			}
+			if strings.TrimSpace(in.Content) == "" {
+				fail(w, r, problem.Invalid.Errorf("a new member needs a message"))
+				return
+			}
+			owner := func(tx *store.Tx) (team.Subject, error) {
+				return team.Resolve(tx, team.Owner(id.Project(r.PathValue("project"))))
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), sendLimit)
+			defer cancel()
+			who, err := work.Create(ctx, owner, r.Header.Get(api.KeyHeader), workflows.NewMember{
+				Name: title(in.Content), Choice: choiceOf(in.Choice), Message: in.Content, Uploads: in.Attachments})
+			var m api.Member
+			if err == nil {
+				err = db.Read(r.Context(), func(tx *store.Tx) (err error) { m, err = v.member(tx, who); return err })
+			}
+			reply(w, r, m, err)
+		},
+	}
+}
+
+// title makes a name out of the beginning of a message.
+func title(content string) string {
+	runes := []rune(strings.Join(strings.Fields(content), " "))
+	if len(runes) > 60 {
+		return string(runes[:59]) + "…"
+	}
+	return string(runes)
+}
+
+// views builds what the owner sees of members.
+type views struct {
+	loop     *loop.Service
+	machines *machines.Service
+}
+
+func (v views) member(tx *store.Tx, who team.Subject) (api.Member, error) {
+	list, err := v.members(tx, []team.Subject{who})
+	if err != nil {
+		return api.Member{}, err
+	}
+	return list[0], nil
+}
+
+func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
+	var agents []id.Agent
+	for _, who := range all {
+		agents = append(agents, who.Agent)
+	}
+	states, err := v.loop.Status(tx, agents)
+	if err != nil {
+		return nil, err
+	}
+	var out []api.Member
+	for _, who := range all {
+		saved, _, _, err := team.Assignment(tx, who.Agent)
+		if err != nil {
+			return nil, err
+		}
+		st := states[who.Agent]
+		m := api.Member{ID: who.Member, Role: api.MemberRole(who.Role), Name: who.Name, Archived: who.Archived, Choice: api.Choice{Account: saved.Account, Model: saved.Model, Reasoning: string(saved.Reasoning), Persistent: saved.Persistent}}
+		if why := stopped(st); why != "" {
+			m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == ""}
+		}
+		m.Busy = !m.Archived && m.Stop == nil && (st.Run != "" || st.Inputs > 0)
+		if m.Machine, err = v.machine(tx, who.Machine); err != nil {
+			return nil, err
+		}
+		if m.Unread, err = messages.Unread(tx, who.Member); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, nil
+}
+
+// machine says how the Machine of a member is. One that is being removed is gone for
+// the owner already.
+func (v views) machine(tx *store.Tx, m id.Machine) (api.MemberMachine, error) {
+	h, err := v.machines.Health(tx, m)
+	if errors.Is(err, problem.NotFound) {
+		return api.MemberMachine{State: api.MachineOffline, Reason: "The Machine does not exist any more."}, nil
+	}
+	if err != nil {
+		return api.MemberMachine{}, err
+	}
+	out := api.MemberMachine{State: api.MachineState(h.State), Reason: h.Reason, Restartable: h.Restartable}
+	if _, err := v.machines.Ready(tx, m); errors.Is(err, problem.Unavailable) && out.State == api.MachineStarting {
+		out.Reason = "The Machine could not be set up."
+	}
+	return out, nil
+}
+
+func stopped(st loop.Status) api.StopReason {
+	switch {
+	case st.Activity == loop.Paused:
+		return api.StopPaused
+	case st.Waiting == loop.Recovery || st.Problem == loop.ReconciliationRequired:
+		return api.StopChecking
+	case st.Waiting == loop.Failure:
+		return api.StopRetrying
+	case st.Problem == loop.LimitReached:
+		return api.StopLimit
+	case st.Problem == loop.AuthenticationRequired:
+		return api.StopSignIn
+	case st.Problem == loop.SelectionDenied:
+		return api.StopDenied
+	case st.Problem == loop.ModelUnavailable:
+		return api.StopModel
+	case st.Problem == loop.ImagesUnavailable:
+		return api.StopImages
+	case st.Problem == loop.HandoffUnsupported:
+		return api.StopArchive
+	case st.Problem == loop.ProviderUnavailable:
+		return api.StopProvider
+	case st.Problem != "":
+		return api.StopFailed
+	}
+	return ""
+}

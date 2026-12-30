@@ -157,7 +157,7 @@ func label(s team.Subject) string {
 }
 
 func (m Members) lastActive(tx *store.Tx, p team.Profile) (time.Time, error) {
-	page, err := m.Log.Page(tx, events.Scope{Project: p.Project}, events.Filter{Member: p.Member, Recent: true, Limit: 1})
+	page, err := m.Work.Log.Page(tx, events.Scope{Project: p.Project}, events.Filter{Member: p.Member, Recent: true, Limit: 1})
 	if err != nil || len(page.Events) == 0 {
 		return p.Created, err
 	}
