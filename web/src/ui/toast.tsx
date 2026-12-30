@@ -19,7 +19,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     id: number;
     open: boolean;
   }>();
-  const close = () => set((last) => last && { ...last, open: false });
+  // The time of a message can be up after the next one is set. Then it may not close that one.
+  const close = (id?: number) =>
+    set((last) => (last && (id === undefined || last.id === id) ? { ...last, open: false } : last));
   return (
     <N.Provider duration={3400}>
       <Notice.Provider
@@ -35,7 +37,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         <N.Root
           key={notice.id}
           open={notice.open}
-          onOpenChange={(open) => !open && close()}
+          onOpenChange={(open) => !open && close(notice.id)}
           className="ade-toast flex"
         >
           {notice.error ? (
