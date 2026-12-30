@@ -12,6 +12,7 @@ import (
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/workflows"
 )
 
 func accountView(s *accounts.Service, a accounts.Account) api.Account {
@@ -106,6 +107,9 @@ func Accounts(db *store.DB, s *accounts.Service) Handlers {
 				return
 			}
 			replyAt(w, r, head, out)
+		},
+		"DELETE /v1/accounts/{account}": func(w http.ResponseWriter, r *http.Request) {
+			reply(w, r, nil, workflows.RemoveAccount(r.Context(), s, id.Account(r.PathValue("account"))))
 		},
 		"GET /v1/accounts/{account}": func(w http.ResponseWriter, r *http.Request) {
 			a, err := s.Inspect(r.Context(), id.Account(r.PathValue("account")))
