@@ -26,7 +26,11 @@ func Sandbox(tx *store.Tx, p id.Project) (size, setup string, err error) {
 
 // SandboxSize returns the size of the sandboxes that a project creates.
 func SandboxSize(tx *store.Tx, p id.Project) (string, error) {
-	size, _, err := Sandbox(tx, p)
+	var size string
+	err := tx.QueryRow(`SELECT size FROM projects WHERE id=?`, p).Scan(&size)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = problem.NotFound.Errorf("there is no such project")
+	}
 	return size, err
 }
 

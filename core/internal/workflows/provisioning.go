@@ -3,7 +3,6 @@ package workflows
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
@@ -27,18 +26,24 @@ func (s Provisioning) Finished(tx *store.Tx, m id.Machine) error {
 	return s.changed(tx, m, "")
 }
 
-// Failed is called when the Machine of a member could not be prepared. The Manager
-// learns of it if it has created the member. A member that the owner has created
-// tells the owner itself, because its commands fail.
+// Failed commits the outage and the creator's notice with the failed attempt.
+// The owner sees the reason on the Machine, not in the agent's conversation.
 func (s Provisioning) Failed(tx *store.Tx, m id.Machine, reason string) error {
-	if err := s.changed(tx, m, reason); err != nil {
-		return err
-	}
+	return s.changed(tx, m, reason)
+}
+
+func (s Provisioning) changed(tx *store.Tx, m id.Machine, reason string) error {
 	who, err := team.OnMachine(tx, m)
 	if errors.Is(err, problem.NotFound) {
-		return nil
+		return nil // An operator Machine without a member.
 	}
 	if err != nil {
+		return err
+	}
+	if err := s.touch(tx, who); err != nil {
+		return err
+	}
+	if err := s.Log.SetOutage(tx, who.Project, who.Member, reason); err != nil || reason == "" {
 		return err
 	}
 	if by, err := team.Creator(tx, who.Member); err != nil || by != team.Manager {
@@ -48,24 +53,16 @@ func (s Provisioning) Failed(tx *store.Tx, m id.Machine, reason string) error {
 	if err != nil {
 		return err
 	}
+	// The lifecycle worker settles once per attempt. A failed commit also
+	// rolls back this input, so it is safe to generate its ID here.
 	return s.Loop.Enqueue(tx, manager.Agent, loop.Input{
-		Key: fmt.Sprintf("machine:%s:%d", m, time.Now().UnixNano()), Kind: loop.KindSystem, Delivery: team.Notice, At: time.Now().UTC(),
+		Key: string(id.New[id.Input]()), Kind: loop.KindSystem, Delivery: team.Notice,
 		Text: fmt.Sprintf("The Machine of member %s failed during %s. Inspect it with tools member get %s before you retry.", who.Member, reason, who.Member),
 	})
 }
 
-// changed tells everybody who watches the member. A Machine without a member, such
-// as one that the owner has just connected, is nobody's business.
-func (s Provisioning) changed(tx *store.Tx, m id.Machine, reason string) error {
-	who, err := team.OnMachine(tx, m)
-	if errors.Is(err, problem.NotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+func (s Provisioning) touch(tx *store.Tx, who team.Subject) error {
 	return errors.Join(
-		s.Log.SetOutage(tx, who.Project, who.Member, reason),
 		s.Log.Touch(tx, events.Member, string(who.Member)),
 		s.Log.Touch(tx, events.Project, string(who.Project)),
 	)
@@ -84,22 +81,34 @@ func (s Provisioning) Setup(tx *store.Tx, m id.Machine) (string, error) {
 // Prepare decides whether an operator may prepare the Machine again. For a member,
 // its project does that.
 func (s Provisioning) Prepare(tx *store.Tx, m id.Machine) error {
-	who, err := team.OnMachine(tx, m)
-	if errors.Is(err, problem.NotFound) {
-		return nil
+	// OperatorPrepare calls us only for an assigned Machine. Fail closed if
+	// its project and the Manager's binding disagree.
+	p, err := s.Machines.Project(tx, m)
+	if err != nil {
+		return err
 	}
-	if err == nil && who.Role != team.Manager {
-		err = problem.Conflict.Errorf("the Machine belongs to member %s", who.Member)
+	manager, err := team.Primary(tx, p, "")
+	if err != nil {
+		return err
 	}
-	return err
+	if manager.Machine != m {
+		return problem.Conflict.Errorf("only the Manager's Machine can be prepared here")
+	}
+	return s.touch(tx, manager)
 }
 
 // RetrySetup prepares the Machine of a member again after a failure. Attempt is the
 // setup that the caller has seen fail. Latest runs the current script of the project
 // instead of the one that failed.
 func (s Provisioning) RetrySetup(tx *store.Tx, member team.Subject, seen machines.Status, latest bool) error {
+	if seen.ID != member.Machine || seen.Project != member.Project {
+		return problem.Conflict.Errorf("the member's Machine has changed")
+	}
 	if seen.Problem == "" {
 		return problem.Conflict.Errorf("the Machine has not failed")
+	}
+	if err := s.touch(tx, member); err != nil {
+		return err
 	}
 	if seen.State == machines.SettingUp {
 		return s.Machines.RetrySetup(tx, member.Machine, seen.Setup.Attempt, latest)

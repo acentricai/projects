@@ -7,6 +7,7 @@ CREATE TABLE projects (
  timezone TEXT NOT NULL,
  size TEXT NOT NULL DEFAULT 'small', -- Of the sandbox of a new member.
  setup TEXT NOT NULL DEFAULT '',     -- The script that prepares it.
+ settings_revision INTEGER NOT NULL DEFAULT 1, -- Independent of the selection below.
  revision INTEGER NOT NULL DEFAULT 1,
  created INTEGER NOT NULL
 ) STRICT;

@@ -168,9 +168,9 @@ A module gets what it **calls** when it is constructed, and the functions that c
 | `provider` + `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in | Native checkpoint and profile files | – |
 | `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. | `accounts`, `sessions`, `usage` | store, events, provider |
 | `hosts` | Enrolled Hosts, their keys, live sessions, packages, install links | `hosts`, `install_links` | store, events, link |
-| `machines` + `boat` | Reserving, setting up, waking and removing Machines; templates | `machines`, `machine_defaults`, `templates` | store, events, link, hosts |
+| `machines` + `boat` | Reserving, setting up, waking and removing Machines; reservations, Boat credentials, templates | `machines`, `machine_defaults`, `templates` | store, events, link, hosts |
 | `commands` + `bash` | Running a command at most once and delivering its result | `commands` | store, events, link, hosts, machines |
-| `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants, archive | `owner`, `projects`, `members`, `agents`, `grants` | store, events, accounts |
+| `team` | Who exists and what they may do: owner, projects (including future sandbox size and setup), members, subagents, assignments, grants, archive | `owner`, `projects`, `members`, `agents`, `grants` | store, events, accounts |
 | `loop` | An agent's inputs, turns, waits and transcript | `loops`, `inputs`, `turns`, `transcript`, `waits`, `repairs`, `boundaries` | store, events, team, accounts, provider |
 | `messages` | Conversations, attachments, read marks | `messages`, `attachments`, `deliveries`, `reads` | store, events, link, team, loop, machines |
 | `resources` | External tools and who may use them | `resources`, `resource_grants`, `revocations` | store, events, team |
