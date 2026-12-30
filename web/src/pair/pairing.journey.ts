@@ -89,8 +89,9 @@ test("says so when the browser keeps no cookies", async () => {
   await p.route("**/api/pair", async (route) => {
     const response = await route.fetch();
     const { "set-cookie": _, ...headers } = response.headers();
-    await route.fulfill({ response, headers });
+    // The browser already has the cookie from this fetch. The page must not see it.
     await p.context().clearCookies();
+    await route.fulfill({ response, headers });
   });
   await p.goto(fake.origin + "/pair#" + fake.issueKey());
   await button(p, "Connect").click();
@@ -118,11 +119,12 @@ test("waits for Core and then continues", async () => {
   const p = await paired(fake);
   await shown(p);
   // The page itself comes from the cache here, because nothing answers.
-  await p.route("**/api/session", (route) => route.abort());
+  let down = true;
+  await p.route("**/api/session", (route) => (down ? route.abort() : route.fallback()));
   await p.reload();
   await heading(p, "Can’t reach your core");
   await shot(p, "offline");
-  await p.unroute("**/api/session");
+  down = false; // See intercept in browser.ts for why the route stays.
   await shown(p);
 });
 

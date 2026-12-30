@@ -20,16 +20,18 @@ import (
 )
 
 //go:embed schema
-var files embed.FS
+var schema embed.FS
 
-var Schema = store.Schema{Module: "messages", Files: files}
+var Schema = store.Schema{Module: "messages", Files: schema}
 
 type Service struct {
-	log  *events.Log
-	loop *loop.Service
+	log   *events.Log
+	loop  *loop.Service
+	files *files // Nil without Open.
 }
 
-func New(log *events.Log, l *loop.Service) *Service { return &Service{log, l} }
+// New returns a service that cannot keep attachments. See Open.
+func New(log *events.Log, l *loop.Service) *Service { return &Service{log: log, loop: l} }
 
 // Message is one entry of a conversation. From and To are addresses, see
 // team.Subject.
@@ -44,6 +46,8 @@ type Message struct {
 	ReplyTo  int64
 	Excerpt  string
 	At       time.Time
+
+	Attachments []Attachment
 }
 
 // Ref is how agents name the message.
@@ -65,6 +69,12 @@ type Draft struct {
 	// Key makes a retry safe: the same key with the same request returns the first
 	// message. Clients choose their own. For a tool call, use Key.
 	Key string
+	// Attachments are as the request names them, so that a retry can be recognized
+	// without their contents. Files has the same ones, prepared by Uploads.
+	Attachments []string
+	Files       Files
+	// Also names what else the request does. A retry must do the same.
+	Also string
 }
 
 // Key is the request key of a message that a tool call sends.
@@ -74,6 +84,30 @@ const (
 	maxContent = 2 << 20
 	maxExcerpt = 160
 )
+
+// digest identifies the request, for retries.
+func (d Draft) digest() ([]byte, error) {
+	request, err := json.Marshal([]any{d.To, d.Content, d.ReplyTo, d.Attachments, d.Also})
+	sum := sha256.Sum256(request)
+	return sum[:], err
+}
+
+// Replay returns the message that an earlier request with this key stored. A
+// different request under the same key is a conflict. Files are not needed.
+func Replay(tx *store.Tx, d Draft) (Message, bool, error) {
+	want, err := d.digest()
+	if err != nil {
+		return Message{}, false, err
+	}
+	m, have, err := sent(tx, d.From, d.Key)
+	if err != nil || have == nil {
+		return Message{}, false, err
+	}
+	if string(have) != string(want) {
+		return Message{}, false, problem.Conflict.Errorf("this request key was already used for a different message")
+	}
+	return m, true, nil
+}
 
 // Append stores a message and queues it for its recipient. Everything it changes
 // is part of tx, so a message without its input cannot exist.
@@ -86,17 +120,20 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 	case len(d.Content) > maxContent:
 		return Message{}, problem.TooLarge.Errorf("a message can have up to 2 MiB of text")
 	}
-	request, err := json.Marshal([]string{d.To, d.Content, d.ReplyTo})
+	// Before anything else, because names, replies and archives may have changed
+	// since, and its uploads are used up.
+	if m, ok, err := Replay(tx, d); ok || err != nil {
+		return m, err
+	}
+	if d.Files.err != nil {
+		return Message{}, d.Files.err
+	}
+	if (len(d.Attachments) == 0) != (len(d.Files.list) == 0) {
+		return Message{}, errors.New("the attachments of a message were not prepared")
+	}
+	digest, err := d.digest()
 	if err != nil {
 		return Message{}, err
-	}
-	digest := sha256.Sum256(request)
-	// Before anything else, because names, replies and archives may have changed since.
-	if m, have, err := sent(tx, d.From, d.Key); err != nil || have != nil {
-		if err == nil && string(have) != string(digest[:]) {
-			err = problem.Conflict.Errorf("this request key was already used for a different message")
-		}
-		return m, err
 	}
 	to, err := team.Route(tx, d.From, d.To)
 	if err != nil {
@@ -116,12 +153,17 @@ func (s *Service) Append(tx *store.Tx, d Draft) (Message, error) {
 	}
 	err = tx.QueryRow(`INSERT INTO messages(id, project, member, sender, recipient, delivery, content, reply_to, excerpt, at, key, digest)
  VALUES(?, ?, ?, ?, ?, ?, ?, nullif(?, 0), ?, ?, ?, ?) RETURNING number`,
-		m.ID, m.Project, m.Member, m.From, m.To, m.Delivery, m.Content, m.ReplyTo, m.Excerpt, m.At.UnixMilli(), d.Key, digest[:]).Scan(&m.Number)
+		m.ID, m.Project, m.Member, m.From, m.To, m.Delivery, m.Content, m.ReplyTo, m.Excerpt, m.At.UnixMilli(), d.Key, digest).Scan(&m.Number)
 	if err != nil {
 		return Message{}, err
 	}
+	if err := claim(tx, &m, d.Files.list); err != nil {
+		return Message{}, err
+	}
 	if to.Delivery != team.ToHuman {
-		if err := s.loop.Enqueue(tx, to.Agent, input(m, d.From, to.Subject, quoted)); err != nil {
+		in := input(m, d.From, to.Subject, quoted)
+		in.Images = d.Files.images
+		if err := s.loop.Enqueue(tx, to.Agent, in); err != nil {
 			return Message{}, err
 		}
 	}
@@ -190,7 +232,9 @@ func sent(tx *store.Tx, from team.Subject, key string) (Message, []byte, error) 
 	if errors.Is(err, sql.ErrNoRows) {
 		return Message{}, nil, nil
 	}
-	return m, digest, err
+	list := []Message{m}
+	err = errors.Join(err, attachments(tx, list))
+	return list[0], digest, err
 }
 
 // Sent looks for the message that an earlier request with this key stored. After
@@ -214,23 +258,4 @@ func between(tx *store.Tx, m Message, reply string) (Message, error) {
 		return Message{}, none
 	}
 	return old, err
-}
-
-// WithHuman returns up to limit messages between people and a member after a
-// number, oldest first.
-func WithHuman(tx *store.Tx, member id.Member, after int64, limit int) ([]Message, error) {
-	rows, err := tx.Query(columns+`WHERE member=? AND number>? AND (sender='human' OR recipient='human') ORDER BY number LIMIT ?`, member, after, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Message
-	for rows.Next() {
-		m, _, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, m)
-	}
-	return out, rows.Err()
 }
