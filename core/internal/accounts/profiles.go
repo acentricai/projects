@@ -126,7 +126,7 @@ func (s *Service) home(k id.Account) string { return filepath.Join(s.dir, string
 
 func (s *Service) beginCreation(ctx context.Context, kind, name string) (Account, error) {
 	k := id.New[id.Account]()
-	a := Account{ID: k, Revision: 1, Provider: kind, Name: name, Home: s.home(k), Created: time.Now().UTC()}
+	a := Account{ID: k, Revision: 1, Provider: kind, Name: name, Home: s.home(k), Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
 	if !private(s.dir) {
 		return Account{}, errProfile
 	}
@@ -145,27 +145,35 @@ func (s *Service) beginCreation(ctx context.Context, kind, name string) (Account
 }
 
 func (s *Service) finishCreation(ctx context.Context, k id.Account, keep bool, v Observation) error {
-	err := s.db.Write(ctx, func(tx *store.Tx) error {
-		state := "ready"
-		if !keep {
-			state = "removed"
-		}
-		r, err := tx.Exec(`UPDATE accounts SET lifecycle=? WHERE id=? AND lifecycle='creating'`, state, k)
-		if err != nil {
-			return err
-		}
-		if n, err := r.RowsAffected(); err != nil || n != 1 {
-			return ErrMissing
-		}
-		if keep {
-			return s.publish(tx, k, v)
-		}
-		return nil
-	})
-	if err != nil || keep {
+	if !keep {
+		return s.abandon(ctx, k)
+	}
+	return s.db.Write(ctx, func(tx *store.Tx) error { return s.promote(tx, k, v) })
+}
+
+func (s *Service) promote(tx *store.Tx, k id.Account, v Observation) error {
+	if err := finish(tx, k, "ready"); err != nil {
+		return err
+	}
+	return s.publish(tx, k, v)
+}
+
+func (s *Service) abandon(ctx context.Context, k id.Account) error {
+	if err := s.db.Write(ctx, func(tx *store.Tx) error { return finish(tx, k, "removed") }); err != nil {
 		return err
 	}
 	return s.erase(ctx, k)
+}
+
+func finish(tx *store.Tx, k id.Account, state string) error {
+	r, err := tx.Exec(`UPDATE accounts SET lifecycle=? WHERE id=? AND lifecycle='creating'`, state, k)
+	if err != nil {
+		return err
+	}
+	if n, err := r.RowsAffected(); err != nil || n != 1 {
+		return ErrMissing
+	}
+	return nil
 }
 
 func (s *Service) erase(ctx context.Context, k id.Account) error {
