@@ -1,9 +1,12 @@
 package loop
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"strings"
 	"sync"
@@ -359,4 +362,37 @@ func (w *world) crash(release func()) {
 	receive(w.t, killed)
 	w.open()
 	w.start()
+}
+
+func TestReturnAfterImages(t *testing.T) {
+	w := newWorld(t, nil)
+	filed(w)
+	a := w.member()
+	w.start()
+	var buf bytes.Buffer
+	check(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))))
+	ask := func(key string) *scripted.Turn {
+		in := message(key, team.Direct)
+		in.Images = []Image{{MIMEType: "image/png", Data: buf.Bytes()}}
+		w.write(func(tx *store.Tx) error { return w.loop.Enqueue(tx, a.Agent, in) })
+		return receive(t, w.turns)
+	}
+	x := ask("one")
+	w.finish(a, x, "first")
+	w.move(a, w.second)
+	y := ask("two")
+	w.finish(a, y, "second")
+	h, _, err := w.loop.history(t.Context(), a.Agent, x.Config.ID)
+	check(t, err)
+	if h.Turns[0].Events[0].Item.(provider.UserMessage).ImageDigest == "" || h.Turns[1].Events[0].Item.(provider.UserMessage).ImageDigest != "" {
+		t.Fatal("wrong image digests in return history")
+	}
+	w.move(a, w.account)
+	z := w.ask(a, "three")
+	if z.Config.ID != x.Config.ID || z.Request.Handoff == nil {
+		t.Fatal("return discarded the original session")
+	}
+	contains(t, "missed turn", z.Request.Handoff.Preview(), true, "input two", "image omitted")
+	contains(t, "native turn", z.Request.Handoff.Preview(), false, "input one")
+	w.finish(a, z, "third")
 }
