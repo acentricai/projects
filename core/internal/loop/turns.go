@@ -80,7 +80,7 @@ func (s *Service) begin(tx *store.Tx, a admission, t turn, b batch) error {
 func ready(tx *store.Tx, a id.Agent) error {
 	var unsettled, stopped bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM turns WHERE agent=?1 AND state IN ('active', 'uncertain')),
- EXISTS(SELECT 1 FROM loops WHERE agent=?1 AND (paused OR problem<>'')) OR EXISTS(SELECT 1 FROM waits WHERE agent=?1 AND (due<0 OR due>?2))`,
+ EXISTS(SELECT 1 FROM loops WHERE agent=?1 AND (paused OR problem<>'')) OR EXISTS(SELECT 1 FROM waits WHERE agent=?1 AND (due>?2 OR reason='limit' AND due<>0))`,
 		a, time.Now().UnixNano()).Scan(&unsettled, &stopped)
 	switch {
 	case err != nil:
@@ -267,6 +267,7 @@ func (s *Service) commit(tx *store.Tx, t turn, c provider.RunCheckpoint) error {
 			return err
 		}
 	}
+	s.end(tx, t)
 	return s.work(tx, t.Subject, false)
 }
 
@@ -404,5 +405,16 @@ func (s *Service) rollback(tx *store.Tx, t turn, found map[string]Evidence) erro
 	if err := accounts.DiscardUsage(tx, t.operation()); err != nil {
 		return err
 	}
+	s.end(tx, t)
 	return s.touch(tx, t.Member)
+}
+
+func (s *Service) end(tx *store.Tx, t turn) {
+	tx.AfterCommit(func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if slot := s.slots[t.Agent]; slot != nil {
+			s.ended[t.Agent] = ended{t.run, slot.phase, slot.since}
+		}
+	})
 }

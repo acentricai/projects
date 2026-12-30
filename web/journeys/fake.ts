@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { extname, join } from "node:path";
-import type { ErrorCode, ObjectKind } from "../src/api/generated.ts";
+import type { ErrorCode, ObjectKind, Setup } from "../src/api/generated.ts";
 import type { Device } from "../src/api/session.ts";
 import type { Owner } from "../src/data/owner.ts";
 import type { Project } from "../src/data/projects.ts";
@@ -45,6 +45,9 @@ export class Failure extends Error {
   }
 }
 
+/** What a handler throws to lose the reply. What it did before stays. */
+export class LostReply extends Error {}
+
 export const fakeProject = (id: string, name: string, look = 0): Project => ({
   id,
   name,
@@ -76,6 +79,8 @@ export async function startFake(port = 0) {
     origin: "",
     projects: [] as Project[],
     owner: { name: "Test User", avatar: { gradient: 2 }, revision: 1 } as Owner,
+    /** A finished installation, whose first project may be gone by now. */
+    setup: { accounts: true, boat: true, github: true, owner: true, first_project: "pr-first" } as Setup,
     /** What a piece needs: "GET /v1/things/{thing}" and what it answers. Raw goes out as it is. */
     routes: new Map<string, Handler>(),
     /** Matches the origins of previews, such as "https://*.preview.example.test". Empty if Gateway has none. */
@@ -184,6 +189,8 @@ export async function startFake(port = 0) {
         return { status: 200, body: fake.projects };
       case "GET /v1/owner":
         return { status: 200, body: fake.owner };
+      case "GET /v1/setup":
+        return { status: 200, body: fake.setup };
     }
     for (const [pattern, handler] of fake.routes) {
       const match = new RegExp("^" + pattern.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)") + "$").exec(route);
@@ -193,6 +200,7 @@ export async function startFake(port = 0) {
         const result = await handler({ params, query: url.searchParams, body, key: request.headers["idempotency-key"] as string });
         return result instanceof Raw ? result.answer : { status: result === undefined ? 204 : 200, body: result };
       } catch (error) {
+        if (error instanceof LostReply) return void request.socket.destroy();
         if (!(error instanceof Failure)) throw error;
         const { code, message, current } = error;
         return { status: statuses[code] ?? 500, body: { code, message, current } };
@@ -234,6 +242,7 @@ export type Fake = Awaited<ReturnType<typeof startFake>>;
 
 if (import.meta.main) {
   const fake = await startFake(8788);
+  (await import("./accounts.ts")).withAccounts(fake);
   fake.projects = [
     fakeProject("pr-one", "Default"),
     fakeProject("pr-two", "Second", 1),

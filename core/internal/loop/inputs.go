@@ -41,10 +41,13 @@ type Input struct {
 	Bash *Bash `json:"bash,omitempty"`
 
 	Attachments []string             `json:"attachments,omitempty"` // Paths on the Machine of the agent, also of the images.
-	Images      []provider.Image     `json:"-"`
+	Images      []Image              `json:"-"`
 	Digest      provider.ImageDigest `json:"digest,omitempty"` // Set by Enqueue.
 	At          time.Time            `json:"-"`                // Zero means now.
 }
+
+// Image is an image that the model sees. Modules that may not use provider name it so.
+type Image = provider.Image
 
 // Reply quotes the message that a message answers.
 type Reply struct {
@@ -104,7 +107,7 @@ func validText(s string) bool { return utf8.ValidString(s) && !strings.ContainsR
 // a different one under the same key is refused.
 //
 // A direct input continues a paused or stopped agent. It does not cut short the
-// delay after a failure. A notice only waits.
+// delay after a failure, and is not sent into a limit. A notice only waits.
 func (s *Service) Enqueue(tx *store.Tx, to id.Agent, in Input) error {
 	if err := in.validate(); err != nil {
 		return err

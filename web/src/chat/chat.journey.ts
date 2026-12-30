@@ -134,6 +134,38 @@ test("keeps a draft for each conversation, and creates a member with the first m
   assert.equal(await field(p).inputValue(), "");
 });
 
+test("forgets the drafts of a project that is deleted, also from elsewhere", async () => {
+  const { fake } = await two();
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").waitFor();
+  await field(p).fill("Draft in the first");
+  await switchTo(p, "Default", "Second");
+  await p.getByText("Start your work in Second").waitFor();
+  await field(p).fill("Draft in the second");
+  const [first] = fake.projects.splice(0, 1);
+  fake.changed("project", first!.id);
+  await button(p, "Project, Second").click();
+  await p.getByRole("menuitemradio", { name: "Default" }).waitFor({ state: "detached" });
+  await p.keyboard.press("Escape");
+  assert.equal(await field(p).inputValue(), "Draft in the second");
+  // An ID never comes back. Here it does, to show that nothing is left.
+  fake.projects.push(first!);
+  fake.changed("project", first!.id);
+  await switchTo(p, "Second", "Default");
+  await p.getByText("Start your work in Default").waitFor();
+  assert.equal(await field(p).inputValue(), "");
+});
+
+test("shows plain text when the part for Markdown does not load", async () => {
+  const { fake, chat } = await two();
+  chat.reply(chat.manager(), "**Done**");
+  const p = await paired(fake, { path: "/settings" });
+  await p.route("**/assets/Markdown-*.js", (route) => route.fulfill({ status: 404 }));
+  await button(p, "Back to dashboard").click();
+  await said(p, "Manager").getByText("**Done**").waitFor();
+  await field(p).fill("Still works");
+});
+
 test("does not pull the person back when a slow upload ends", async () => {
   const { fake } = await two();
   const p = await paired(fake, { path: "/projects/pr-one/members/new" });

@@ -7,12 +7,14 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	rm "github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/linktest"
 )
 
 type controlledPower struct {
@@ -175,4 +177,48 @@ func TestRestorePowerBeforeReconciliation(t *testing.T) {
 	check(t, db.Write(ctx, release))
 	p.expect(t, false)
 	p.finish <- nil
+}
+
+type sleepingRegistry struct{ registry }
+
+func (r sleepingRegistry) Ready(id.Host) (int64, bool) { return 1, r.m.Info().Online }
+func (r sleepingRegistry) Status(id.Host) (hosts.Status, error) {
+	if !r.m.Info().Online {
+		return hosts.Status{Problem: "host_timeout"}, nil
+	}
+	return hosts.Status{Ready: true, Online: true}, nil
+}
+
+func TestWakeAfterHostTimeout(t *testing.T) {
+	db := storetest.Open(t, events.Schema, Schema)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	host := &linktest.Machine{}
+	host.SetOnline(false)
+	p := &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)}
+	s := New(db, events.New(), sleepingRegistry{registry{host}})
+	s.boat = p
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
+		return err
+	}))
+	check(t, s.Start(ctx, Handlers{}))
+	defer s.Close()
+	done := make(chan error, 1)
+	go func() {
+		l, err := s.Acquire(ctx, "m")
+		if err == nil {
+			l.Release()
+		}
+		done <- err
+	}()
+	p.expect(t, true)
+	// The first acquire can wake Boat, but must not admit another launch
+	// while the Host is still unresponsive and power is already held.
+	if _, err := s.Acquire(ctx, "m"); !errors.Is(err, problem.Unavailable) {
+		t.Fatal(err)
+	}
+	p.finish <- nil
+	host.SetOnline(true)
+	check(t, <-done)
 }

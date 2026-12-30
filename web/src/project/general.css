@@ -1,0 +1,163 @@
+.project-id {
+  width: 300px;
+  min-width: 0;
+  padding: 0 10px;
+  font-size: 14px;
+  background: var(--app);
+  justify-content: space-between;
+  min-height: var(--input);
+  border: var(--stroke);
+  border-radius: var(--radius-control);
+  color: var(--secondary);
+  padding-right: 3px;
+}
+.project-id code {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.project-id .ade-btn svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+
+.danger-zone {
+  --danger-line: rgb(255 43 48 / 0.3);
+}
+.danger-zone .settings-card {
+  border-color: var(--danger-line);
+}
+.ade-btn.delete-project.outline {
+  height: 32px;
+  color: #ff5657;
+  background: var(--app);
+  border-color: var(--danger-line);
+}
+.ade-btn.delete-project.outline:hover {
+  color: #ff5657;
+  background: color-mix(in srgb, var(--danger) 8%, var(--app));
+}
+
+.zone-short {
+  flex: none;
+  width: 62px;
+}
+.settings-field .zone-name,
+.zone-menu .zone-name {
+  color: var(--secondary);
+}
+.zone-menu {
+  border: var(--stroke);
+  border-radius: var(--radius-menu);
+  box-shadow: var(--shadow-menu);
+  font-size: 13px;
+  z-index: 125;
+  width: 380px;
+  max-width: calc(100vw - 20px);
+  padding: 4px;
+  overflow: hidden;
+  outline: none;
+  background: var(--rail);
+  color: var(--subtle);
+}
+.zone-search {
+  height: 36px;
+  margin: 0 8px 5px;
+  gap: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  transition: border-color var(--ui);
+}
+.zone-search:focus-within {
+  border-color: var(--info);
+}
+.zone-search input {
+  flex: 1;
+  min-width: 0;
+  outline: none;
+  color: var(--ink);
+}
+.zone-search input::placeholder {
+  color: var(--muted);
+}
+.zone-search > svg.lucide {
+  width: 14px;
+  height: 14px;
+}
+.zone-empty {
+  padding: 24px 0;
+  color: var(--secondary);
+  text-align: center;
+}
+.zone-name {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.zone-offset {
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.zone-menu [cmdk-root] {
+  min-height: 0;
+}
+/* Limited from the start, so that it can scroll to the current zone before the
+   menu knows how much room there is. */
+.zone-scroll {
+  max-height: min(
+    302px,
+    calc(var(--radix-popover-content-available-height) - 52px)
+  );
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.zone-menu [cmdk-list] {
+  max-height: none;
+  padding: 0;
+  overflow: visible;
+}
+.zone-menu [cmdk-item] {
+  display: flex;
+  cursor: pointer;
+  align-items: center;
+  height: 30px;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--radius-control);
+}
+/* It says whether an item is disabled, even if it isn't. */
+.zone-menu [cmdk-item][data-disabled="false"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.zone-menu [cmdk-item][data-selected="true"] {
+  background: var(--active);
+  color: var(--ink);
+}
+.zone-check.lucide {
+  width: 14px;
+  height: 14px;
+  visibility: hidden;
+}
+.zone-check[data-shown] {
+  visibility: visible;
+}
+
+.delete-dialog p:not(.red) {
+  margin: 8px 0 16px;
+  color: var(--secondary);
+}
+.delete-dialog strong {
+  user-select: all;
+}
+.delete-dialog input {
+  margin-top: 6px;
+}
+@container (width < 660px) {
+  .project-id { width: min(300px, 55cqw); }
+}
+@container (width < 490px) {
+  .project-id { width: 100%; }
+}
