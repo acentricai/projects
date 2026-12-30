@@ -140,7 +140,7 @@ func (s *Service) Inspect(ctx context.Context, k id.Account) (Account, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	s.mu.Lock()
-	live := s.live[k] != nil
+	live := s.live[k] != nil || s.dir == ""
 	s.mu.Unlock()
 	if live {
 		a, err := s.get(ctx, k)

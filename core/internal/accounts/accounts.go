@@ -106,7 +106,7 @@ func (s *Service) Register(ctx context.Context, kind, name, home string) (a Acco
 			return err
 		}
 		a = Account{ID: id.New[id.Account](), Revision: 1, Provider: kind, Name: name, Home: home, Created: time.UnixMilli(time.Now().UnixMilli()).UTC()}
-		if _, err := tx.Exec(`INSERT INTO accounts(id, provider, name, home, created_at) VALUES(?, ?, ?, ?, ?)`,
+		if _, err := tx.Exec(`INSERT INTO accounts(id, provider, name, home, created_at, signed_in) VALUES(?, ?, ?, ?, ?, 1)`,
 			a.ID, a.Provider, a.Name, a.Home, a.Created.UnixMilli()); err != nil {
 			return err
 		}
