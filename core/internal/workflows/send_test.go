@@ -42,6 +42,32 @@ type shop struct {
 	*scripted.Provider
 	models []string
 	check  func() error // Called for every choice that is validated.
+	limit  error        // Of every turn, once it is set.
+}
+
+func (s *shop) CreateSession(ctx context.Context, c provider.SessionConfig) (provider.Session, error) {
+	return s.refuse(s.Provider.CreateSession(ctx, c))
+}
+
+func (s *shop) OpenSession(ctx context.Context, key string) (provider.Session, error) {
+	return s.refuse(s.Provider.OpenSession(ctx, key))
+}
+
+func (s *shop) refuse(x provider.Session, err error) (provider.Session, error) {
+	if err == nil && s.limit != nil {
+		x = refused{x, s.limit}
+	}
+	return x, err
+}
+
+// refused is a conversation with an account at its limit.
+type refused struct {
+	provider.Session
+	limit error
+}
+
+func (r refused) Run(context.Context, provider.RunRequest, provider.Handlers) (provider.Result, error) {
+	return provider.Result{}, r.limit
 }
 
 func (s *shop) Models(ctx context.Context) (out provider.Catalog, err error) {
@@ -57,7 +83,6 @@ func (s *shop) ValidateSettings(context.Context, string, provider.Settings) erro
 type desk struct {
 	Mail
 	t            *testing.T
-	loop         *loop.Service
 	turns        chan *scripted.Turn
 	old, new     *shop
 	one, two     id.Account
@@ -68,8 +93,8 @@ func newDesk(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{t: t, turns: make(chan *scripted.Turn, 10)}
 	fine := func() error { return nil }
-	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine}
-	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine}
+	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine, nil}
+	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine, nil}
 	homes := map[string]*shop{}
 	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	d.Log = events.New()
@@ -89,9 +114,9 @@ func newDesk(t *testing.T) *desk {
 	d.one, d.two = register(d.old), register(d.new)
 	d.Team = team.New(d.Log)
 	var err error
-	d.loop, err = loop.New(t.Context(), d.DB, d.Log, d.Accounts)
+	d.Loop, err = loop.New(t.Context(), d.DB, d.Log, d.Accounts)
 	check(t, err)
-	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.loop, storetest.Dir(t))
+	d.Messages, err = messages.Open(t.Context(), d.DB, d.Log, d.Loop, storetest.Dir(t))
 	check(t, err)
 	d.Automations = automations.New(d.DB, d.Log, d.Messages, nil, nil)
 	member := team.NewMember{Machine: id.New[id.Machine](), Choice: accounts.Choice{Account: d.one, Model: scripted.Model}}
@@ -142,10 +167,46 @@ func (d *desk) inputs() int {
 	d.t.Helper()
 	var list []loop.Received
 	check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) (err error) {
-		list, err = d.loop.Inputs(tx, d.member.Agent, 0, 100)
+		list, err = d.Loop.Inputs(tx, d.member.Agent, 0, 100)
 		return err
 	}))
 	return len(list)
+}
+
+// run starts the agents.
+func (d *desk) run() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = d.Loop.Run(ctx, silent{}) }()
+	d.t.Cleanup(func() { cancel(); d.Accounts.Close(); <-done })
+}
+
+func (d *desk) turn() *scripted.Turn {
+	d.t.Helper()
+	select {
+	case x := <-d.turns:
+		return x
+	case <-time.After(10 * time.Second):
+		d.t.Fatal("no turn")
+		return nil
+	}
+}
+
+func (d *desk) await(a team.Subject, ok func(loop.Status) bool) {
+	d.t.Helper()
+	var st loop.Status
+	for range 5000 {
+		check(d.t, d.DB.Read(d.t.Context(), func(tx *store.Tx) error {
+			all, err := d.Loop.Status(tx, []id.Agent{a.Agent})
+			st = all[a.Agent]
+			return err
+		}))
+		if ok(st) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	d.t.Fatalf("%+v", st)
 }
 
 func TestChatChangeOnSend(t *testing.T) {
@@ -247,46 +308,74 @@ func TestGrantsChangeDuringSend(t *testing.T) {
 // message still arrives, and is there when it can continue.
 func TestChangeStopsConversation(t *testing.T) {
 	d := newDesk(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() { defer close(done); _ = d.loop.Run(ctx, silent{}) }()
-	t.Cleanup(func() { cancel(); d.Accounts.Close(); <-done })
+	d.run()
 	_, err := d.owner("a", nil)
 	check(t, err)
-	select {
-	case x := <-d.turns:
-		x.Finish("done")
-	case <-time.After(10 * time.Second):
-		t.Fatal("no turn")
-	}
-	status := func(ok func(loop.Status) bool) {
-		t.Helper()
-		var st loop.Status
-		for range 5000 {
-			check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
-				all, err := d.loop.Status(tx, []id.Agent{d.member.Agent})
-				st = all[d.member.Agent]
-				return err
-			}))
-			if ok(st) {
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-		t.Fatalf("%+v", st)
-	}
-	status(func(st loop.Status) bool { return st.Run == "" && st.Inputs == 0 && st.Activity == loop.Idle })
+	d.turn().Finish("done")
+	d.await(d.member, func(st loop.Status) bool { return st.Run == "" && st.Inputs == 0 && st.Activity == loop.Idle })
 	next := accounts.Choice{Account: d.two, Model: scripted.Model}
 	m, err := d.owner("b", &Change{accounts.Choice{Account: d.one, Model: scripted.Model}, next})
 	check(t, err)
-	status(func(st loop.Status) bool { return st.Problem == loop.HandoffUnsupported && st.Inputs == 1 })
-	check(t, d.DB.Read(ctx, func(tx *store.Tx) error {
+	d.await(d.member, func(st loop.Status) bool { return st.Problem == loop.HandoffUnsupported && st.Inputs == 1 })
+	check(t, d.DB.Read(t.Context(), func(tx *store.Tx) error {
 		list, _, err := messages.Before(tx, d.member.Member, 0)
 		if len(list) != 2 || list[1].ID != m.ID {
 			t.Fatal(list)
 		}
 		return err
 	}))
+}
+
+// A limit belongs to the choice that reached it. The member continues with another
+// one at once, and its subagents once somebody asks them to.
+func TestChangeEndsLimit(t *testing.T) {
+	d := newDesk(t)
+	d.old.limit = &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: time.Now().Add(time.Hour)}
+	check(t, d.write(func(tx *store.Tx) error {
+		before, _, err := team.Selections(tx, d.member.Member)
+		if err != nil {
+			return err
+		}
+		next := slices.Clone(before)
+		for i := range next {
+			next[i].Choice.Model = scripted.Model
+		}
+		return d.Team.SetSelections(tx, d.member.Member, before, next)
+	}))
+	d.run()
+	_, err := d.owner("a", nil)
+	check(t, err)
+	check(t, d.write(func(tx *store.Tx) error {
+		return d.Loop.Enqueue(tx, d.a.Agent, loop.Input{Key: "work", Kind: loop.KindMessage, Delivery: team.Direct, Text: "Work", From: "parent", Ref: "m1"})
+	}))
+	limited := func(inputs int) func(loop.Status) bool {
+		return func(st loop.Status) bool {
+			return st.Problem == loop.LimitReached && st.Run == "" && st.Inputs == inputs
+		}
+	}
+	d.await(d.member, limited(1))
+	d.await(d.a, limited(1))
+	_, err = d.owner("b", nil)
+	check(t, err)
+	d.await(d.member, limited(2))
+
+	// The subagent keeps its choice, and so its limit.
+	start := accounts.Choice{Account: d.one, Model: scripted.Model}
+	same := accounts.Choice{Account: d.one, Model: scripted.Model, Reasoning: provider.ReasoningHigh}
+	_, err = d.owner("c", &Change{start, same})
+	check(t, err)
+	d.await(d.member, limited(3))
+	d.await(d.a, limited(1))
+
+	_, err = d.owner("d", &Change{same, accounts.Choice{Account: d.two, Model: scripted.Model}})
+	check(t, err)
+	x := d.turn()
+	if n := strings.Count(x.Request.Input, "Go on"); n != 4 {
+		t.Fatal(n, x.Request.Input)
+	}
+	x.Finish("done")
+	d.await(d.member, func(st loop.Status) bool { return st.Activity == loop.Idle && st.Problem == "" && st.Inputs == 0 })
+	d.await(d.a, func(st loop.Status) bool { return st.Waiting == loop.Ready && st.Inputs == 1 })
 }
 
 type silent struct{}

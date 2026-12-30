@@ -22,12 +22,12 @@ import (
 // world is a Core with one account. The provider survives a crash, as the files of
 // a real one do. Everything in process belongs to the running Core.
 type world struct {
-	t     *testing.T
-	dir   string
-	model *scripted.Provider
-	turns chan *scripted.Turn // Unless the test plays the model itself.
-	tools Tools
-	setup func(*process)
+	t      *testing.T
+	dir    string
+	model  *scripted.Provider
+	turns  chan *scripted.Turn // Unless the test plays the model itself.
+	probes chan probe          // Questions about the limits of an account.
+	tools  Tools
 
 	account id.Account
 	grants  accounts.Grants
@@ -45,10 +45,22 @@ type process struct {
 	kill     func() // Ends it at once: nothing it does afterwards has an effect.
 
 	dead     atomic.Bool
-	busy     atomic.Int32 // So many leases fail before anything is sent.
-	refusal  atomic.Pointer[provider.LimitError]
+	probes   chan<- probe
+	busy     atomic.Int32          // So many leases fail before anything is sent.
+	failure  atomic.Pointer[error] // Of the next turn, before anything is sent.
+	reason   atomic.Pointer[error] // Of the next turn that ends early.
 	unsteady atomic.Pointer[provider.SteerReceipt]
 	asked    atomic.Pointer[question]
+}
+
+// probe waits for the test to say what the limits are, or until nobody wants to
+// know it any more.
+type probe struct {
+	account id.Account
+	model   string
+	gone    <-chan struct{}
+	limits  chan<- accounts.Limits
+	err     chan<- error
 }
 
 // question holds the next answer about the status of a session.
@@ -83,7 +95,7 @@ func receive[T any](t *testing.T, c <-chan T) T {
 // to the test.
 func newWorld(t *testing.T, play func(*scripted.Turn)) *world {
 	t.Helper()
-	w := &world{t: t, dir: storetest.Dir(t), turns: make(chan *scripted.Turn, 100), tools: newGates()}
+	w := &world{t: t, dir: storetest.Dir(t), turns: make(chan *scripted.Turn, 100), probes: make(chan probe, 100), tools: newGates()}
 	if play == nil {
 		play = func(x *scripted.Turn) { w.turns <- x }
 	}
@@ -110,12 +122,37 @@ func (w *world) open() {
 	db, err := store.Open(w.t.Context(), w.dir, events.Schema, accounts.Schema, team.Schema, Schema)
 	check(w.t, err)
 	log := events.New()
-	p := &process{db: db, team: team.New(log), accounts: accounts.New(db, log, map[string]accounts.Factory{"scripted": w.model.Open})}
+	p := &process{db: db, probes: w.probes, team: team.New(log), accounts: accounts.New(db, log, map[string]accounts.Factory{"scripted": w.model.Open, "antigravity": w.antigravity})}
 	p.loop, err = New(w.t.Context(), db, log, p)
 	check(w.t, err)
 	p.kill = func() { p.dead.Store(true); db.Close(); p.accounts.Close() }
 	w.process = p
 	w.t.Cleanup(func() { p.kill() })
+}
+
+func (w *world) antigravity(ctx context.Context, profile provider.Profile) (provider.Provider, error) {
+	p, err := w.model.Open(ctx, profile)
+	return disguised{p, "antigravity"}, err
+}
+
+// disguised is a model under the name of another provider.
+type disguised struct {
+	provider.Provider
+	name string
+}
+
+func (d disguised) Account(ctx context.Context) (provider.Account, error) {
+	a, err := d.Provider.Account(ctx)
+	a.Provider = d.name
+	return a, err
+}
+
+func (d disguised) Models(ctx context.Context) (provider.Catalog, error) {
+	all, err := d.Provider.Models(ctx)
+	for i := range all {
+		all[i].Provider = d.name
+	}
+	return all, err
 }
 
 // start runs the agents until the process is killed or the test ends.
@@ -168,6 +205,19 @@ func (p *process) WithRecovery(ctx context.Context, account id.Account, session 
 	return p.accounts.WithRecovery(ctx, account, session, func(ctx context.Context, r accounts.Repair) error { return use(ctx, repairing{r, p}) })
 }
 
+func (p *process) PreviewLimits(ctx context.Context, account id.Account, _ accounts.Grants, model string) (accounts.Limits, error) {
+	limits, failed := make(chan accounts.Limits), make(chan error)
+	p.probes <- probe{account, model, ctx.Done(), limits, failed}
+	select {
+	case l := <-limits:
+		return l, nil
+	case err := <-failed:
+		return accounts.Limits{}, err
+	case <-ctx.Done():
+		return accounts.Limits{}, ctx.Err()
+	}
+}
+
 type lent struct {
 	accounts.Sessions
 	p *process
@@ -192,10 +242,16 @@ func (c conversation) Run(ctx context.Context, r provider.RunRequest, h provider
 	if c.p.crashed() {
 		return provider.Result{}, errDead
 	}
-	if limit := c.p.refusal.Swap(nil); limit != nil {
-		return provider.Result{}, limit
+	if err := c.p.failure.Swap(nil); err != nil {
+		return provider.Result{}, *err
 	}
-	return c.Session.Run(ctx, r, h)
+	result, err := c.Session.Run(ctx, r, h)
+	if err != nil {
+		if reason := c.p.reason.Swap(nil); reason != nil {
+			err = errors.Join(err, *reason)
+		}
+	}
+	return result, err
 }
 
 func (c conversation) Status(ctx context.Context) (provider.SessionStatus, error) {
