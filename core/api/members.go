@@ -102,7 +102,7 @@ const (
 // the turn may have finished after all, and that its answer is lost then.
 type StuckTurn struct {
 	Turn     id.Run `json:"turn"`
-	Subagent string `json:"subagent,omitempty"` // The name of the subagent, or empty for the member itself.
+	Subagent string `json:"subagent,omitempty"` // Its name, or its ID if it has none. Empty for the member itself.
 }
 
 // AbandonTurn names the turn that the person saw, so that it never means a later one.

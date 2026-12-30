@@ -775,7 +775,7 @@ export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "ch
  */
 export interface StuckTurn {
   turn: string;
-  /** The name of the subagent, or empty for the member itself. */
+  /** Its name, or its ID if it has none. Empty for the member itself. */
   subagent?: string;
 }
 

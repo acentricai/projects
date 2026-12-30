@@ -306,6 +306,7 @@ type subagentRow struct {
 	WaitingFor string    `json:"waiting_for,omitempty"`
 	ResumeAt   time.Time `json:"resume_at,omitzero"`
 	Error      string    `json:"error,omitempty"`
+	Stuck      id.Run    `json:"stuck_turn,omitempty"` // See member abandon.
 }
 
 type commandRow struct {
@@ -342,6 +343,15 @@ type memberDetails struct {
 	Commands  []commandRow  `json:"commands,omitempty"` // Of all its agents.
 	ResumeAt  time.Time     `json:"resume_at,omitzero"`
 	Error     *failure      `json:"error,omitempty"`
+	Stuck     id.Run        `json:"stuck_turn,omitempty"` // See member abandon.
+}
+
+// stuck returns the turn that can be abandoned now, if there is one.
+func stuck(st loop.Status) id.Run {
+	if st.Stuck {
+		return st.Run
+	}
+	return ""
 }
 
 func (m Members) get(ctx context.Context, who workflows.Who, call Call) (any, error) {
@@ -381,14 +391,14 @@ func (m Members) get(ctx context.Context, who workflows.Who, call Call) (any, er
 		}
 		first := now.loops[p.Agent]
 		d = memberDetails{overview: v, CreatedBy: p.Creator, CreatedAt: p.Created, assignment: assigned(choices[p.Agent]),
-			Machine: memberMachine{ID: p.Machine, State: state, Size: st.Size}, Subagents: []subagentRow{}, ResumeAt: first.Until, Error: f}
+			Machine: memberMachine{ID: p.Machine, State: state, Size: st.Size}, Subagents: []subagentRow{}, ResumeAt: first.Until, Error: f, Stuck: stuck(first)}
 		if first.Run != "" {
 			d.Current = new(assigned(first.Choice))
 		}
 		for _, s := range p.Subagents {
 			sub := now.loops[s.Agent]
 			row := subagentRow{ID: s.Agent, Name: s.Name, Model: choices[s.Agent].Model, Active: sub.Phase != "", Archived: s.Archived,
-				Paused: sub.Paused, WaitingFor: waitingFor(sub), ResumeAt: sub.Until}
+				Paused: sub.Paused, WaitingFor: waitingFor(sub), ResumeAt: sub.Until, Stuck: stuck(sub)}
 			if f := agentFailure(sub); f != nil {
 				row.Error = f.Type
 			}
