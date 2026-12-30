@@ -15,7 +15,8 @@ const path = "/settings/accounts";
 async function settings() {
   const server = await fake();
   server.projects = [fakeProject("pr-one", "Design")];
-  const { models } = withAccounts(server);
+  const { models, accounts } = withAccounts(server);
+  for (const profile of accounts.accounts) delete profile.email;
   Object.assign(models.codex.find((m) => m.id === managerModel)!, { reasoning: ["medium", "xhigh"], persistent: true });
   models.claude[1].reasoning = ["low", "max"];
   const access: ProjectGrants = {
@@ -62,11 +63,11 @@ test("capabilities survive disable and restore; confirm the Manager's current ch
   assert.equal(await toggle("Fast mode").count(), 0);
   await shot(p, "accounts");
   await details.click();
-  await button(p, "Claude, user@example.test").click();
+  await button(p, "Claude, ac-claude").click();
   await button(p, "Claude Opus 5.6 capabilities").click();
   await button(p, "Max").waitFor();
-  await button(p, "Claude, user@example.test").click();
-  await button(p, "Antigravity, user@example.test").click();
+  await button(p, "Claude, ac-claude").click();
+  await button(p, "Antigravity, ac-antigravity").click();
   await button(p, "Gemini 4 Neon capabilities").click();
   await button(p, "Low").click();
   await idle();
