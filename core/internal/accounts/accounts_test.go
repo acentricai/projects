@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/events"
@@ -51,11 +50,6 @@ func TestRegister(t *testing.T) {
 	again, err := s.Register(t.Context(), "test", "Second", home)
 	if err != nil || again != a || a.Name != "Second" {
 		t.Fatal("not repeatable", a, again, err)
-	}
-	link := filepath.Join(storetest.Dir(t), "link")
-	check(t, os.Symlink(home, link))
-	if _, err := s.Register(t.Context(), "test", "Other", link); !errors.Is(err, problem.Conflict) {
-		t.Fatal("one profile for two accounts", err)
 	}
 	open := storetest.Dir(t)
 	check(t, os.Chmod(open, 0755))

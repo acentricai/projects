@@ -34,7 +34,7 @@ func TestRemovalRechecks(t *testing.T) {
 	a, err := s.beginCreation(ctx, "claude", "Claude")
 	check(t, err)
 	check(t, s.finishCreation(ctx, a.ID, true, Observation{State: "signed_out"}))
-	check(t, os.WriteFile(filepath.Join(a.Home, "state"), nil, 0600))
+	check(t, os.WriteFile(filepath.Join(s.home(a.ID), "state"), nil, 0600))
 	auth := delayedStatus{checking: make(chan struct{}), finish: make(chan struct{})}
 	s.auth["claude"] = func(provider.Profile, provider.SignInFlow) (provider.Authenticator, error) { return auth, nil }
 	done := make(chan error, 1)
@@ -56,7 +56,7 @@ func TestRemovalRechecks(t *testing.T) {
 	if err := <-done; !errors.Is(err, ErrBusy) {
 		t.Fatal("removed after a racing write", err)
 	}
-	if _, err := s.get(ctx, a.ID); err != nil || !private(a.Home) {
+	if _, err := s.get(ctx, a.ID); err != nil || !private(s.home(a.ID)) {
 		t.Fatal("lost profile after refusal", err)
 	}
 }

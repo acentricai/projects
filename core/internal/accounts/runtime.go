@@ -46,7 +46,7 @@ func (s *Service) borrow(a Account) (*instance, error) {
 	if open == nil {
 		return nil, provider.ErrUnsupported
 	}
-	if !private(a.Home) || s.dir != "" && (!private(s.dir) || a.Home != s.home(a.ID)) {
+	if !private(s.home(a.ID)) || s.dir != "" && !private(s.dir) {
 		return nil, errProfile
 	}
 	s.mu.Lock()
@@ -82,7 +82,7 @@ func (s *Service) launch(ctx context.Context, a Account, l *instance, open Facto
 	var p provider.Provider
 	_, err := s.get(ctx, a.ID)
 	if err == nil {
-		p, err = open(ctx, profile(a))
+		p, err = open(ctx, s.profile(a))
 	}
 	var info provider.Account
 	if err == nil {

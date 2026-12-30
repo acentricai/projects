@@ -110,7 +110,7 @@ func TestRegistryRecovery(t *testing.T) {
 	create := func() Account { a, err := s.beginCreation(ctx, "claude", "Claude"); check(t, err); return a }
 	empty, uncertain, removed := create(), create(), create()
 	for _, a := range []Account{uncertain, removed} {
-		check(t, os.WriteFile(filepath.Join(a.Home, "native"), nil, 0600))
+		check(t, os.WriteFile(filepath.Join(s.home(a.ID), "native"), nil, 0600))
 	}
 	write(t, s, func(tx *store.Tx) error {
 		_, err := tx.Exec(`UPDATE accounts SET lifecycle='removed' WHERE id=?`, removed.ID)
@@ -121,14 +121,14 @@ func TestRegistryRecovery(t *testing.T) {
 	check(t, err)
 	defer next.Close()
 	for _, a := range []Account{empty, removed} {
-		if _, err := os.Stat(a.Home); !errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(s.home(a.ID)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatal("incomplete operation survived")
 		}
 	}
 	if _, err := next.get(ctx, uncertain.ID); err != nil {
 		t.Fatal("lost a possible login", err)
 	}
-	if _, err := os.Stat(filepath.Join(uncertain.Home, "native")); err != nil {
+	if _, err := os.Stat(filepath.Join(s.home(uncertain.ID), "native")); err != nil {
 		t.Fatal(err)
 	}
 	extra := filepath.Join(s.dir, "backup")
@@ -145,17 +145,17 @@ func TestProfilePaths(t *testing.T) {
 	a, err := s.beginCreation(ctx, "claude", "Claude")
 	check(t, err)
 	check(t, s.finishCreation(ctx, a.ID, true, Observation{State: "unverified"}))
-	check(t, os.Remove(a.Home))
-	check(t, os.Symlink(storetest.Dir(t), a.Home))
+	check(t, os.Remove(s.home(a.ID)))
+	check(t, os.Symlink(storetest.Dir(t), s.home(a.ID)))
 	if _, err := s.authenticator(a, ""); !errors.Is(err, errProfile) {
 		t.Fatal("opened substituted profile", err)
 	}
 	if err := s.recoverProfiles(ctx); !errors.Is(err, errProfile) {
 		t.Fatal("reopened substituted profile", err)
 	}
-	check(t, os.Remove(a.Home))
-	check(t, os.Mkdir(a.Home, 0700))
-	check(t, os.Chmod(a.Home, 0755))
+	check(t, os.Remove(s.home(a.ID)))
+	check(t, os.Mkdir(s.home(a.ID), 0700))
+	check(t, os.Chmod(s.home(a.ID), 0755))
 	if err := s.recoverProfiles(ctx); !errors.Is(err, errProfile) {
 		t.Fatal("reopened insecure profile", err)
 	}
