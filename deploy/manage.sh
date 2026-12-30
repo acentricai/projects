@@ -92,11 +92,10 @@ select_release() {
         ln -sfn "$root/current/$unit" "$unitdir/$unit"
     done
     "${ctl[@]}" daemon-reload
-    for unit in "${units[@]}"; do
-        if "${ctl[@]}" is-failed --quiet "$unit"; then
-            "${ctl[@]}" reset-failed "$unit"
-        fi
-    done
+    # A sequence of deliberate restarts (install, rollback, restore) can hit
+    # systemd's start limit even for a healthy service. Fresh units may not be
+    # loaded yet, so only the restart below is required to succeed.
+    "${ctl[@]}" reset-failed "${units[@]}" 2>/dev/null || :
     "${ctl[@]}" restart "${units[@]}"
     bash "$root/current/manage.sh" healthy
     "${ctl[@]}" enable "${units[@]}"
