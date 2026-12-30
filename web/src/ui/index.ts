@@ -9,7 +9,7 @@ export { BoatMark } from "./boat-mark.tsx";
 export { Button } from "./button.tsx";
 export { GitHubMark, GitHubPicture } from "./github-mark.tsx";
 export { Input } from "./input.tsx";
-export { NameField } from "./name-field.tsx";
+export { changedElsewhere, NameField } from "./name-field.tsx";
 export { ProviderMark } from "./provider-mark.tsx";
 export { ScrollFade } from "./scroll-fade.tsx";
 export { SettingPicker } from "./setting-picker.tsx";

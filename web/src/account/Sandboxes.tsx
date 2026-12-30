@@ -2,12 +2,14 @@ import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { CallError, explain } from "../api/client.ts";
+import type { BoatAccount } from "../api/generated.ts";
 import { useLive, useLiveStore } from "../api/useLive.ts";
 import { BoatMark, Button, useToast } from "../ui/index.ts";
 import { boatAccount, rejectedKey, saveBoatKey } from "./boat.ts";
 import { BoatKeyForm } from "./BoatKeyForm.tsx";
 import "../ui/account-card.css";
 
+const connectionChanged = "The Boat connection changed. Review it and try again.";
 const states: Record<string, string> = {
   connected: "Connected",
   disconnected: "Not connected",
@@ -21,7 +23,8 @@ export function Sandboxes() {
   const notify = useToast();
   const { value: account, error } = useLive(boatAccount);
   const [checking, setChecking] = useState(false);
-  const [editing, setEditing] = useState(false);
+  /** The connection that the open form replaces the key of. */
+  const [editing, setEditing] = useState<BoatAccount>();
   const [saving, setSaving] = useState(false);
   const change = useRef<HTMLButtonElement>(null);
 
@@ -39,16 +42,25 @@ export function Sandboxes() {
     if (account) void check();
   }, []);
 
+  // The connection can change while someone fetches a key. The form closes then,
+  // because it would replace a key that nobody has seen here.
+  const outdated = !!editing && !!account && (account.managed || account.revision !== editing.revision);
+  useEffect(() => {
+    if (!outdated || saving) return;
+    setEditing(undefined);
+    notify(account.managed ? "The server manages this Boat key now." : connectionChanged, true);
+  }, [outdated, saving]);
+
   function close() {
-    flushSync(() => setEditing(false));
+    flushSync(() => setEditing(undefined));
     change.current?.focus({ preventScroll: true });
   }
 
   async function save(key: string) {
-    if (!account || saving) return;
+    if (!editing || outdated || saving) return;
     setSaving(true);
     try {
-      const next = await saveBoatKey(key, account);
+      const next = await saveBoatKey(key, editing);
       live.edit(boatAccount, () => next);
       close();
       notify("Boat API key updated");
@@ -58,9 +70,9 @@ export function Sandboxes() {
       // Core also says "conflict" if the connection has changed, and "denied" if the server took over the key.
       if (code === "conflict" || code === "denied") {
         const now = await check();
-        if (!now || now.managed || now.revision !== account.revision) {
+        if (!now || now.managed || now.revision !== editing.revision) {
           close();
-          if (code === "conflict") conflict = "The Boat connection changed. Review it and try again.";
+          if (code === "conflict") conflict = connectionChanged;
         }
       }
       notify(explain(error, { conflict, denied: rejectedKey }), true);
@@ -77,7 +89,7 @@ export function Sandboxes() {
           kind="ghost"
           size="icon"
           aria-label="Check Boat connection"
-          disabled={editing}
+          disabled={!!editing}
           busy={busy}
           onClick={() => void check()}
         >
@@ -105,7 +117,7 @@ export function Sandboxes() {
           ) : (
             account &&
             !editing && (
-              <Button ref={change} disabled={busy} onClick={() => setEditing(true)}>
+              <Button ref={change} disabled={busy} onClick={() => setEditing(account)}>
                 {account.state === "disconnected" ? "Add key" : "Change key"}
               </Button>
             )

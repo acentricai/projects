@@ -68,6 +68,28 @@ test("searches, edits the profile and gives the focus back", async () => {
   assert.equal(fake.owner.name, "Mine");
   fake.silent = false;
 
+  // An edit from elsewhere that arrives while someone types is shown, not replaced.
+  const elsewhere = (change: Partial<typeof fake.owner>) => {
+    fake.owner = { ...fake.owner, ...change, revision: fake.owner.revision + 1 };
+    fake.changed("owner", "owner");
+  };
+  await name.fill("Typing");
+  elsewhere({ name: "Other tab" });
+  await p.locator(".profile-bar", { hasText: "Other tab" }).waitFor();
+  assert.equal(await name.inputValue(), "Typing");
+  await name.press("Enter");
+  await notice(p, /changed elsewhere/);
+  assert.equal(await name.inputValue(), "Other tab");
+  assert.equal(fake.owner.name, "Other tab");
+  // Another setting does not stand in the way.
+  await name.fill("Typing");
+  elsewhere({ avatar: { gradient: 5 } });
+  await p.locator(".profile-bar .a5").waitFor();
+  await name.press("Enter");
+  await notice(p, "Display name updated");
+  assert.equal(fake.owner.name, "Typing");
+  assert.equal(fake.owner.avatar.gradient, 5);
+
   const buffer = await dialog.getByRole("button", { name: "Gradient 4" }).screenshot();
   await dialog.getByLabel("Profile image").setInputFiles({ name: "a.png", mimeType: "image/png", buffer });
   await notice(p, "Profile avatar updated");
@@ -203,6 +225,14 @@ test("manages the accounts at the providers", async () => {
   await last.getByText("Claude · Work").waitFor();
   assert.equal(core.accounts.accounts[4]!.compaction, 140_000);
   await shot(p, "account-provider-open");
+  const account = core.accounts.accounts[4]!;
+  await last.getByLabel("Account name").fill("Typing");
+  Object.assign(account, { name: "Other tab", revision: account.revision + 1 });
+  fake.changed("account", account.id);
+  await last.getByText("Claude · Other tab").waitFor();
+  await last.getByLabel("Account name").press("Enter");
+  await notice(p, /changed elsewhere/);
+  assert.equal(core.accounts.accounts[4]!.name, "Other tab");
   await window.fill("");
   await window.press("Enter");
   await notice(p, "Automatic compaction updated");
@@ -273,8 +303,25 @@ test("replaces the key for Boat", async () => {
   await field.press("Enter");
   await notice(p, /The Boat connection changed/);
   await change.waitFor();
+
+  // The connection changes while the form is open, and this tab notices on focus.
+  const refresh = () => p.evaluate(() => dispatchEvent(new Event("focus")));
+  await change.click();
+  await field.fill("boat_replacement");
+  await refresh();
+  await p.waitForTimeout(300);
+  assert.equal(await field.inputValue(), "boat_replacement"); // Nothing has changed yet.
+  core.boat = { ...core.boat, revision: "elsewhere again" };
+  await refresh();
+  await field.waitFor({ state: "detached" });
+  await notice(p, /The Boat connection changed/);
+  assert.equal(core.boat.revision, "elsewhere again");
+  await change.click();
+  assert.equal(await field.inputValue(), "");
   core.boat = { ...core.boat, managed: true };
-  await press(dialog, "Check Boat connection");
+  await refresh();
+  await field.waitFor({ state: "detached" });
+  await notice(p, "The server manages this Boat key now.");
   await dialog.getByText("Managed by server").waitFor();
   assert.equal(await change.count(), 0);
 });
