@@ -402,7 +402,7 @@ func TestPreviewRoutes(t *testing.T) {
 		}
 		switch r.Method + " " + r.URL.String() {
 		case "POST /v1/projects/pr-1/manager/previews":
-			fmt.Fprint(w, `{"machine":"`+machine+`"}`)
+			fmt.Fprint(w, `{"machine":"`+machine+`","left_ms":5000}`)
 		case "GET /v1/projects/pr-1/manager/previews/3000?machine=" + machine:
 			conn, rw, err := http.NewResponseController(w).Hijack()
 			if err != nil {

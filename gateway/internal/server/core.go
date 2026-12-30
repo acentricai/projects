@@ -14,6 +14,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/gateway/internal/devices"
@@ -112,30 +113,30 @@ func (c *core) drop(ctx context.Context, device string) error {
 }
 
 // CheckPreview and ConnectPreview are for the package previews.
-func (c *core) CheckPreview(ctx context.Context, device, project string, port uint16) (string, error) {
+func (c *core) CheckPreview(ctx context.Context, device, project string, port uint16) (string, time.Duration, error) {
 	body, err := json.Marshal(api.CheckPreview{Port: port})
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	r, err := http.NewRequestWithContext(ctx, "POST", previewsOf(project), bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	r.Header.Set(api.ClientHeader, device)
 	r.Header.Set("Content-Type", "application/json")
 	res, err := c.transport.RoundTrip(r)
 	if err != nil {
-		return "", noAnswer(ctx, err)
+		return "", 0, noAnswer(ctx, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", refusal(res)
+		return "", 0, refusal(res)
 	}
 	var p api.Preview
 	if err := json.UnmarshalRead(res.Body, &p); err != nil || p.Machine == "" {
-		return "", errors.Join(errors.New("Core did not name a Machine"), err)
+		return "", 0, errors.Join(errors.New("Core did not name a Machine"), err)
 	}
-	return string(p.Machine), nil
+	return string(p.Machine), time.Duration(p.LeftMillis) * time.Millisecond, nil
 }
 
 func (c *core) ConnectPreview(ctx context.Context, device, project, machine string, port uint16) (_ net.Conn, err error) {

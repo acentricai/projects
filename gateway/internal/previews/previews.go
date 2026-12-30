@@ -30,8 +30,8 @@ const (
 // Core is what previews need of it. device names the browser and gives no rights.
 type Core interface {
 	// CheckPreview returns the Machine of the project's Manager if something listens
-	// on the port there.
-	CheckPreview(ctx context.Context, device, project string, port uint16) (machine string, err error)
+	// on the port there, and how much time is left for recording the access.
+	CheckPreview(ctx context.Context, device, project string, port uint16) (machine string, left time.Duration, err error)
 	// ConnectPreview fails if the Manager has another Machine by now.
 	ConnectPreview(ctx context.Context, device, project, machine string, port uint16) (net.Conn, error)
 }
@@ -86,14 +86,21 @@ type Ticket struct {
 }
 
 // Open makes a ticket if something listens on the port.
-func (p *Previews) Open(ctx context.Context, device, project string, port uint16) (Ticket, error) {
+func (p *Previews) Open(ctx context.Context, device, project string, port uint16) (_ Ticket, err error) {
 	if Origins(p.origin) == "" {
 		return Ticket{}, &Refusal{http.StatusServiceUnavailable, api.CodeUnavailable, "previews need Projects to have an https address with a hostname"}
 	}
-	machine, err := p.core.CheckPreview(ctx, device, project, port)
+	machine, left, err := p.core.CheckPreview(ctx, device, project, port)
 	if err != nil {
 		return Ticket{}, err
 	}
+	ctx, cancel := context.WithTimeout(ctx, left)
+	defer cancel()
+	defer func() {
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = &Refusal{http.StatusGatewayTimeout, api.CodeTimeout, "opening the preview took too long"}
+		}
+	}()
 	now, name, secret := time.Now(), label(project, machine, port), rand.Text()
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM previews WHERE expires<=?`, now.UnixMilli()); err != nil {
 		return Ticket{}, err

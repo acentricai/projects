@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"github.com/acentricai/projects/core/api"
 )
 
 // Cookies of Gateway. A program on a Machine neither sees nor sets them.
@@ -85,6 +87,8 @@ func (p *Previews) failed(w http.ResponseWriter, r *http.Request, err error) {
 		p.refuse(w, http.StatusBadGateway, "The program on this port did not answer as a web server does.")
 	case refusal.Status == http.StatusConflict || refusal.Status == http.StatusNotFound:
 		p.refuse(w, http.StatusUnauthorized, signIn)
+	case refusal.Code == api.CodeOffline || refusal.Code == api.CodeBusy: // The Machine, not the port.
+		p.refuse(w, http.StatusServiceUnavailable, refusal.Message+".")
 	case refusal.Status >= 500 || refusal.Status == http.StatusTooManyRequests:
 		p.refuse(w, http.StatusBadGateway, refusal.Message+".")
 	default:

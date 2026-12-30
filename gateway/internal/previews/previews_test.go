@@ -38,21 +38,26 @@ type fakeCore struct {
 	mu       sync.Mutex
 	machines map[string]string
 	app      http.Handler
+	left     time.Duration
+	refuses  *Refusal // Every connection.
 	dials    int
 }
 
-func (c *fakeCore) CheckPreview(_ context.Context, _, project string, port uint16) (string, error) {
+func (c *fakeCore) CheckPreview(_ context.Context, _, project string, port uint16) (string, time.Duration, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if port == 1 {
-		return "", &Refusal{503, api.CodeUnavailable, "nothing listens on port 1"}
+		return "", 0, &Refusal{503, api.CodeUnavailable, "nothing listens on port 1"}
 	}
-	return c.machines[project], nil
+	return c.machines[project], c.left, nil
 }
 
 func (c *fakeCore) ConnectPreview(_ context.Context, _, project, machine string, _ uint16) (net.Conn, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.refuses != nil {
+		return nil, c.refuses
+	}
 	if c.machines[project] != machine {
 		return nil, &Refusal{409, api.CodeConflict, "the Manager has another Machine now"}
 	}
@@ -101,7 +106,7 @@ func newFixture(t *testing.T, address string, app http.HandlerFunc) *fixture {
 	d := devices.New(st.DB)
 	u, err := url.Parse(address)
 	check(t, err)
-	f := &fixture{t: t, core: &fakeCore{machines: map[string]string{"pr-a": "m-1", "pr-b": "m-2"}, app: app}}
+	f := &fixture{t: t, core: &fakeCore{machines: map[string]string{"pr-a": "m-1", "pr-b": "m-2"}, app: app, left: 5 * time.Second}}
 	f.Previews = New(st.DB, d, f.core, u)
 	f.device = f.pair()
 	return f
@@ -507,9 +512,30 @@ func TestProblems(t *testing.T) {
 		t.Error(h)
 	}
 
+	for _, c := range []struct {
+		status int
+		code   api.ErrorCode
+		want   int
+	}{
+		{503, api.CodeOffline, 503}, {429, api.CodeBusy, 503}, // The Machine cannot be used.
+		{503, api.CodeUnavailable, 502}, {504, api.CodeTimeout, 502}, // The port does not answer.
+	} {
+		f.core.refuses = &Refusal{c.status, c.code, "a reason"}
+		f.do(c.want, "GET", at+"/", "Cookie", cookie)
+	}
+
+	// Time that Core used up is not there for the ticket.
+	var refusal *Refusal
+	f.core.left = 0
+	if ticket, err := f.Open(t.Context(), f.device.ID, "pr-b", 3000); !errors.As(err, &refusal) || refusal.Code != api.CodeTimeout || ticket.Ticket != "" {
+		t.Error(ticket, err)
+	}
+	if ok, err := f.Allowed(t.Context(), label("pr-b", "m-2", 3000)+".preview.projects.example.test"); ok || err != nil {
+		t.Error("a ticket was recorded", err)
+	}
+
 	for _, address := range []string{"http://127.0.0.1:8788", "http://localhost:8788", "https://192.0.2.1"} {
 		local := newFixture(t, address, nil)
-		var refusal *Refusal
 		if _, err := local.Open(t.Context(), local.device.ID, "pr-a", 3000); !errors.As(err, &refusal) || refusal.Code != api.CodeUnavailable {
 			t.Error(address, err)
 		}

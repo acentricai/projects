@@ -660,6 +660,11 @@ export interface Port {
  */
 export interface Preview {
   machine: string;
+  /**
+   * What is left of the five seconds for asking the port and recording the access.
+   * They begin when the Machine is awake.
+   */
+  left_ms: number;
 }
 
 export interface PreviewLimits {
