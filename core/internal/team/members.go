@@ -75,6 +75,12 @@ func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 	return all, rows.Err()
 }
 
+// MemberRevision changes with the name of a member and with the choices of its agents.
+func MemberRevision(tx *store.Tx, m id.Member) (revision int64, err error) {
+	err = tx.QueryRow(`SELECT revision FROM members WHERE id=?`, m).Scan(&revision)
+	return revision, err
+}
+
 // Revision changes with the grants of a project. Compare it after slow work.
 func Revision(tx *store.Tx, p id.Project) (int64, error) { return projectRevision(tx, p) }
 
@@ -83,7 +89,7 @@ func (s *Service) Rename(tx *store.Tx, m id.Member, name string) error {
 	if !validName(name) {
 		return errName
 	}
-	if _, err := tx.Exec(`UPDATE members SET name=? WHERE id=?`, strings.TrimSpace(name), m); err != nil {
+	if _, err := tx.Exec(`UPDATE members SET name=?, revision=revision+1 WHERE id=?`, strings.TrimSpace(name), m); err != nil {
 		return err
 	}
 	return s.touch(tx, m)

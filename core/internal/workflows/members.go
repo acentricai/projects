@@ -203,6 +203,8 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 
 // Edit is what changes about a member. The zero value of a field keeps what there is.
 type Edit struct {
+	Revision int64 // The one that somebody saw, see team.MemberRevision. Zero is any.
+
 	Name    string
 	Account id.Account // Another account needs a model too.
 	Model   string
@@ -218,8 +220,18 @@ type Edit struct {
 func (s Members) Update(ctx context.Context, find Who, e Edit) (member team.Subject, choice accounts.Choice, err error) {
 	var plan move
 	var grants accounts.Grants
+	seen := func(tx *store.Tx) error {
+		now, err := team.MemberRevision(tx, member.Member)
+		if err == nil && e.Revision != 0 && now != e.Revision {
+			err = team.ErrChanged
+		}
+		return err
+	}
 	err = s.DB.Read(ctx, func(tx *store.Tx) error {
 		if member, err = find(tx); err != nil {
+			return err
+		}
+		if err := seen(tx); err != nil {
 			return err
 		}
 		plan.before, grants, err = team.Selections(tx, member.Member)
@@ -245,6 +257,9 @@ func (s Members) Update(ctx context.Context, find Who, e Edit) (member team.Subj
 		}
 		if now.Member != member.Member || e.Name != "" && now.Name != member.Name {
 			return team.ErrChanged
+		}
+		if err := seen(tx); err != nil {
+			return err
 		}
 		if plan.next != nil {
 			if open, err := loop.Unsettled(tx, plan.changed()); err != nil {

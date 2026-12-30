@@ -31,6 +31,7 @@ type Member struct {
 	Name     string     `json:"name"`
 	Archived bool       `json:"archived"`
 	Choice   Choice     `json:"choice"`        // For the next turn.
+	Revision int64      `json:"revision"`      // Of the name and the choice, see EditMember.
 	Busy     bool       `json:"busy"`          // A turn runs, or something waits to start one.
 	Stop     *Stop      `json:"stop,omitzero"` // Left out if nothing keeps it from working.
 	// How its Machine is. A member can think and answer while it is not ready.
@@ -81,10 +82,13 @@ type CreateMember struct {
 	Choice      Choice          `json:"choice"`
 }
 
-// EditMember changes what it has. A new account is for the subagents too.
+// EditMember changes what it has. A new account is for the subagents too. Revision is
+// the one that the person saw. If it is not the current one, nothing changes, and
+// Error.Current is the Member.
 type EditMember struct {
-	Name   string  `json:"name,omitempty"`
-	Choice *Choice `json:"choice,omitempty"`
+	Revision int64   `json:"revision"`
+	Name     string  `json:"name,omitempty"`
+	Choice   *Choice `json:"choice,omitempty"`
 }
 
 // RetrySetup keeps the Machine. UseProjectSetup runs the script that the project has now

@@ -172,13 +172,27 @@ func TestOwnerMembers(t *testing.T) {
 		t.Fatal(now)
 	}
 	next := api.Choice{Account: account.ID, Model: scripted.Model, Reasoning: "high"}
-	call(operator, "PATCH", one, "", api.EditMember{Name: "Else", Choice: &next}, 200, &edited)
-	if edited.Name != "Else" || edited.Choice != next {
+	call(operator, "GET", one, "", nil, 200, &now)
+	call(operator, "PATCH", one, "", api.EditMember{Name: "No revision"}, 400, nil)
+	call(operator, "PATCH", one, "", api.EditMember{Revision: now.Revision, Name: "Else", Choice: &next}, 200, &edited)
+	if edited.Name != "Else" || edited.Choice != next || edited.Revision <= now.Revision {
 		t.Fatal(edited)
 	}
-	call(operator, "PATCH", one, "", api.EditMember{Name: "Not", Choice: &api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
+	// Two others have seen the member before that.
+	for _, in := range []api.EditMember{{Name: "Late"}, {Choice: &api.Choice{Account: account.ID, Model: scripted.Model}}} {
+		in.Revision = now.Revision
+		var refused struct {
+			Code    api.ErrorCode `json:"code"`
+			Current api.Member    `json:"current"`
+		}
+		call(operator, "PATCH", one, "", in, 409, &refused)
+		if refused.Code != api.CodeConflict || refused.Current != edited {
+			t.Fatalf("%+v", refused)
+		}
+	}
+	call(operator, "PATCH", one, "", api.EditMember{Revision: edited.Revision, Name: "Not", Choice: &api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
 	call(operator, "GET", one, "", nil, 200, &now)
-	if now.Name != "Else" {
+	if now != edited {
 		t.Fatal("changed only a part", now)
 	}
 	call(operator, "GET", one+"/setup/logs", "", nil, 404, nil)

@@ -417,6 +417,7 @@ func TestUpdateMemberMeanwhile(t *testing.T) {
 		"both accounts":     {Edit{Account: d2, Model: "both"}, other(Edit{Model: "old"}), team.ErrChanged, "Ada", "one old both old"},
 		"grants":            {Edit{Model: "both"}, func(d *desk) error { return d.grant(accounts.Grants{d.one: {"both": {}}}) }, team.ErrChanged, "Ada", "one scripted both old"},
 		"another subagent":  {Edit{Account: d2, Model: "both"}, (*desk).hire, team.ErrChanged, "Ada", "one scripted both both old"},
+		"seen before":       {Edit{Revision: 1, Model: "both"}, other(Edit{Name: "First"}), team.ErrChanged, "First", "one scripted both old"},
 		"something else":    {Edit{Model: "both"}, other(Edit{Name: "First"}), nil, "First", "one both both old"},
 		"name, not a model": {Edit{Name: "Slow"}, nil, nil, "Slow", "one scripted both old"},
 	} {

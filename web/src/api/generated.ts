@@ -276,8 +276,13 @@ export interface EditMachineDefaults {
   script?: string;
 }
 
-/** EditMember changes what it has. A new account is for the subagents too. */
+/**
+ * EditMember changes what it has. A new account is for the subagents too. Revision is
+ * the one that the person saw. If it is not the current one, nothing changes, and
+ * Error.Current is the Member.
+ */
 export interface EditMember {
+  revision: number;
   name?: string;
   choice?: Choice;
 }
@@ -585,6 +590,8 @@ export interface Member {
   archived: boolean;
   /** For the next turn. */
   choice: Choice;
+  /** Of the name and the choice, see EditMember. */
+  revision: number;
   /** A turn runs, or something waits to start one. */
   busy: boolean;
   /** Left out if nothing keeps it from working. */

@@ -45,10 +45,11 @@ func Members(work workflows.Members) Handlers {
 	target := func(r *http.Request) workflows.Who {
 		return func(tx *store.Tx) (team.Subject, error) { return ownerMember(tx, r) }
 	}
-	// answer shows how the member is after a change.
+	// answer shows how the member is after a change, and also after a stale one.
 	answer := func(w http.ResponseWriter, r *http.Request, err error) {
 		var m api.Member
-		if err == nil {
+		stale := errors.Is(err, team.ErrChanged)
+		if err == nil || stale {
 			err = db.Read(r.Context(), func(tx *store.Tx) error {
 				who, err := ownerMember(tx, r)
 				if err == nil {
@@ -56,6 +57,10 @@ func Members(work workflows.Members) Handlers {
 				}
 				return err
 			})
+		}
+		if stale && err == nil {
+			failStale(w, m)
+			return
 		}
 		reply(w, r, m, err)
 	}
@@ -88,7 +93,11 @@ func Members(work workflows.Members) Handlers {
 				fail(w, r, err)
 				return
 			}
-			e := workflows.Edit{Name: in.Name}
+			if in.Revision < 1 {
+				fail(w, r, problem.Invalid.Errorf("an edit needs the revision of the member"))
+				return
+			}
+			e := workflows.Edit{Name: in.Name, Revision: in.Revision}
 			if c := in.Choice; c != nil {
 				e.Account, e.Model = c.Account, c.Model
 				e.Reasoning = func(accounts.Choice) accounts.Choice { return choiceOf(*c) }
@@ -222,6 +231,9 @@ func (v views) members(tx *store.Tx, all []team.Subject) ([]api.Member, error) {
 		m := api.Member{ID: who.Member, Role: api.MemberRole(who.Role), Name: who.Name, Archived: who.Archived, Choice: api.Choice{Account: saved.Account, Model: saved.Model, Reasoning: string(saved.Reasoning), Persistent: saved.Persistent}}
 		if why := stopped(st); why != "" {
 			m.Stop = &api.Stop{Reason: why, Until: st.Until, Resume: st.Waiting == "" || st.Waiting == loop.Ready}
+		}
+		if m.Revision, err = team.MemberRevision(tx, who.Member); err != nil {
+			return nil, err
 		}
 		m.Busy = !m.Archived && m.Stop == nil && (st.Run != "" || st.Inputs > 0)
 		if m.Machine, err = v.machine(tx, who.Machine); err != nil {
