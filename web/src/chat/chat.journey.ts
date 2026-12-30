@@ -1,0 +1,417 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Page } from "playwright-core";
+import { button, heading, journeys, phone, shot } from "../../journeys/browser.ts";
+import { fakeAccount, fakeChat, fakeModel } from "../../journeys/chat.ts";
+import { fakeProject } from "../../journeys/fake.ts";
+
+const { fake: start, paired } = journeys();
+
+async function two() {
+  const fake = await start();
+  fake.projects = [fakeProject("pr-one", "Default"), fakeProject("pr-two", "Second", 1)];
+  return { fake, chat: fakeChat(fake) };
+}
+const field = (p: Page) => p.getByRole("textbox", { name: "Message" });
+const model = (p: Page, name: string) => p.getByRole("button", { name: new RegExp("^Model, " + name) });
+const option = (p: Page, name: string) => p.getByRole("option", { name, exact: true });
+const said = (p: Page, who: "You" | "Manager" | "Member") => p.getByRole("article", { name: who, exact: true });
+const conversation = (p: Page) => p.getByRole("region", { name: "Conversation" });
+const dots = (p: Page) => p.locator(".sidebar-tab[data-unread]");
+const notes = { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("Project notes") };
+const switchTo = async (p: Page, from: string, to: string) => {
+  await button(p, "Project, " + from).click();
+  await p.getByRole("menuitemradio", { name: to }).click();
+};
+/** Lets the next request of this kind reach Core and loses the answer. */
+async function loseAnswer(p: Page, address: string) {
+  await p.route(
+    address,
+    async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await route.fetch();
+      await route.abort();
+      await p.unroute(address);
+    },
+  );
+}
+
+test("writes to the Manager with another model, and repeats a lost send only once", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await p.getByText("Start your work in Default").waitFor();
+  await model(p, "GPT-6.3 Astra, High").waitFor();
+  assert.equal(await button(p, "Dictate").count(), 0);
+  await shot(p, "manager-empty");
+  const composer = p.getByRole("form", { name: "Prompt composer" });
+  const before = (await composer.boundingBox())!;
+  assert.ok(before.y > 620 && before.width === 672);
+
+  await field(p).press("Shift+Enter");
+  assert.equal(await field(p).inputValue(), "\n");
+  await field(p).press("Enter"); // Only blanks.
+  await field(p).fill("");
+  await field(p).press("Tab");
+  assert.ok((await field(p).inputValue()).length > 0);
+  await field(p).fill("Plan the next release");
+
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Gemini 4 Neon").waitFor();
+  const slider = p.getByRole("slider", { name: "Reasoning" });
+  await slider.press("End");
+  await p.locator('[role=slider][aria-valuetext="Persistent"]').waitFor();
+  await shot(p, "manager-models");
+  const search = p.getByRole("combobox", { name: "Search models" });
+  await search.fill("neon");
+  await p.locator('[role=slider][aria-valuemax="1"]').waitFor(); // Asked for this one model.
+  await search.fill("claude opus");
+  await search.press("Enter");
+  await model(p, "Claude Opus 5.6, High").waitFor();
+  assert.equal(chat.manager().choice.model, "gpt-6.3-astra");
+  assert.equal(chat.sent.length, 0);
+
+  await loseAnswer(p, "**/messages");
+  await field(p).press("Enter");
+  await p.getByText("Can’t reach your core. Try again.", { exact: true }).waitFor();
+  assert.equal(await field(p).inputValue(), "Plan the next release");
+  await field(p).press("Enter");
+  const reply = said(p, "Manager").first();
+  await reply.getByText("Received", { exact: true }).waitFor();
+  await reply.getByText(/through claude-opus-5-6/).waitFor();
+  assert.equal(chat.sent.length, 2);
+  assert.deepEqual(chat.sent[0], chat.sent[1]);
+  assert.deepEqual((chat.sent[0]!.body as { change: unknown }).change, {
+    before: { account: "a-codex", model: "gpt-6.3-astra", reasoning: "high" },
+    next: { account: "a-claude", model: "claude-opus-5-6", reasoning: "high" },
+  });
+  assert.equal(await conversation(p).getByRole("article").count(), 2);
+  assert.equal(await field(p).inputValue(), "");
+  assert.equal(await reply.getByRole("blockquote").count(), 0); // It answers the message above.
+  assert.equal((await composer.boundingBox())!.y, before.y);
+  await shot(p, "manager-chat");
+
+  await reply.hover();
+  await button(p, "Copy message").last().click();
+  assert.match(await p.evaluate(() => navigator.clipboard.readText()), /^\*\*Received\*\* your message/);
+  await p.reload();
+  await reply.waitFor();
+  await model(p, "Claude Opus 5.6").waitFor();
+});
+
+test("keeps a draft for each conversation, and creates a member with the first message", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").waitFor();
+  await field(p).fill("Manager draft");
+  await button(p, "New member").click();
+  await p.waitForURL("**/pr-one/members/new");
+  await heading(p, "New member in Default");
+  assert.equal(await field(p).inputValue(), "");
+  assert.ok(await field(p).evaluate((el) => el === document.activeElement));
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await field(p).fill("Review pull request");
+  await p.getByLabel("Attach files").setInputFiles([notes, { ...notes, name: "wrong.txt" }]);
+  await button(p, "Remove wrong.txt").click();
+  await shot(p, "member-new");
+
+  await button(p, "Manager").click();
+  await model(p, "GPT-6.3 Astra").waitFor();
+  assert.equal(await field(p).inputValue(), "Manager draft");
+  await switchTo(p, "Default", "Second");
+  await p.getByText("Start your work in Second").waitFor();
+  assert.equal(await field(p).inputValue(), "");
+  await switchTo(p, "Second", "Default");
+  await button(p, "New member").click();
+  await model(p, "Claude Opus 5.6").waitFor();
+  assert.equal(await field(p).inputValue(), "Review pull request");
+
+  await loseAnswer(p, "**/members");
+  await field(p).press("Enter");
+  await p.getByText("Can’t reach your core. Try again.", { exact: true }).waitFor();
+  await button(p, "Send message").click();
+  await p.waitForURL(/\/members\/mb-/);
+  assert.deepEqual(chat.sent[0], chat.sent[1]);
+  assert.equal(chat.uploads, 1);
+  await said(p, "Member").getByText(/through claude-opus-5-6/).waitFor();
+  assert.equal(await said(p, "You").count(), 1);
+  assert.equal(await button(p, "Review pull request").getAttribute("aria-current"), "page");
+  assert.equal(chat.members.get("pr-one")!.length, 2);
+  await shot(p, "member-chat");
+  const [download] = await Promise.all([p.waitForEvent("download"), p.getByRole("link", { name: "notes.txt" }).click()]);
+  assert.equal(download.suggestedFilename(), "notes.txt");
+
+  // The draft of a new member is empty again.
+  await button(p, "New member").click();
+  await heading(p, "New member in Default");
+  assert.equal(await field(p).inputValue(), "");
+});
+
+test("does not pull the person back when a slow upload ends", async () => {
+  const { fake } = await two();
+  const p = await paired(fake, { path: "/projects/pr-one/members/new" });
+  await model(p, "GPT-6.3 Astra").waitFor();
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await p.route("**/attachments?*", async (route) => (await held, route.continue()));
+  await field(p).fill("Slow work");
+  await p.getByLabel("Attach files").setInputFiles(notes);
+  await field(p).press("Enter");
+  await button(p, "Manager").click();
+  await p.getByText("Start your work in Default").waitFor();
+  release();
+  await button(p, "Slow work").waitFor();
+  assert.equal(new URL(p.url()).pathname, "/");
+});
+
+test("checks files before it takes them", async () => {
+  const { fake } = await two();
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").waitFor();
+  const input = p.getByLabel("Attach files");
+  await input.setInputFiles(Array.from({ length: 257 }, (_, i) => ({ ...notes, name: i + ".txt" })));
+  await p.getByText("Attach up to 256 files at a time.").first().waitFor();
+  await input.setInputFiles(notes);
+  await button(p, "Send message").click();
+  await p.getByText("Add a message to send these files.").first().waitFor();
+  assert.equal(await p.getByRole("button", { name: /^Remove / }).count(), 1);
+});
+
+test("uploads again after Core refused the files, and shows a model that changed elsewhere", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  chat.set(chat.manager(), { choice: { account: "a-codex", model: "basic" } });
+  await field(p).fill("Use the other model");
+  await p.getByLabel("Attach files").setInputFiles(notes);
+  await field(p).press("Enter");
+  await p.getByText("The model changed elsewhere. Check the current model before sending again.").first().waitFor();
+  await model(p, "Basic").waitFor();
+  assert.equal(await field(p).inputValue(), "Use the other model");
+  await button(p, "Remove notes.txt").waitFor();
+  assert.equal(chat.messages.size, 0);
+
+  const keys = new Set<string | undefined>();
+  for (const [status, code, text] of [
+    [400, "invalid", "Check the message and files, then try again."],
+    [409, "conflict", "This message was already submitted with different content."],
+  ] as const) {
+    await p.route("**/messages", (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      keys.add(route.request().headers()["idempotency-key"]);
+      return route.fulfill({ status, json: { code, message: "" } });
+    });
+    await field(p).press("Enter");
+    await p.getByText(text).first().waitFor();
+    await p.unroute("**/messages");
+  }
+  assert.equal(keys.size, 2);
+  await field(p).press("Enter");
+  await said(p, "Manager").waitFor();
+  assert.equal(chat.uploads, 3);
+});
+
+test("marks a message as read only when the person can see it", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const member = chat.add("pr-one", "Review pull request");
+  const manager = chat.manager();
+  chat.write(manager, "Hello");
+  const p = await paired(fake, { viewport: phone });
+  const other = await paired(fake, { name: "Other", path: "/settings" });
+  await said(p, "You").waitFor();
+  await button(p, "Open sidebar").click();
+  await p.bringToFront();
+  chat.reply(manager, "Update from the manager");
+  chat.reply(member, "Line of context\n\n".repeat(35));
+  await dots(p).nth(1).waitFor();
+  assert.equal(await button(p, "Manager").getAttribute("aria-description"), "Unread messages");
+  assert.deepEqual(chat.reads, []); // The drawer covers it.
+  await shot(p, "unread-members");
+
+  await button(p, "Review pull request").click();
+  await p.waitForFunction(() => document.querySelectorAll(".sidebar-tab[data-unread]").length === 1);
+  assert.equal(member.unread, 0);
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  await p.locator('.conversation[data-bottom="true"]').waitFor();
+  const last = chat.reply(member, "One more reply");
+  await p.getByText("One more reply").waitFor();
+  await p.waitForTimeout(500);
+  assert.equal(member.unread, last.number);
+  assert.equal(await conversation(p).evaluate((el) => el.scrollTop), 0); // Reading above stays undisturbed.
+  await conversation(p).evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await p.waitForFunction(() => document.querySelectorAll(".sidebar-tab[data-unread]").length === 1);
+  assert.equal(member.unread, 0);
+
+  // Headless pages always say that they have the focus.
+  await p.evaluate(() => Object.defineProperty(document, "hasFocus", { value: () => false, configurable: true }));
+  await button(p, "Open sidebar").click();
+  await button(p, "Manager").click();
+  await p.getByText("Update from the manager").waitFor();
+  await p.waitForTimeout(500);
+  assert.ok(manager.unread);
+  await p.route("**/read", (route) => route.abort(), { times: 1 }); // A failure is tried again.
+  await p.evaluate(() => {
+    delete (document as { hasFocus?: unknown }).hasFocus;
+    dispatchEvent(new Event("focus"));
+  });
+  await p.waitForFunction(() => !document.querySelector(".sidebar-tab[data-unread]"), undefined, { timeout: 8000 });
+  assert.equal(manager.unread, 0);
+  await button(other, "Back to dashboard").click();
+  await button(other, "Manager").waitFor();
+  assert.equal(await dots(other).count(), 0);
+});
+
+test("loads earlier messages without moving, and catches up over several pages", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  chat.page = 10;
+  const manager = chat.manager();
+  const question = chat.write(manager, "The first question");
+  for (let i = 1; i <= 24; i++) chat.write(manager, `Note ${i}\n\nwith more lines`);
+  const p = await paired(fake);
+  await p.getByText("Note 24").waitFor();
+  assert.equal(await said(p, "You").count(), 10);
+  await conversation(p).evaluate((el) => (el.scrollTop = 0));
+  const top = async () => (await p.getByText("Note 15").boundingBox())!.y;
+  const before = await top();
+  await button(p, "Load earlier messages").click();
+  await p.getByText("Note 5", { exact: false }).first().waitFor();
+  assert.ok(Math.abs((await top()) - before) < 2, "the page jumped");
+  await button(p, "Load earlier messages").click();
+  await p.getByText("The first question").waitFor();
+  assert.equal(await button(p, "Load earlier messages").count(), 0);
+
+  fake.offline = true;
+  fake.cut();
+  for (let i = 1; i <= 24; i++) chat.write(manager, "Missed " + i);
+  const reply = chat.reply(manager, "An answer to something older", question);
+  fake.offline = false;
+  await said(p, "Manager").waitFor();
+  assert.equal(await said(p, "You").count(), 49);
+  assert.equal(await said(p, "Manager").getByRole("blockquote").textContent(), "The first question");
+  const shown = await conversation(p).getByRole("article").allTextContents();
+  assert.ok(shown.findIndex((text) => text.startsWith("Missed 1")) < shown.findIndex((text) => text.startsWith("Missed 24")));
+
+  // What the person sends brings them to the end.
+  await field(p).fill("Thanks");
+  await field(p).press("Enter");
+  await p.locator('.conversation[data-bottom="false"]').waitFor();
+  await p.waitForFunction(() => !document.querySelector(".sidebar-tab[data-unread]"));
+  assert.deepEqual(chat.reads.at(-1), { member: manager.id, number: reply.number });
+  await p.getByRole("status", { name: "Waiting for the manager" }).waitFor();
+});
+
+test("shows replies as Markdown and never loads something from elsewhere", async () => {
+  const { fake, chat } = await two();
+  chat.reply(
+    chat.manager(),
+    [
+      "# Plan\n\n| Step | Done |\n|---|---|\n| One | yes |\n\n- [x] checked\n\n```sh\nmake check\n```",
+      "[a link](https://example.test/a) ![a picture](https://example.test/b.png) <img src=https://example.test/c.png>",
+    ].join("\n\n"),
+  );
+  const p = await paired(fake);
+  const requests: string[] = [];
+  p.on("request", (request) => requests.push(request.url()));
+  const reply = said(p, "Manager");
+  await reply.getByRole("table").waitFor();
+  await reply.getByRole("heading", { name: "Plan" }).waitFor();
+  assert.equal(await reply.locator("img").count(), 0);
+  for (const name of ["a link", "a picture"]) {
+    const link = reply.getByRole("link", { name });
+    assert.equal(await link.getAttribute("target"), "_blank");
+    assert.equal(await link.getAttribute("rel"), "noreferrer");
+  }
+  assert.ok(requests.every((url) => url.startsWith(fake.origin)));
+  await shot(p, "markdown");
+});
+
+test("says why a member does not work, and resumes it with its own model", async () => {
+  const { fake, chat } = await two();
+  const member = chat.add("pr-one", "Night shift", { stop: { reason: "paused", resume: true } });
+  const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
+  await p.getByText("Member paused.").waitFor();
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await button(p, "Resume").click();
+  await p.getByText("Member paused.").waitFor({ state: "detached" });
+  assert.equal(member.choice.model, "gpt-6.3-astra");
+  await model(p, "Claude Opus 5.6").waitFor(); // The draft stays.
+
+  chat.set(member, { stop: { reason: "limit_reached", resume: false } });
+  await p.getByText("Usage limit reached. Waiting for the provider to reset.").waitFor();
+  assert.equal(await button(p, "Resume").count(), 0);
+  chat.set(member, { archived: true, stop: { reason: "paused", resume: true } });
+  await p.getByText("Member paused.").waitFor();
+  await p.getByRole("img", { name: "Archived" }).waitFor();
+  assert.equal(await button(p, "Resume").count(), 0);
+  await field(p).fill("Come back");
+  await field(p).press("Enter");
+  await said(p, "Member").waitFor();
+  await p.getByRole("img", { name: "Archived" }).waitFor({ state: "detached" });
+});
+
+test("lists the newest member first, and returns to the Manager when one is gone", async () => {
+  const { fake, chat } = await two();
+  chat.add("pr-one", "Older");
+  const gone = chat.add("pr-one", "Newer");
+  const p = await paired(fake, { path: `/projects/pr-one/members/${gone.id}` });
+  await heading(p, "Newer");
+  assert.deepEqual(await p.locator(".members li").allTextContents(), ["Newer", "Older"]);
+  await button(p, "Older").click();
+  await heading(p, "Older");
+  await p.goBack();
+  await heading(p, "Newer");
+  chat.members.set("pr-one", chat.members.get("pr-one")!.filter((member) => member !== gone));
+  fake.changed("member", gone.id);
+  await p.waitForURL(fake.origin + "/");
+  await p.getByText("Start your work in Default").waitFor();
+  assert.deepEqual(await p.locator(".members li").allTextContents(), ["Older"]);
+});
+
+test("finds models, and asks for one if the saved one is not allowed", async () => {
+  const { fake, chat } = await two();
+  chat.accounts.push(fakeAccount("a-second", "claude", "Work", "work@example.test"));
+  chat.models.set("a-second", undefined);
+  chat.models.set("a-codex", []);
+  const p = await paired(fake);
+  await model(p, "").waitFor();
+  await field(p).fill("Hello");
+  await field(p).press("Enter");
+  await p.getByText("Choose an available model to send a message.").first().waitFor();
+  assert.equal(chat.sent.length, 0);
+  // One account that fails does not hide the others.
+  await button(p, "Reload models").waitFor();
+  chat.models.set("a-second", [fakeModel("claude-haiku", "Haiku", { reasoning: ["low"] })]);
+  await button(p, "Reload models").click();
+  await option(p, "Haiku").waitFor();
+  assert.ok((await p.locator(".model-provider").allTextContents()).includes("Claude · work@example.test"));
+  const search = p.getByRole("combobox", { name: "Search models" });
+  await search.fill("work haiku");
+  assert.equal(await p.getByRole("option").count(), 1);
+  await search.fill("nothing");
+  await p.getByText("No models found").waitFor();
+  await search.fill("");
+  await button(p, "By account").click();
+  assert.deepEqual(await p.getByRole("option").allTextContents(), ["Claude Opus 5.6", "Gemini 4 Neon", "Haiku"]);
+  await search.press("ArrowDown");
+  await search.press("Enter");
+  await model(p, "").click();
+  await field(p).waitFor();
+});
+
+test("fits a phone", async () => {
+  const { fake } = await two();
+  const p = await paired(fake, { viewport: phone });
+  await model(p, "GPT-6.3 Astra").waitFor();
+  await field(p).fill("Plan the next release");
+  await p.getByLabel("Attach files").setInputFiles(notes);
+  await button(p, "Send message").click();
+  await said(p, "Manager").waitFor();
+  await shot(p, "manager-phone");
+  await button(p, "Composer settings").click();
+  await p.getByRole("combobox", { name: "Search models" }).waitFor();
+  await shot(p, "manager-picker-phone");
+});

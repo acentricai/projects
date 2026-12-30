@@ -1,0 +1,174 @@
+.prompt-wrap {
+  flex: none;
+  margin-top: auto;
+  padding: 16px 34px max(24px, env(safe-area-inset-bottom));
+}
+.prompt-box {
+  width: 100%;
+  max-width: 672px;
+  margin-inline: auto;
+  /* The hairline is one device pixel at 2x. Soften only its gradient. */
+  --drift: #5b2a4abf, #5a3a2abf, #45306abf, #2a3a6abf, #5a2a5abf, #5b2a4abf;
+  --prompt-shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 6px 20px -6px rgb(0 0 0 / 0.6);
+  --prompt-focus:
+    0 1px 2px rgb(0 0 0 / 0.5), 0 14px 34px -10px rgb(0 0 0 / 0.8);
+  display: flex;
+  flex-direction: column;
+  min-height: 106px;
+  padding: 10px;
+  gap: 12px;
+  border: var(--hair) solid transparent;
+  border-radius: 18px;
+  background:
+    linear-gradient(var(--card), var(--card)) padding-box,
+    linear-gradient(100deg, var(--drift)) border-box;
+  background-size:
+    100% 100%,
+    200% 100%;
+  animation: prompt-drift calc(9s * var(--speed)) ease-in-out infinite alternate;
+  box-shadow: var(--prompt-shadow);
+  transition: box-shadow var(--panel) var(--out);
+}
+:root[data-theme="light"] .prompt-box {
+  --drift: #f8bfdcbf, #fcd3bbbf, #e3cdfbbf, #c3d3fcbf, #f2c2e6bf, #f8bfdcbf;
+  --prompt-shadow:
+    0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px -6px rgb(0 0 0 / 0.1);
+  --prompt-focus:
+    0 1px 2px rgb(0 0 0 / 0.05), 0 14px 34px -10px rgb(0 0 0 / 0.2);
+}
+.prompt-box:focus-within {
+  box-shadow: var(--prompt-focus);
+}
+@keyframes prompt-drift {
+  from {
+    background-position:
+      0 0,
+      0% 0;
+  }
+  to {
+    background-position:
+      0 0,
+      100% 0;
+  }
+}
+.prompt-editor {
+  position: relative;
+  display: flex;
+  padding: 4px 4px 0;
+}
+.prompt-editor textarea,
+.prompt-hint {
+  font: 400 14px/22px var(--sans);
+  padding-left: 4px;
+}
+.prompt-editor textarea {
+  resize: none;
+  outline: none;
+  field-sizing: content;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  max-height: min(200px, 30dvh);
+  overflow-y: auto;
+  scrollbar-width: none;
+  color: var(--ink);
+}
+.prompt-editor textarea::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.prompt-hint {
+  position: absolute;
+  inset: 4px 4px auto;
+  color: var(--muted);
+  opacity: 0.8;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  max-height: 44px;
+}
+.prompt-hint span {
+  display: block;
+  animation: prompt-swap calc(600ms * var(--speed)) var(--smooth) both;
+}
+@keyframes prompt-swap {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+    filter: blur(0);
+  }
+}
+.prompt-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  translate: 0 -1px;
+  height: 20px;
+  padding-inline: 4px;
+  border: var(--stroke);
+  border-radius: 4px;
+  margin-left: 8px;
+  font: 400 10px/22px var(--sans);
+}
+.prompt-tools {
+  container-type: inline-size;
+  animation: ade-fade var(--enter) var(--smooth) backwards;
+}
+.prompt-tools svg.lucide {
+  stroke-width: 1.5;
+}
+.prompt-actions {
+  gap: 4px;
+}
+.prompt-divider {
+  width: var(--hair);
+  height: 16px;
+  margin-inline: 4px;
+  background: var(--line);
+}
+.prompt-icon,
+.prompt-send {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  color: var(--secondary);
+  border-radius: var(--radius-control);
+  transition:
+    background-color var(--ui),
+    color var(--ui),
+    opacity var(--ui);
+}
+.prompt-icon:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+.prompt-send {
+  height: 32px;
+  width: 32px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.prompt-send svg {
+  translate: -1px 1px;
+}
+.prompt-send:hover {
+  opacity: 0.9;
+}
+@media (width < 768px) {
+  .prompt-wrap {
+    padding-inline: 16px;
+  }
+}
+@media (hover: none) and (pointer: coarse) {
+  .prompt-hint kbd {
+    display: none;
+  }
+}
