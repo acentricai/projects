@@ -2,12 +2,14 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/v2"
 	"net/http"
 	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -30,7 +32,15 @@ import (
 func TestOwnerMembers(t *testing.T) {
 	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	log := events.New()
-	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
+	turns := make(chan *scripted.Turn, 1)
+	model := scripted.New(func(x *scripted.Turn) {
+		if strings.Contains(x.Request.Input, "show the phase") {
+			turns <- x
+		} else {
+			x.Finish("done")
+		}
+	})
+	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": model.Open})
 	t.Cleanup(ac.Close)
 	account, err := ac.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
 	check(t, err)
@@ -229,4 +239,51 @@ func TestOwnerMembers(t *testing.T) {
 	call(operator, "DELETE", path+"/"+string(manager.Member), "", nil, 403, nil)
 	call(operator, "DELETE", "/v1/projects/p-other/members/"+string(second.ID), "", nil, 404, nil)
 	call(operator, "GET", path+"/"+string(second.ID), "", nil, 200, nil)
+
+	// What a member does right now.
+	write(func(tx *store.Tx) error {
+		return engine.Enqueue(tx, manager.Agent, loop.Input{Key: "go", Kind: loop.KindSystem, Text: "show the phase", Delivery: team.Direct})
+	})
+	began := time.Now()
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- engine.Run(ctx, lookupTool{}) }()
+	t.Cleanup(func() { stop(); ac.Close(); check(t, <-done) })
+	x := <-turns
+	call(operator, "GET", path+"/"+string(manager.Member), "", nil, 200, &now)
+	if !now.Busy || now.Phase != api.PhaseInference || now.PhaseSince.Before(began) || now.PhaseSince.After(time.Now()) {
+		t.Fatalf("%+v", now)
+	}
+	x.Finish("done")
+	for deadline := time.Now().Add(10 * time.Second); now.Busy; time.Sleep(time.Millisecond) {
+		now = api.Member{}
+		call(operator, "GET", path+"/"+string(manager.Member), "", nil, 200, &now)
+		if time.Now().After(deadline) {
+			t.Fatalf("%+v", now)
+		}
+	}
+	if now.Phase != "" || !now.PhaseSince.IsZero() {
+		t.Fatalf("the turn has ended, but the member still does something: %+v", now)
+	}
+}
+
+func TestMemberPhase(t *testing.T) {
+	at := time.Now()
+	for _, c := range []struct {
+		what string
+		st   loop.Status
+		want api.Phase
+	}{
+		{"idle", loop.Status{}, ""},
+		{"before the turn is stored", loop.Status{Phase: loop.Starting, Since: at}, api.PhaseStarting},
+		{"compacting", loop.Status{Run: "run", Phase: loop.Compacting, Since: at}, api.PhaseCompacting},
+		{"still settling", loop.Status{Run: "run", Phase: loop.Settling, Since: at}, api.PhaseSettling},
+		{"settled", loop.Status{Phase: loop.Settling, Since: at}, ""},
+		{"recovering", loop.Status{Run: "run", Problem: loop.ReconciliationRequired, Recovering: at}, api.PhaseRecovering},
+		{"waiting to recover", loop.Status{Run: "run", Problem: loop.ReconciliationRequired}, ""},
+	} {
+		if got, since := phase(c.st); got != c.want || got != "" && !since.Equal(at) || got == "" && !since.IsZero() {
+			t.Errorf("%s: %q since %v", c.what, got, since)
+		}
+	}
 }
