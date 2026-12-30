@@ -48,6 +48,7 @@ type process struct {
 	probes   chan<- probe
 	busy     atomic.Int32          // So many leases fail before anything is sent.
 	failure  atomic.Pointer[error] // Of the next turn, before anything is sent.
+	reason   atomic.Pointer[error] // Of the next turn that ends early.
 	unsteady atomic.Pointer[provider.SteerReceipt]
 	asked    atomic.Pointer[question]
 }
@@ -244,7 +245,13 @@ func (c conversation) Run(ctx context.Context, r provider.RunRequest, h provider
 	if err := c.p.failure.Swap(nil); err != nil {
 		return provider.Result{}, *err
 	}
-	return c.Session.Run(ctx, r, h)
+	result, err := c.Session.Run(ctx, r, h)
+	if err != nil {
+		if reason := c.p.reason.Swap(nil); reason != nil {
+			err = errors.Join(err, *reason)
+		}
+	}
+	return result, err
 }
 
 func (c conversation) Status(ctx context.Context) (provider.SessionStatus, error) {

@@ -61,11 +61,11 @@ func (w *world) waiting(a team.Subject) (x wait) {
 	return x
 }
 
-// expire makes a wait due now.
-func (w *world) expire(a team.Subject) {
+// expire moves the time of a wait. A known reset has passed then.
+func (w *world) expire(a team.Subject, due time.Time) {
 	w.t.Helper()
 	w.write(func(tx *store.Tx) error {
-		_, err := tx.Exec(`UPDATE waits SET due=1 WHERE agent=?`, a.Agent)
+		_, err := tx.Exec(`UPDATE waits SET due=?, reset=min(reset, 1) WHERE agent=?`, due.UnixNano(), a.Agent)
 		tx.AfterCommit(w.loop.signal)
 		return err
 	})
@@ -110,25 +110,28 @@ func limited(w *world, reset time.Time) team.Subject {
 // confirms it. This also holds for a direct message, and after a crash.
 func TestLimit(t *testing.T) {
 	w := newWorld(t, nil)
-	reset := soon(time.Second)
+	reset := soon(time.Hour)
 	a := limited(w, reset)
 	if st := w.status(a); st.Waiting != Limit || !st.Until.Equal(reset) || st.Activity != Idle || st.Inputs != 1 {
 		t.Fatal(st)
 	}
 	w.send(a, "two", team.Notice)
 	w.send(a, "three", team.Direct)
-	quiet(t, "asked before the limit renews", w.probes)
 	w.restart()
+	quiet(t, "asked before the limit renews", w.probes)
+	due := time.Now().Add(200 * time.Millisecond)
+	w.expire(a, due)
 	p := receive(t, w.probes)
-	if time.Now().Before(reset) || p.account != w.account || p.model != scripted.Model {
+	if time.Now().Before(due) || p.account != w.account || p.model != scripted.Model {
 		t.Fatal(p)
 	}
 	if st := w.status(a); st.Activity != Idle || st.Problem != LimitReached || !st.Until.IsZero() {
 		t.Fatal(st)
 	}
-	reset = soon(200 * time.Millisecond)
+	reset = soon(2 * time.Hour)
 	p.limits <- limits(w.account, accounts.LimitWindow{ID: "week", Exhausted: true, ResetsAt: reset})
 	w.wait(a, "waiting for the new time", func(st Status) bool { return st.Until.Equal(reset) })
+	w.expire(a, time.Now())
 	p = receive(t, w.probes)
 	quiet(t, "started without an answer", w.turns)
 	p.limits <- limits(w.account, accounts.LimitWindow{ID: "week"})
@@ -155,7 +158,8 @@ func TestLateLimitAnswer(t *testing.T) {
 	start := func(t *testing.T) (*world, team.Subject, id.Account, probe) {
 		w := newWorld(t, nil)
 		other := w.register("scripted")
-		a := limited(w, soon(50*time.Millisecond))
+		a := limited(w, soon(time.Hour))
+		w.expire(a, time.Now())
 		return w, a, other, receive(t, w.probes)
 	}
 	finish := func(w *world, a team.Subject, account id.Account) {
@@ -233,18 +237,18 @@ func TestLimitWithoutTime(t *testing.T) {
 		}
 	}
 	delayed(1, 30*time.Second)
-	w.expire(a)
+	w.expire(a, time.Now())
 	receive(t, w.probes).err <- provider.ErrLimitsUnavailable
 	delayed(2, time.Minute)
-	w.expire(a)
+	w.expire(a, time.Now())
 	receive(t, w.probes).limits <- accounts.Limits{Account: w.account, CheckedAt: time.Now(), Unavailable: provider.LimitsUnsupported}
 	delayed(3, 2*time.Minute)
 	reset := soon(time.Hour)
-	w.expire(a)
+	w.expire(a, time.Now())
 	receive(t, w.probes).limits <- limits(w.account, accounts.LimitWindow{ID: "week", Exhausted: true, ResetsAt: reset})
 	w.wait(a, "waiting for the time", func(st Status) bool { return st.Until.Equal(reset) })
 	// The next turn has to report this, because somebody must sign in.
-	w.expire(a)
+	w.expire(a, time.Now())
 	receive(t, w.probes).err <- provider.ErrNotSignedIn
 	receive(t, w.turns).Finish("done")
 	w.settled(a)
@@ -369,9 +373,35 @@ func TestLimitEvidence(t *testing.T) {
 	quiet(t, "asked about the limits of another provider", w.probes)
 }
 
-// A limit that ends a turn in the middle is kept while the turn is settled, and is
-// not replaced by the delay of a failure.
+// A limit can come in the middle of a turn. What the turn did is not lost, and not
+// done again.
 func TestLimitDuringTurn(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.send(a, "one", team.Direct)
+	x := receive(t, w.turns)
+	tool := called(t, w, x, "one")
+	close(tool.done)
+	reset := soon(time.Hour)
+	var limit error = &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: reset}
+	w.reason.Store(&limit)
+	x.Lose(provider.NativeRunInterrupted, "")
+	w.wait(a, "at the limit", func(st Status) bool {
+		return st.Phase == "" && st.Problem == LimitReached && st.Until.Equal(reset) && st.Inputs == 1
+	})
+	w.resume(a)
+	y := receive(t, w.turns)
+	if y.Config.ID != x.Config.ID || !strings.Contains(y.Request.Input, "input one") || !strings.Contains(y.Request.Input, "completed") {
+		t.Fatal(y.Request.Input)
+	}
+	y.Finish("done")
+	w.settled(a)
+}
+
+// While nobody knows how the turn ended, its limit is kept. It is not replaced by
+// the shorter delay of a failure.
+func TestLimitWhileUncertain(t *testing.T) {
 	w := newWorld(t, nil)
 	a := w.member()
 	w.send(a, "one", team.Direct)
@@ -381,10 +411,8 @@ func TestLimitDuringTurn(t *testing.T) {
 	w.write(func(tx *store.Tx) error {
 		return errors.Join(w.loop.hold(tx, a, w.choice(), &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: reset}), w.loop.uncertain(tx, x))
 	})
-	_, grants, revision := w.choice(), w.grants, int64(0)
-	w.read(func(tx *store.Tx) (err error) { _, _, revision, err = team.Assignment(tx, a.Agent); return err })
 	failure := errors.Join(ErrUnsettled, &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: reset}, provider.ErrWorkerLost)
-	check(t, w.loop.failed(t.Context(), admission{Subject: a, choice: w.choice(), grants: grants, revision: revision}, failure))
+	check(t, w.loop.failed(t.Context(), admission{Subject: a, choice: w.choice()}, failure))
 	if x := w.waiting(a); x.reason != Limit || x.attempts != 1 || !moment(x.due).Equal(reset) {
 		t.Fatal(x)
 	}
