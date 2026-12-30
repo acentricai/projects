@@ -249,7 +249,12 @@ func TestCrashDuringAbandon(t *testing.T) {
 			w.crash(release)
 			receive(t, done)
 			if point == abandonPoints[0] {
-				w.wait(a, "stuck", func(st Status) bool { return st.Stuck && st.Run == run })
+				// It is stuck as before. Until Run has begun, giving it up is refused.
+				w.wait(a, "stuck", func(st Status) bool {
+					w.loop.mu.Lock()
+					defer w.loop.mu.Unlock()
+					return st.Stuck && st.Run == run && w.loop.tools != nil
+				})
 				check(t, w.abandon(run))
 			}
 			y := receive(t, w.turns)
