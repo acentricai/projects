@@ -202,6 +202,15 @@ func (d *desk) models() string {
 	return strings.Join(out, " ")
 }
 
+// has gives an agent a turn in this state on the first account.
+func (d *desk) has(a team.Subject, state string) {
+	d.t.Helper()
+	check(d.t, d.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT OR REPLACE INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state) VALUES(?,?,'s','scripted',?,'m','',0,?)`, "r-"+a.Agent, a.Agent, d.one, state)
+		return err
+	}))
+}
+
 func (d *desk) inputs() int { return d.received(d.member) }
 
 func (d *desk) received(who team.Subject) int {
@@ -308,6 +317,43 @@ func TestChatChangeOnSend(t *testing.T) {
 	want(t, err, problem.Invalid)
 	if d.models() != "two both both both" || d.inputs() != 2 {
 		t.Fatal(d.models(), d.inputs())
+	}
+}
+
+// Only the old account can tell how an uncertain turn ended, so the choice stays, and
+// the message with it. Nothing of it is used up: the same request works later.
+func TestChangeWhileUncertain(t *testing.T) {
+	d := newDesk(t)
+	start := accounts.Choice{Account: d.one, Model: scripted.Model}
+	switched := accounts.Choice{Account: d.two, Model: "both"}
+	a, err := d.Messages.Upload(t.Context(), d.member.Project, "note", strings.NewReader("text"))
+	check(t, err)
+	msg := OwnerMessage{Project: d.member.Project, To: d.member.Member, Key: "k", Content: "Go on", Attachments: []id.Attachment{a.ID}, Change: &Change{start, switched}}
+	for _, who := range []team.Subject{d.member, d.b} {
+		d.has(who, "uncertain")
+		_, err = d.SendOwner(t.Context(), msg)
+		want(t, err, problem.Busy)
+		if d.models() != "one scripted both old" || d.inputs() != 0 {
+			t.Fatal(d.models(), d.inputs())
+		}
+		if who == d.b {
+			d.has(who, "rolled_back")
+		}
+	}
+	// Without a change, the message is stored and waits.
+	_, err = d.owner("plain", nil)
+	check(t, err)
+	d.has(d.member, "rolled_back")
+	first, err := d.SendOwner(t.Context(), msg)
+	check(t, err)
+	if d.models() != "two both both both" || d.inputs() != 2 || len(first.Attachments) != 1 {
+		t.Fatal(d.models(), d.inputs(), first)
+	}
+	d.has(d.member, "uncertain")
+	again, err := d.SendOwner(t.Context(), msg)
+	check(t, err)
+	if again.ID != first.ID || d.inputs() != 2 {
+		t.Fatal(again)
 	}
 }
 

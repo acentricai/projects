@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/v2"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/automations"
+	"github.com/acentricai/projects/core/internal/commands"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
@@ -26,7 +28,7 @@ import (
 )
 
 func TestOwnerMembers(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	log := events.New()
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
@@ -89,7 +91,7 @@ func TestOwnerMembers(t *testing.T) {
 		t.Fatalf("%+v", first)
 	}
 	call(client, "POST", path, "a", api.CreateMember{Content: content, Choice: choice}, 200, &again)
-	if again != first {
+	if !reflect.DeepEqual(again, first) {
 		t.Fatalf("created another one: %+v", again)
 	}
 	call(client, "POST", path, "a", api.CreateMember{Content: "other", Choice: choice}, 409, nil)
@@ -108,7 +110,7 @@ func TestOwnerMembers(t *testing.T) {
 		return err
 	}))
 	// The file is used now, which matters only for another request.
-	if call(client, "POST", path, "b", test, 200, &again); again != second {
+	if call(client, "POST", path, "b", test, 200, &again); !reflect.DeepEqual(again, second) {
 		t.Fatalf("created another one: %+v", again)
 	}
 	call(client, "POST", path, "c", test, 400, nil)
@@ -163,7 +165,7 @@ func TestOwnerMembers(t *testing.T) {
 
 	// The rest is for the operator.
 	one := path + "/" + string(first.ID)
-	for _, r := range []struct{ method, path string }{{"GET", one}, {"DELETE", one}, {"POST", one + "/archive"}, {"POST", one + "/unarchive"}, {"GET", one + "/setup/logs"}, {"PATCH", one}} {
+	for _, r := range []struct{ method, path string }{{"GET", one}, {"PATCH", one}, {"DELETE", one}, {"POST", one + "/archive"}, {"POST", one + "/unarchive"}, {"GET", one + "/setup/logs"}, {"GET", one + "/activity"}} {
 		call(client, r.method, r.path, "", nil, 404, nil)
 	}
 	var now, edited api.Member
@@ -186,14 +188,23 @@ func TestOwnerMembers(t *testing.T) {
 			Current api.Member    `json:"current"`
 		}
 		call(operator, "PATCH", one, "", in, 409, &refused)
-		if refused.Code != api.CodeConflict || refused.Current != edited {
+		if refused.Code != api.CodeConflict || !reflect.DeepEqual(refused.Current, edited) {
 			t.Fatalf("%+v", refused)
 		}
 	}
 	call(operator, "PATCH", one, "", api.EditMember{Revision: edited.Revision, Name: "Not", Choice: &api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
 	call(operator, "GET", one, "", nil, 200, &now)
-	if now != edited {
+	if !reflect.DeepEqual(now, edited) {
 		t.Fatal("changed only a part", now)
+	}
+	var seen api.Activity
+	call(operator, "GET", one+"/activity", "", nil, 200, &seen)
+	if seen.Current == nil || len(seen.Current)+len(seen.Recent) != 0 {
+		t.Fatal(seen)
+	}
+	call(operator, "GET", one+"/activity?agent=ag-other", "", nil, 404, nil)
+	for _, q := range []string{"limit=0", "after=-1", "through=3", "kind=else", "limit=1&limit=2", "agent=", "after=", "limit=", "kind=", "kind=tool_call&kind=tool_call"} {
+		call(operator, "GET", one+"/activity?"+q, "", nil, 400, nil)
 	}
 	call(operator, "GET", one+"/setup/logs", "", nil, 404, nil)
 	if !now.Machine.Retryable {

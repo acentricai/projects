@@ -239,7 +239,7 @@ test("manages the accounts at the providers", async () => {
   assert.equal(core.accounts.accounts[4]!.compaction, 0);
 
   await press(last, "Sign out");
-  await last.getByText("Sign out of Claude?").waitFor();
+  await last.getByText("Sign out of Claude · Other tab?").waitFor();
   await press(last, "Sign out");
   await last.getByText("Signed out").waitFor();
   await press(last, "Reconnect");

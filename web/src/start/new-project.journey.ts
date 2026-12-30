@@ -177,6 +177,31 @@ test("creates on a personal Machine", async () => {
   assert.deepEqual([machine, size], ["mac", undefined]);
 });
 
+test("connects a computer without losing the draft, and chooses it", async () => {
+  const { core, p } = await begin();
+  await name(p).fill("Atlas");
+  await button(p, "Continue").click();
+  await button(p, "Continue").click();
+  await button(p, "Connect a computer").click();
+  await p.getByRole("dialog").getByText("Studio Mac").waitFor();
+  await p.keyboard.press("Escape"); // Closes the window only.
+  await heading(p, "Set up Atlas’s manager");
+  await button(p, "Connect a computer").click();
+  await button(p, "Connect machine").click();
+  await button(p, "Copy command").waitFor();
+  await shot(p, "new-connect");
+  await p.setViewportSize(phone);
+  await shot(p, "new-connect-phone");
+  core.machines.push({ id: core.links[0]!.id, name: "Laptop", os: "linux", arch: "amd64", online: true, available: true });
+  core.fake.changed("machine", core.links[0]!.id);
+  await button(p, "Machine, Laptop").waitFor();
+  await p.getByRole("dialog").waitFor({ state: "detached" });
+  await button(p, "Create project").click();
+  await button(p, "Open sidebar").click();
+  await button(p, "Project, Atlas").waitFor();
+  assert.equal(core.created[0]!.body.machine, core.links[0]!.id);
+});
+
 test("returns to the models when they have changed, and allows nothing new", async () => {
   const { core, p } = await begin();
   await name(p).fill("Atlas");

@@ -221,13 +221,13 @@ func TestSubagentLimit(t *testing.T) {
 	now := time.Now().UTC()
 	child := team.ChildInfo{Agent: id.New[id.Agent]()}
 	st := loop.Status{Waiting: loop.Limit, Problem: loop.LimitReached, WaitReason: "usage", NextCheck: now.Add(time.Minute), Until: now.Add(time.Hour)}
-	row := childSummary(child, st, nil)
+	row := childSummary(child, st, false)
 	info := detailsOfChild(row, child, st, nil)
 	if row.WaitingFor != "provider_limit" || row.Error != "" || info.Error != nil || info.NextCheck != st.NextCheck || info.ResumeAt != st.Until || info.WaitReason != "usage" {
 		t.Fatal(info)
 	}
 	st = loop.Status{Waiting: loop.Ready}
-	if v := childSummary(child, st, nil); v.WaitingFor != "manual_resume" || v.Error != "" {
+	if v := childSummary(child, st, false); v.WaitingFor != "manual_resume" || v.Error != "" {
 		t.Fatal(v)
 	}
 }

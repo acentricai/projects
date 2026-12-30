@@ -447,32 +447,25 @@ func TestUpdateMemberMeanwhile(t *testing.T) {
 // Nobody knows yet how an uncertain turn ended, so the choice of its agent stays.
 func TestUpdateMemberUncertain(t *testing.T) {
 	d := newDesk(t)
-	turn := func(a team.Subject, state string) {
-		t.Helper()
-		check(t, d.write(func(tx *store.Tx) error {
-			_, err := tx.Exec(`INSERT OR REPLACE INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state) VALUES(?,?,'s','scripted',?,'m','',0,?)`, "r-"+a.Agent, a.Agent, d.one, state)
-			return err
-		}))
-	}
 	edit := func(target error, e Edit) {
 		t.Helper()
 		_, _, err := d.members().Update(t.Context(), d.as(team.Member), e)
 		want(t, err, target)
 	}
-	turn(d.member, "uncertain")
+	d.has(d.member, "uncertain")
 	before := d.models()
 	edit(problem.Busy, Edit{Name: "Lost", Model: "old"})
 	if p, _ := d.profile(d.member.Member); p.Name != "Ada" || d.models() != before {
 		t.Fatal(p, d.models())
 	}
 	edit(nil, Edit{Name: "Fine"})
-	turn(d.member, "active")
-	turn(d.b, "uncertain")
+	d.has(d.member, "active")
+	d.has(d.b, "uncertain")
 	edit(nil, Edit{Model: "old"})
 	edit(problem.Busy, Edit{Account: d.two, Model: "both"})
 	if d.models() != "one old both old" {
 		t.Fatal(d.models())
 	}
-	turn(d.b, "active")
+	d.has(d.b, "active")
 	edit(nil, Edit{Account: d.two, Model: "both"})
 }

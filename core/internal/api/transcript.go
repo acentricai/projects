@@ -108,7 +108,14 @@ func transcriptAgent(tx *store.Tx, r *http.Request) (id.Agent, error) {
 	return agent.Agent, err
 }
 
+// transcriptWindow reads the filters of a request. One that is empty or given twice is
+// a mistake, and must not quietly show something else.
 func transcriptWindow(q url.Values) (window loop.Window, limit int, err error) {
+	for _, name := range []string{"agent", "after", "through", "limit", "kind"} {
+		if q.Has(name) && (len(q[name]) != 1 || q[name][0] == "") {
+			return window, 0, problem.Invalid.Errorf("%s needs exactly one value", name)
+		}
+	}
 	number := func(name string, or, most int64) int64 {
 		if !q.Has(name) {
 			return or
