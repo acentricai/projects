@@ -105,8 +105,8 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
-	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Messages: mail,
-		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
+	rules := automations.New(db, log, mail, jobs, ms.Ready)
+	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Messages: mail, Automations: rules}
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post}
 	callbacks := commands.Handlers{
 		// Setup already belongs to a project, even before a member can use it.
@@ -127,6 +127,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	if err := tools.RegisterMessages(registry, callers, post); err != nil {
+		return err
+	}
+	if err := tools.RegisterAutomations(registry, callers, rules, c.MachineOrigin); err != nil {
 		return err
 	}
 	server, err := handlers.New(
@@ -210,12 +213,13 @@ func Run(ctx context.Context, c Config) (err error) {
 	workers := []func() error{
 		func() error { log.ObserveMachines(ctx, db, machineSamples(ms)); return nil },
 		func() error { return jobs.Run(ctx, callbacks) },
+		func() error { rules.Run(ctx); return nil },
 		func() error { return engine.Run(ctx, native) },
 		func() error { return mail.Run(ctx) },
 		func() error { return server.Serve(ctx, client, operator) },
 	}
 	if inbound != nil {
-		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal) })
+		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal, rules) })
 	}
 	return runTogether(cancel, workers)
 }
