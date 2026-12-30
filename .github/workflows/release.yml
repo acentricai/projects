@@ -1,0 +1,28 @@
+# Build a release, not a deployment. Nothing connects to a server from here.
+name: release
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@v7
+        with: { go-version-file: go.mod }
+      - uses: actions/setup-node@v7
+        with: { node-version-file: .node-version }
+      - run: ./deploy/build.sh
+      - run: sudo bash deploy/test.sh dist/projects.run
+      - uses: actions/upload-artifact@v7
+        with:
+          name: projects-linux-amd64-${{ github.sha }}
+          path: |
+            dist/projects.run
+            dist/SHA256SUMS
+          if-no-files-found: error
