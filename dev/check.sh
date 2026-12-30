@@ -15,6 +15,18 @@ step() {
 	echo "  $(($(date +%s) - start)) s"
 }
 
+# Checking the list alone would let someone edit a released schema and
+# regenerate its checksum. Allow new files, never edits, renames or removals.
+schemas() {
+	from=$(git merge-base "$base" HEAD)
+	old=$(git diff --no-renames --name-only --diff-filter=MDT "$from" -- \
+		'core/internal/*/schema/*.sql' 'gateway/internal/state/schema/*.sql')
+	[ -z "$old" ] || {
+		echo "Restore the released schema files and add the next numbered file instead:" >&2
+		echo "$old" >&2
+		exit 1
+	}
+}
 formatted() {
 	files=$(gofmt -l core dev gateway host internal test)
 	[ -z "$files" ] || { echo "run make fmt for:"; echo "$files"; exit 1; }
@@ -27,6 +39,7 @@ web() (
 	npm run --silent build -- --logLevel warn
 )
 
+step schemas
 step formatted
 step go vet ./...
 step go test ./...

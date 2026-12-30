@@ -154,11 +154,11 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 
 **The programs are released together, but data and Hosts meet other versions.** A failed upgrade returns to the previous release and keeps the live databases, because restoring them could repeat commands or paid turns.
 
-**Schema files** are numbered per module, `schema/001.sql`. Until the first release we edit them freely. After it, also for Gateway:
+**Schema files** are frozen for Core and Gateway. Each module numbers its files from `schema/001.sql`.
 
-- Never edit a released file. Add the next number.
-- The previous release must be able to read and write what the new one leaves behind. New tables, new indexes, and new columns that are nullable or have a default are fine. Anything else needs two releases: removing, renaming, a stricter constraint, or a new kind of value in a column that the previous release reads. The first release handles both forms, the second makes the change.
-- JSON in a column follows the same rule: a field may be added, but not renamed, removed or given another meaning. This holds for all stored Go types: transcript events, inputs, the state of commands and Hosts, templates, automations.
+- Never edit, rename or remove an existing file or replace its checksum. Add the next numbered file and append its SHA-256 to `dev/archcheck/schemas.sha256` (from the repository root, `sha256sum path/to/schema/002.sql >> dev/archcheck/schemas.sha256`). `make check` compares the files with the list and with the base branch.
+- The previous release must be able to read and write what the new one leaves behind. Only add tables, indexes or columns that are nullable or have a default. Do not remove, rename or change the meaning of existing data.
+- JSON in a column follows the same rule: a field may be added, but not renamed, removed or given another meaning. New fields must be optional and readers must ignore unknown fields. This holds for all stored Go types: transcript events, inputs, the state of commands and Hosts, templates, automations.
 
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
