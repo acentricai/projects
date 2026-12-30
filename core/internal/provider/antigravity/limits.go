@@ -16,7 +16,7 @@ import (
 	"github.com/acentricai/projects/core/internal/provider/internal/limits"
 )
 
-// Limits reads the selected CLI profile's subscription pools. The SDK gives
+// Limits reads the selected CLI profile's subscription pools. Core gives
 // each connection a private HOME and holds its lock through the entire probe.
 func (p *Provider) Limits(ctx context.Context) (provider.Limits, error) {
 	return lifecycle.Limits(ctx, p.sessions.Manager, func(ctx context.Context) (provider.Limits, error) {

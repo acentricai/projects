@@ -48,7 +48,9 @@ case "$*" in
  read -r code
  test "$code" = accepted
  touch "$HOME/login" ;;
- logout) rm "$HOME/login" ;;
+ logout)
+ if [ -f "$HOME/fail" ]; then exit 2; fi
+ rm "$HOME/login" ;;
  *) exit 2 ;;
 esac
 `
@@ -78,6 +80,11 @@ esac
 	if _, err = a.StartSignIn(ctx); !errors.Is(err, provider.ErrAlreadySignedIn) {
 		t.Fatal(err)
 	}
+	different := o
+	different.AccountID = "other"
+	if _, err := New(ctx, different); !errors.Is(err, provider.ErrLogin) {
+		t.Fatal("wrong owner", err)
+	}
 	p, err := open(ctx, o, provider.AntigravityVersion)
 	if err != nil {
 		t.Fatal(err)
@@ -89,6 +96,21 @@ esac
 		t.Fatalf("logout while open: %v", err)
 	}
 	p.Close()
+	// Even a failed logout may have changed credentials. Seal first and allow
+	// only the logout to be retried, never an old session under a new login.
+	fail := filepath.Join(home, "fail")
+	if err = os.WriteFile(fail, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = a.SignOut(ctx); !errors.Is(err, provider.ErrAuth) {
+		t.Fatal("expected failed logout", err)
+	}
+	if _, err = New(ctx, o); !errors.Is(err, provider.ErrLogin) {
+		t.Fatal("failed logout unsealed profile", err)
+	}
+	if err = os.Remove(fail); err != nil {
+		t.Fatal(err)
+	}
 	if err = a.SignOut(ctx); err != nil {
 		t.Fatal(err)
 	}

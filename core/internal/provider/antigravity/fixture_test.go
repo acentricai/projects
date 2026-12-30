@@ -258,7 +258,13 @@ func TestACPProcess(t *testing.T) {
 					message("step-3", "previous")
 				}
 				if _, err := os.Stat("changed"); err == nil {
-					message("step-4", "unseen")
+					// A failed step may have no assistant text on replay, but
+					// the later user message still invalidates the fork.
+					if session == "fork" {
+						update(obj{"sessionUpdate": "user_message_chunk", "content": obj{"type": "text", "text": "unseen"}})
+					} else {
+						message("step-4", "unseen")
+					}
 				}
 			}
 			servers := params["mcpServers"].([]any)

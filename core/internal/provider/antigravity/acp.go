@@ -346,7 +346,7 @@ func (c *client) configure(s *setup, model string, settings *provider.Settings) 
 	type target struct{ id, want string }
 	choices := []target{{"model", model}}
 
-	// A validation probe selects only the model. It never enables Fast.
+	// Probe only the model. On dispatch also override any paid speed default.
 	if settings != nil {
 		choices = append(choices, target{"thought_level", string(settings.Reasoning)}, target{"speed", "standard"})
 	}

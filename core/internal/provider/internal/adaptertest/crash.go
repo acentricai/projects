@@ -33,6 +33,7 @@ type crashPoint struct {
 // Crash runs the actual adapter in a disposable application process. The
 // model endpoint stays alive in the parent so a native continuation after
 // SIGKILL would be observable. The child never defers Close or Shutdown.
+// Pass "adopt" if and only if replay can prove a completed turn.
 func Crash(t *testing.T, req adapter.Request, endpoint func(*testing.T, bool) (string, func() int32), open func(*testing.T, string, string) Provider, extra ...string) {
 	t.Helper()
 	if stage := os.Getenv("PROVIDER_TEST_KILL_AT"); stage != "" {

@@ -22,17 +22,14 @@ import (
 )
 
 var (
-	ErrProfileBusy   = provider.ErrProfileBusy
-	ErrLogin         = provider.ErrLogin
-	ErrConfigChanged = provider.ErrConfigChanged
-	ErrSessionLost   = provider.ErrSessionLost
-	ErrClosed        = provider.ErrClosed
-	ErrIsolation     = fmt.Errorf("antigravity: unexpected tool or permission request: %w", provider.ErrIsolation)
-	ErrProtocol      = fmt.Errorf("antigravity: unexpected ACP response: %w", provider.ErrProtocol)
-	ErrWorkerLost    = fmt.Errorf("antigravity: ACP worker stopped: %w", provider.ErrWorkerLost)
-	ErrModel         = fmt.Errorf("antigravity: requested model or standard speed unavailable: %w", provider.ErrModel)
-	ErrToolTimeout   = errors.New("antigravity: direct MCP call exceeded safe wait")
-	ErrVersion       = errors.New("antigravity: requires agy " + provider.AntigravityVersion)
+	ErrLogin       = provider.ErrLogin
+	ErrSessionLost = provider.ErrSessionLost
+	ErrIsolation   = fmt.Errorf("antigravity: unexpected tool or permission request: %w", provider.ErrIsolation)
+	ErrProtocol    = fmt.Errorf("antigravity: unexpected ACP response: %w", provider.ErrProtocol)
+	ErrWorkerLost  = fmt.Errorf("antigravity: ACP worker stopped: %w", provider.ErrWorkerLost)
+	ErrModel       = fmt.Errorf("antigravity: requested model or standard speed unavailable: %w", provider.ErrModel)
+	ErrToolTimeout = errors.New("antigravity: direct MCP call exceeded safe wait")
+	ErrVersion     = errors.New("antigravity: requires agy " + provider.AntigravityVersion)
 )
 
 const agent = `---
@@ -147,9 +144,7 @@ func (p *Provider) identity(ctx context.Context) (string, error) {
 func (p *Provider) checkCLI(ctx context.Context) (string, error) {
 	check, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(check, p.binary, "--version")
-	cmd.Dir, cmd.Env = p.work, p.env
-	out, err := cmd.Output()
+	out, err := p.command(check, "--version").Output()
 	if check.Err() != nil {
 		return "", check.Err()
 	}
@@ -273,7 +268,7 @@ func (p *Provider) CreateSession(ctx context.Context, config provider.SessionCon
 	return p.managed.CreateSession(ctx, config)
 }
 
-// OpenSession returns a handle to a previously created SDK-managed session.
+// OpenSession returns a handle to a stored session.
 func (p *Provider) OpenSession(ctx context.Context, id string) (provider.Session, error) {
 	return p.managed.OpenSession(ctx, id)
 }
