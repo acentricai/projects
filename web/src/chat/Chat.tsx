@@ -311,7 +311,7 @@ function RoomFooter({
           params: { project: project.id },
           query: { name: file.name },
           body: file,
-          timeout: 120_000,
+          timeout: 180_000,
         });
         attachments.push(uploaded.id);
       }
