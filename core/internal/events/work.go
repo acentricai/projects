@@ -10,9 +10,9 @@ import (
 
 // SetWork says whether a source keeps a member working, in the transaction that
 // starts or ends that work. Sources are "loop:" with the ID of an agent,
-// "command:" or "automation:" with the command ID, also for subagents. The first source of a
-// member records MemberWorking, the end of the last one MemberIdle. Repeating a
-// call changes nothing.
+// "command:" or "automation:" with the command ID, also for subagents.
+// The first source of a member records MemberWorking, the end of the last one
+// MemberIdle. Repeating a call changes nothing.
 func (l *Log) SetWork(tx *store.Tx, project id.Project, member id.Member, source string, working bool) error {
 	if project == "" || member == "" || source == "" {
 		return errors.New("work needs a project, a member and a source")

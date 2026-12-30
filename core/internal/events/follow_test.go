@@ -1,6 +1,7 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -131,6 +132,12 @@ func TestEventSubscriptions(t *testing.T) {
 		start := time.Now()
 		if r := <-waiting; !errors.Is(r.err, problem.Denied) || time.Since(start) > 200*time.Millisecond {
 			t.Fatal("missed revocation", r)
+		}
+		revoked.Store(false)
+		child, cancel := context.WithTimeout(ctx, 25*time.Millisecond)
+		defer cancel()
+		if _, err := log.Follow(child, db, authorize, Filter{Live: true}, time.Second); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
 		}
 	})
 }

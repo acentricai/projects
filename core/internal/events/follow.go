@@ -48,7 +48,9 @@ func (l *Log) Page(tx *store.Tx, scope Scope, f Filter) (Page, error) {
 	if f.Limit == 0 {
 		f.Limit = 100
 	}
-	if f.Limit < 1 || f.Limit > 500 || f.After < 0 || f.Live && f.After != 0 || f.Recent && (f.After != 0 || f.Live) || slices.ContainsFunc(f.Types, func(k Type) bool { return !ValidType(k) }) {
+	if f.Limit < 1 || f.Limit > 500 || f.After < 0 ||
+		f.Live && f.After != 0 || f.Recent && (f.After != 0 || f.Live) ||
+		slices.ContainsFunc(f.Types, func(k Type) bool { return !ValidType(k) }) {
 		return Page{}, ErrInvalid
 	}
 	p := Page{Events: []Event{}, Cursor: f.After}

@@ -53,6 +53,23 @@ type MachineSample struct {
 	Problem                       string
 }
 
+// A managed Machine sleeping, or a setup failure, does not count as a
+// missed sample and cannot close an outage either.
+func (s MachineSample) status() (reason string, observed bool) {
+	switch {
+	case s.PowerProblem:
+		return "power", true
+	case s.Problem == "setup":
+		return "", false
+	case s.Problem != "":
+		return s.Problem, true
+	case s.Existing && !s.Ready:
+		return "offline", true
+	default:
+		return "", s.Ready
+	}
+}
+
 type binding struct {
 	project id.Project
 	member  id.Member
@@ -71,44 +88,38 @@ func (l *Log) ObserveMachines(ctx context.Context, db *store.DB, sample func(*st
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			next := map[binding]bool{}
-			err := db.Write(ctx, func(tx *store.Tx) error {
-				all, err := sample(tx)
-				if err != nil {
+		}
+		next := map[binding]bool{}
+		err := db.Write(ctx, func(tx *store.Tx) error {
+			all, err := sample(tx)
+			if err != nil {
+				return err
+			}
+			for _, s := range all {
+				key := binding{s.Project, s.Member, s.Machine}
+				reason, observed := s.status()
+				if !observed {
+					continue
+				}
+				if reason != "" {
+					next[key] = true
+					if !previous[key] {
+						continue
+					}
+				}
+				if err := l.SetOutage(tx, s.Project, s.Member, reason); err != nil {
 					return err
 				}
-				for _, s := range all {
-					key := binding{s.Project, s.Member, s.Machine}
-					reason := s.Problem
-					switch {
-					case s.PowerProblem:
-						reason = "power"
-					case reason != "":
-					case s.Existing && !s.Ready:
-						reason = "offline"
-					case !s.Ready:
-						continue // Managed sleep neither opens nor resolves an outage.
-					}
-					if reason != "" {
-						next[key] = true
-						if !previous[key] {
-							continue
-						}
-					}
-					if err := l.SetOutage(tx, s.Project, s.Member, reason); err != nil {
-						return err
-					}
-				}
-				return nil
-			})
-			if err != nil {
-				if ctx.Err() == nil {
-					slog.Warn("could not sample Machine availability")
-				}
-				previous = nil
-				continue
 			}
-			previous = next
+			return nil
+		})
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Warn("could not sample Machine availability")
+			}
+			previous = nil
+			continue
 		}
+		previous = next
 	}
 }
