@@ -58,8 +58,12 @@ func TestHints(t *testing.T) {
 			t.Fatal("the other stream misses something")
 		}
 		other.Close()
-		l.Hint(Member, "c")
-		next(62*time.Second, "c")
+		l.HintMember("pr-1", "c")
+		<-h.New
+		got := h.Take()
+		if len(got) != 1 || got[0] != (Change{Kind: Member, ID: "c", Project: "pr-1"}) {
+			t.Fatalf("got %+v", got)
+		}
 		if len(other.Take()) != 0 {
 			t.Fatal("a closed stream still collects hints")
 		}

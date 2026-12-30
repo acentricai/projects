@@ -6,5 +6,6 @@ import type { Query } from "../api/live.ts";
 export const memberList = (project: string): Query<Member[]> => ({
   key: "members/" + project,
   load: (signal) => call("GET /v1/projects/{project}/members", { params: { project }, signal }),
-  changedBy: ({ kind }) => kind === "member",
+  changedBy: ({ kind, project: p }) => kind === "member" && (!p || p === project),
+  coalesce: 250,
 });

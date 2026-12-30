@@ -165,6 +165,6 @@ func (s *Service) leave(t turn) {
 	s.mu.Lock()
 	delete(s.slots, t.Agent)
 	s.mu.Unlock()
-	s.hint(t.Member)
+	s.hint(t.Project, t.Member)
 	s.signal()
 }

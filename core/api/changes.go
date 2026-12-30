@@ -1,5 +1,7 @@
 package api
 
+import "github.com/acentricai/projects/core/internal/id"
+
 // The stream starts with one event named "start", whose data is a ChangesStart.
 // Every following event is a Change. After a lost connection, send the last
 // number as Last-Event-ID, which browsers do by themselves, or as ?after=.
@@ -25,9 +27,10 @@ type ChangesStart struct {
 // What is not stored, such as the phase of a member, changes without a new number: the
 // last one is repeated. A client that was away does not get these changes later.
 type Change struct {
-	Number int64      `json:"number"`
-	Kind   ObjectKind `json:"kind"`
-	ID     string     `json:"id"`
+	Number  int64      `json:"number"`
+	Kind    ObjectKind `json:"kind"`
+	ID      string     `json:"id"`
+	Project id.Project `json:"project,omitempty"` // Set for member changes.
 }
 
 // ObjectKind is the kind of an object that screens show.

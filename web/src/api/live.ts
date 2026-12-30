@@ -1,7 +1,7 @@
 import { CallError } from "./client.ts";
 
 /** Something that may be different now. An empty id means any object of the kind. */
-export type Signal<Kind extends string = string> = { kind: Kind; id: string };
+export type Signal<Kind extends string = string> = { kind: Kind; id: string; project?: string };
 
 /** Something shown on screen and how to read it. The same key means the same data. */
 export type Query<T> = {
@@ -9,6 +9,8 @@ export type Query<T> = {
   load: (signal: AbortSignal) => Promise<T>;
   /** Whether a signal can make what was read out of date. */
   changedBy: (signal: Signal) => boolean;
+  /** Minimum wait in ms before rereading after a signal. */
+  coalesce?: number;
 };
 
 /** An error with a value means that the value may be old. */
@@ -19,9 +21,11 @@ type Entry = {
   snapshot: Snapshot<unknown>;
   listeners: Set<() => void>;
   stale: boolean;
+  urgent: boolean;
   reading: boolean;
   edits: number;
   retry?: ReturnType<typeof setTimeout>;
+  wait?: ReturnType<typeof setTimeout>;
 };
 
 const retryAfter = 3000;
@@ -53,19 +57,25 @@ export class Live {
   /** Keeps the query up to date until the returned function is called. */
   subscribe<T>(query: Query<T>, listener: () => void) {
     const entry = this.#entry(query);
+    const first = entry.listeners.size === 0;
     entry.query = query as Query<unknown>;
     entry.listeners.add(listener);
-    if (entry.stale) this.#read(entry);
+    if (entry.stale) {
+      if (first) entry.urgent = true;
+      this.#schedule(entry);
+    }
     return () => {
       entry.listeners.delete(listener);
       if (entry.listeners.size) return;
       clearTimeout(entry.retry);
+      clearTimeout(entry.wait);
+      entry.wait = undefined;
     };
   }
 
   /** Reads again, also if a read that began earlier is still running. */
   refresh<T>(query: Query<T>) {
-    this.#invalidate(this.#entry(query));
+    this.#invalidate(this.#entry(query), true);
   }
 
   /** Shows the result of a change at once. Reads that began earlier are ignored. */
@@ -73,37 +83,59 @@ export class Live {
     const entry = this.#entry(query);
     entry.edits++;
     this.#show(entry, { value: change(entry.snapshot.value as T | undefined) });
-    this.#invalidate(entry);
+    this.#invalidate(entry, true);
   }
 
   signal(signal: Signal) {
-    for (const entry of this.#entries.values()) if (entry.query.changedBy(signal)) this.#invalidate(entry);
+    for (const entry of this.#entries.values()) if (entry.query.changedBy(signal)) this.#invalidate(entry, false);
   }
 
   /** Reads everything on screen again. certain: something was missed, so a running read is not enough. */
   refreshAll({ certain = false } = {}) {
     for (const entry of this.#entries.values()) {
-      if (certain || !entry.reading) this.#invalidate(entry);
+      if (certain || !entry.reading) this.#invalidate(entry, true);
     }
   }
 
   close() {
     clearInterval(this.#timer);
-    for (const entry of this.#entries.values()) clearTimeout(entry.retry);
+    for (const entry of this.#entries.values()) {
+      clearTimeout(entry.retry);
+      clearTimeout(entry.wait);
+      entry.wait = undefined;
+    }
     this.#closing.abort();
   }
 
   #entry<T>(query: Query<T>): Entry {
     let entry = this.#entries.get(query.key);
     if (!entry) {
-      entry = { query: query as Query<unknown>, snapshot: {}, listeners: new Set(), stale: true, reading: false, edits: 0 };
+      entry = { query: query as Query<unknown>, snapshot: {}, listeners: new Set(), stale: true, urgent: false, reading: false, edits: 0 };
       this.#entries.set(query.key, entry);
     }
     return entry;
   }
 
-  #invalidate(entry: Entry) {
+  #invalidate(entry: Entry, urgent: boolean) {
     entry.stale = true;
+    if (urgent) entry.urgent = true;
+    this.#schedule(entry);
+  }
+
+  #schedule(entry: Entry) {
+    if (entry.reading || !entry.listeners.size || !this.#visible() || this.#closing.signal.aborted) return;
+    const wait = entry.urgent ? 0 : (entry.query.coalesce ?? 0);
+    if (wait > 0 && entry.snapshot.value !== undefined) {
+      if (entry.wait === undefined) {
+        entry.wait = setTimeout(() => {
+          entry.wait = undefined;
+          this.#read(entry);
+        }, wait);
+      }
+      return;
+    }
+    clearTimeout(entry.wait);
+    entry.wait = undefined;
     this.#read(entry);
   }
 
@@ -116,7 +148,10 @@ export class Live {
   async #read(entry: Entry) {
     if (entry.reading || !entry.listeners.size || !this.#visible() || this.#closing.signal.aborted) return;
     clearTimeout(entry.retry);
+    clearTimeout(entry.wait);
+    entry.wait = undefined;
     entry.stale = false;
+    entry.urgent = false;
     entry.reading = true;
     const edits = entry.edits;
     let next: Snapshot<unknown>;
@@ -132,7 +167,7 @@ export class Live {
     entry.reading = false;
     if (this.#closing.signal.aborted) return;
     if (edits === entry.edits) this.#show(entry, next);
-    if (entry.stale) return void this.#read(entry);
+    if (entry.stale) return void this.#schedule(entry);
     if (!again) return;
     entry.stale = true;
     if (entry.listeners.size) entry.retry = setTimeout(() => this.#read(entry), retryAfter);

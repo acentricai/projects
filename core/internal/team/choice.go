@@ -72,5 +72,5 @@ func (s *Service) SetSelections(tx *store.Tx, m id.Member, before, next []Select
 	if _, err := tx.Exec(`UPDATE members SET account=?, revision=revision+1 WHERE id=?`, account, m); err != nil {
 		return err
 	}
-	return s.touch(tx, m)
+	return s.touch(tx, "", m)
 }

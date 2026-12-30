@@ -112,6 +112,8 @@ export interface Change {
   number: number;
   kind: ObjectKind;
   id: string;
+  /** Set for member changes. */
+  project?: string;
 }
 
 /** ChangeChoice applies to this message and everything after it. */

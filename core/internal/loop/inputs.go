@@ -146,7 +146,7 @@ func (s *Service) Enqueue(tx *store.Tx, to id.Agent, in Input) error {
 			return err
 		}
 	}
-	return s.touch(tx, who.Member)
+	return s.touch(tx, who.Project, who.Member)
 }
 
 // State is where an input is.

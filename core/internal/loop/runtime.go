@@ -60,10 +60,11 @@ func (s *Service) Run(ctx context.Context, t Tools) error {
 			// Not earlier, so that a scan cannot start the agent twice. What arrived
 			// while the slot was given back is found by the next scan.
 			s.mu.Lock()
-			member := s.slots[a].member
+			slot := s.slots[a]
+			project, member := slot.project, slot.member
 			delete(s.slots, a)
 			s.mu.Unlock()
-			s.hint(member)
+			s.hint(project, member)
 		}
 	}
 }
@@ -197,7 +198,7 @@ func (s *Service) execute(ctx context.Context, agent id.Agent, slot *slot) error
 			return err
 		}
 		if a.Role != team.Subagent { // Screens show no phase of it.
-			s.show(slot, a.Member)
+			s.show(slot, a.Project, a.Member)
 		}
 		stored := false
 		owner := accounts.Owner{Project: a.Project, Member: a.Member, Agent: a.Agent}

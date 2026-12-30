@@ -79,7 +79,7 @@ func streamChanges(w http.ResponseWriter, r *http.Request, db *store.DB, log *ev
 			return err
 		}
 		for _, c := range page {
-			if err := send("", c.Number, api.Change{Number: c.Number, Kind: api.ObjectKind(c.Kind), ID: c.ID}); err != nil {
+			if err := send("", c.Number, api.Change{Number: c.Number, Kind: api.ObjectKind(c.Kind), ID: c.ID, Project: c.Project}); err != nil {
 				return err
 			}
 			after = c.Number
@@ -90,20 +90,29 @@ func streamChanges(w http.ResponseWriter, r *http.Request, db *store.DB, log *ev
 		if len(page) == changesPage {
 			continue
 		}
-		select {
-		case <-next:
-		case <-hints.New:
-			for _, c := range hints.Take() {
-				if err := send("", after, api.Change{Number: after, Kind: api.ObjectKind(c.Kind), ID: c.ID}); err != nil {
+		for waiting := true; waiting; {
+			select {
+			case <-next:
+				waiting = false
+			case <-hints.New:
+				for _, c := range hints.Take() {
+					if err := send("", after, api.Change{Number: after, Kind: api.ObjectKind(c.Kind), ID: c.ID, Project: c.Project}); err != nil {
+						return err
+					}
+				}
+				if err := out.Flush(); err != nil {
 					return err
 				}
+			case <-beat.C:
+				if _, err := fmt.Fprint(w, ":\n\n"); err != nil {
+					return err
+				}
+				if err := out.Flush(); err != nil {
+					return err
+				}
+			case <-r.Context().Done():
+				return nil
 			}
-		case <-beat.C:
-			if _, err := fmt.Fprint(w, ":\n\n"); err != nil {
-				return err
-			}
-		case <-r.Context().Done():
-			return nil
 		}
 	}
 }

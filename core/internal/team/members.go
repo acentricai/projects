@@ -92,7 +92,7 @@ func (s *Service) Rename(tx *store.Tx, m id.Member, name string) error {
 	if _, err := tx.Exec(`UPDATE members SET name=?, revision=revision+1 WHERE id=?`, strings.TrimSpace(name), m); err != nil {
 		return err
 	}
-	return s.touch(tx, m)
+	return s.touch(tx, "", m)
 }
 
 // DeleteMember removes a member for good, with everything that is stored for its
@@ -111,6 +111,6 @@ func (s *Service) DeleteMember(tx *store.Tx, who Subject) error {
 	return errors.Join(
 		s.log.Record(tx, events.Event{Project: who.Project, Member: who.Member, Type: events.MemberDeleted, Data: data}),
 		s.log.Touch(tx, events.Project, string(who.Project)),
-		s.touch(tx, who.Member),
+		s.log.TouchMember(tx, who.Project, who.Member),
 	)
 }

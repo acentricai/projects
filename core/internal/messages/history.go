@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
@@ -92,12 +91,13 @@ func LastAt(tx *store.Tx, member id.Member) (time.Time, error) {
 // MarkRead says that the owner has seen the messages up to one from the member.
 // It never goes back, because another device may be further ahead.
 func (s *Service) MarkRead(tx *store.Tx, member id.Member, number int64) error {
-	var ok bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE member=? AND number=? AND recipient='human')`, member, number).Scan(&ok); err != nil {
-		return err
-	}
-	if !ok {
+	var project id.Project
+	err := tx.QueryRow(`SELECT project FROM messages WHERE member=? AND number=? AND recipient='human'`, member, number).Scan(&project)
+	if errors.Is(err, sql.ErrNoRows) {
 		return problem.Invalid.Errorf("%d is not the number of a message from this member", number)
+	}
+	if err != nil {
+		return err
 	}
 	r, err := tx.Exec(`INSERT INTO reads(member, number) VALUES(?, ?)
  ON CONFLICT(member) DO UPDATE SET number=excluded.number WHERE excluded.number>reads.number`, member, number)
@@ -107,5 +107,5 @@ func (s *Service) MarkRead(tx *store.Tx, member id.Member, number int64) error {
 	if n, err := r.RowsAffected(); err != nil || n == 0 {
 		return err
 	}
-	return s.log.Touch(tx, events.Member, string(member))
+	return s.log.TouchMember(tx, project, member)
 }
