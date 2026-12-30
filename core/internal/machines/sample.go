@@ -40,6 +40,70 @@ func (s *Service) Sample(tx *store.Tx, m id.Machine) (events.MachineSample, bool
 	return sample, true, nil
 }
 
+// Samples reads local status for each attached or restarting Machine in one query.
+func (s *Service) Samples(tx *store.Tx, ids []id.Machine) (map[id.Machine]events.MachineSample, error) {
+	out := make(map[id.Machine]events.MachineSample, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	seen := make(map[id.Machine]struct{}, len(ids))
+	unique := make([]id.Machine, 0, len(ids))
+	for _, m := range ids {
+		if _, ok := seen[m]; !ok {
+			seen[m] = struct{}{}
+			unique = append(unique, m)
+		}
+	}
+	list, err := json.Marshal(unique)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(`SELECT m.id, m.updating, m.update_target, m.update_attempts, m.update_issue, m.host, m.token IS NULL, m.problem, m.state='restarting', m.restart_issue, CASE WHEN m.token IS NULL THEN 0 ELSE m.generation END
+ FROM json_each(?) given JOIN machines m ON m.id = given.value WHERE m.state IN ('attached','restarting')`, string(list))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type row struct {
+		sample       events.MachineSample
+		host         id.Host
+		target       string
+		attempts     int
+		issue        string
+		powerProblem bool
+		held         bool
+	}
+	scanned := make([]row, 0, len(unique))
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.sample.Machine, &r.sample.Updating, &r.target, &r.attempts, &r.issue, &r.host, &r.sample.Existing, &r.sample.Problem, &r.sample.Restarting, &r.sample.RestartIssue, &r.sample.RestartGeneration); err != nil {
+			return nil, err
+		}
+		scanned = append(scanned, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	s.mu.RLock()
+	for i := range scanned {
+		r := &scanned[i]
+		r.powerProblem = s.powerProblems[r.sample.Machine]
+		r.held = s.leases[r.sample.Machine] > 0
+	}
+	s.mu.RUnlock()
+
+	for i := range scanned {
+		r := &scanned[i]
+		if !r.sample.Restarting && !r.sample.Updating {
+			s.finishSample(&r.sample, r.host, r.target, r.attempts, r.issue, r.powerProblem, r.held)
+		}
+		out[r.sample.Machine] = r.sample
+	}
+	return out, nil
+}
+
 func (s *Service) finishSample(sample *events.MachineSample, h id.Host, target string, attempts int, issue string, powerProblem, held bool) {
 	sample.PowerProblem = powerProblem
 	if host, err := s.hosts.Machine(h); err == nil {
@@ -180,9 +244,37 @@ func (s *Service) Healths(tx *store.Tx, ids []id.Machine) (map[id.Machine]Health
 // ObserveHealth uses the same samples as member changes. A first observation
 // (including after a Core restart) says nothing about when that state began.
 func (s *Service) ObserveHealth(tx *store.Tx, samples []events.MachineSample) {
-	now := time.Now().UTC()
-	next := make(map[id.Machine]Health, len(samples))
+	copied := append([]events.MachineSample(nil), samples...)
+	tx.AfterCommit(func() { s.RecordHealth(copied) })
+}
+
+// RecordHealth updates the in-memory health timestamps after a committed or
+// steady read sample. When no Machine's state or idle flag changed, it avoids
+// allocating or taking the write lock.
+func (s *Service) RecordHealth(samples []events.MachineSample) {
 	s.mu.RLock()
+	unchanged := len(s.observed) == len(samples)
+	if unchanged {
+		for _, sample := range samples {
+			old, ok := s.observed[sample.Machine]
+			if !ok {
+				unchanged = false
+				break
+			}
+			current := health(sample)
+			if current.State != old.State || current.Idle != old.Idle {
+				unchanged = false
+				break
+			}
+		}
+	}
+	s.mu.RUnlock()
+	if unchanged {
+		return
+	}
+	now := time.Now().UTC()
+	s.mu.Lock()
+	next := make(map[id.Machine]Health, len(samples))
 	for _, sample := range samples {
 		current := health(sample)
 		if old, ok := s.observed[sample.Machine]; ok {
@@ -193,8 +285,8 @@ func (s *Service) ObserveHealth(tx *store.Tx, samples []events.MachineSample) {
 		}
 		next[sample.Machine] = current
 	}
-	s.mu.RUnlock()
-	tx.AfterCommit(func() { s.mu.Lock(); s.observed = next; s.mu.Unlock() })
+	s.observed = next
+	s.mu.Unlock()
 }
 
 func health(sample events.MachineSample) Health {

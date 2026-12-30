@@ -19,36 +19,89 @@ import (
 
 // One dispatcher per Core. In-memory membership only prevents redundant
 // waiters. The database controls admission and the right to dispatch.
+const dispatchRetry = time.Second
+
 func (s *Service) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { s.schedule(ctx) })
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
+	recheck := make(chan struct{}, 1)
+	var retryAt time.Time
 	var watching sync.Map
 	for ctx.Err() == nil {
 		ids, err := s.outstanding(ctx)
 		if err != nil && ctx.Err() == nil {
 			slog.Warn("Could not load pending automations. Retrying.")
+			if retryAt.IsZero() {
+				retryAt = time.Now().Add(dispatchRetry)
+			}
 		}
-		for _, id := range ids {
-			if _, loaded := watching.LoadOrStore(id, true); loaded {
+		for _, fid := range ids {
+			if _, loaded := watching.LoadOrStore(fid, true); loaded {
 				continue
 			}
 			wg.Go(func() {
-				defer watching.Delete(id)
-				if err := s.execute(ctx, id); err != nil && ctx.Err() == nil {
-					slog.Warn("Could not reconcile automation firing. Retrying.")
+				defer watching.Delete(fid)
+				again := false
+				if err := s.execute(ctx, fid); err != nil {
+					if ctx.Err() == nil {
+						slog.Warn("Could not reconcile automation firing. Retrying.")
+						again = true
+					}
+				} else if ctx.Err() == nil {
+					// Re-check if the firing is still open (for example while a
+					// Machine is provisioning, or to rejoin a committed claim after
+					// Start returned an error and finish updated no pending row).
+					again = s.isOutstanding(ctx, fid)
+				}
+				if !again {
+					return
+				}
+				// Keep fid in watching across the cooldown so concurrent wakes
+				// cannot relaunch it early or spin on repeated errors.
+				timer := time.NewTimer(dispatchRetry)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return
+				case <-timer.C:
+				}
+				watching.Delete(fid)
+				select {
+				case recheck <- struct{}{}:
+				default:
 				}
 			})
 		}
+		var timer *time.Timer
+		var timerC <-chan time.Time
+		if !retryAt.IsZero() {
+			timer = time.NewTimer(max(time.Until(retryAt), 0))
+			timerC = timer.C
+		}
 		select {
 		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
 			return
-		case <-tick.C:
 		case <-s.changed:
+		case <-recheck:
+		case <-timerC:
+			retryAt = time.Time{}
+		}
+		if timer != nil {
+			timer.Stop()
 		}
 	}
+}
+
+func (s *Service) isOutstanding(ctx context.Context, key id.Firing) bool {
+	var open bool
+	err := s.db.Read(ctx, func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM firings WHERE id=? AND status IN ('pending','dispatching','running'))`, key).Scan(&open)
+	})
+	return err != nil || open
 }
 
 func (s *Service) outstanding(ctx context.Context) (ids []id.Firing, err error) {

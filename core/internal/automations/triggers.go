@@ -168,5 +168,8 @@ func (s *Service) SetArchived(tx *store.Tx, member id.Member, archived bool) err
 			return err
 		}
 	}
+	if len(keys) > 0 {
+		tx.AfterCommit(s.wakeSchedule)
+	}
 	return nil
 }

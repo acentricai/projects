@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/commands"
@@ -201,35 +203,81 @@ func TestAutomationProvisioning(t *testing.T) {
 		o.member, err = o.people.CreateMember(a.tx, o.manager, team.NewMember{Name: "Pending", Machine: waiting, Choice: choice})
 		return err
 	})
-	d, f := o.pending()
 	o.runCommands()
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	must(t, o.execute(ctx, f.ID))
+	runCtx, stopRun := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		o.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		stopRun()
+		<-runDone
+	})
+	waitFor := func(desc string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if ok() {
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	d, _ := o.pending()
+	time.Sleep(150 * time.Millisecond)
 	if o.host.Starts() != 0 || o.history(d)[0].Status != "pending" {
 		t.Fatal("started before provisioning")
 	}
 	// Replace the reservation with an existing Host under the same ID.
+	// Run must resume the pending firing without a manual execute call.
+	o.host.AfterStart = func(ctx context.Context, key link.CommandID) error { o.host.Finish(key, 0, ""); return nil }
 	o.owner(func(a Access) error {
 		if err := ms.Remove(a.tx, waiting); err != nil {
 			return err
 		}
 		return ms.AttachAt(a.tx, waiting, id.New[id.Host]())
 	})
-	o.host.AfterStart = func(ctx context.Context, key link.CommandID) error { o.host.Finish(key, 0, ""); return nil }
-	must(t, o.execute(ctx, f.ID))
-	if o.host.Starts() != 1 || o.history(d)[0].Status != "succeeded" {
-		t.Fatal("not resumed after provisioning")
-	}
-	_, failed := o.pending()
-	o.owner(func(a Access) error { return ms.Remove(a.tx, waiting) })
-	must(t, o.execute(ctx, failed.ID))
+	waitFor("provisioning completion to run script", func() bool {
+		return o.host.Starts() == 1 && o.history(d)[0].Status == "succeeded"
+	})
+
+	// A script admitted while provisioning that subsequently fails provisioning
+	// must settle as machine_unavailable via Run without manual execute calls.
+	var broken id.Machine
 	o.owner(func(a Access) error {
-		got, _, err := a.Run(failed.AutomationID, failed.RunID())
-		if err == nil && got.Reason != "machine_unavailable" {
-			t.Fatal("unavailable machine should fail once")
+		var err error
+		broken, err = ms.Reserve(a.tx, machines.Spec{Size: "small"})
+		if err != nil {
+			return err
 		}
+		choice, _, _, err := team.Assignment(a.tx, o.manager.Agent)
+		if err != nil {
+			return err
+		}
+		o.member, err = o.people.CreateMember(a.tx, o.manager, team.NewMember{Name: "Failing", Machine: broken, Choice: choice})
 		return err
+	})
+	_, failed := o.pending()
+	time.Sleep(150 * time.Millisecond)
+	// Simulate provisioning failure (Ready returns problem.Unavailable) without
+	// any further admission or manual execute call.
+	must(t, o.db.Write(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE machines SET problem='provisioning' WHERE id=?`, broken)
+		return err
+	}))
+	waitFor("failed provisioning to settle as machine_unavailable", func() bool {
+		var done bool
+		o.owner(func(a Access) error {
+			got, _, err := a.Run(failed.AutomationID, failed.RunID())
+			if err == nil && got.Status == "failed" && got.Reason == "machine_unavailable" {
+				done = true
+			}
+			return err
+		})
+		return done
 	})
 }
 
@@ -254,4 +302,94 @@ func TestAutomationMismatchedReceipt(t *testing.T) {
 		}
 		return err
 	})
+}
+
+func TestAutomationRunRateLimitsErrors(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := dispatchFixture(t)
+		var attempts atomic.Int32
+		transient := errors.New("temporary lookup error")
+		var fail atomic.Bool
+		fail.Store(true)
+		realReady := o.ready
+		o.ready = func(tx *store.Tx, m id.Machine) (bool, error) {
+			attempts.Add(1)
+			if fail.Load() {
+				return false, transient
+			}
+			return realReady(tx, m)
+		}
+		_, f := o.pending()
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			o.Run(ctx)
+		}()
+		synctest.Wait()
+		if n := attempts.Load(); n != 1 {
+			t.Fatalf("expected 1 initial attempt, got %d", n)
+		}
+		// Repeated s.changed pulses during cooldown must not bypass rate limiting.
+		for range 5 {
+			o.signal()
+			synctest.Wait()
+		}
+		if n := attempts.Load(); n != 1 {
+			t.Fatalf("cooldown bypassed on signal: got %d attempts", n)
+		}
+		time.Sleep(3500 * time.Millisecond)
+		synctest.Wait()
+		if n := attempts.Load(); n != 4 {
+			t.Fatalf("expected 4 rate-limited attempts over 3.5s, got %d", n)
+		}
+		// Once the error clears, a subsequent firing retry can proceed.
+		fail.Store(false)
+		_ = f
+		cancel()
+		synctest.Wait()
+		<-done
+	})
+}
+
+func TestAutomationRunRejoinsStrandedClaim(t *testing.T) {
+	o := dispatchFixture(t)
+	d, f := o.pending()
+	o.host.AfterStart = func(ctx context.Context, key link.CommandID) error { o.host.Finish(key, 0, ""); return nil }
+	o.runCommands()
+	// Simulate Start returning an error after claim committed (execute.go:198-201):
+	// claim sets status='dispatching' and the command starts, while finish only
+	// matches 'pending' and leaves the row dispatching for Run to rejoin.
+	q, err := request(f, o.member, d.Action)
+	must(t, err)
+	_, err = o.jobs.Start(t.Context(), q, func(tx *store.Tx) error { return o.claim(tx, f, o.member) })
+	must(t, err)
+	// Calling finish with f.Status=='pending' must leave the claimed row untouched.
+	must(t, o.finish(t.Context(), f, "dispatch_failed", nil))
+	if got := o.history(d)[0]; got.Status != "dispatching" {
+		t.Fatalf("expected dispatching after no-op finish, got %s", got.Status)
+	}
+	// Run picks up the dispatching row and rejoins the already-started command
+	// without starting a second execution.
+	runCtx, stopRun := context.WithCancel(t.Context())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		o.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		stopRun()
+		<-runDone
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if got := o.history(d)[0]; got.Status == "succeeded" {
+			if o.host.Starts() != 1 {
+				t.Fatalf("rejoined claim ran %d times, want 1", o.host.Starts())
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("Run did not rejoin stranded claim: %+v", o.history(d)[0])
 }
