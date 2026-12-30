@@ -341,7 +341,9 @@ func TestLoginServerDown(t *testing.T) {
 	x := w.ask(a, "one")
 	for n := range loginTries + 2 {
 		w.refuseWith(x, provider.NativeRunInterrupted, provider.ErrLoginServer)
-		st := w.wait(a, "waiting", func(st Status) bool { return st.Waiting == Failure && st.Run == "" && st.Phase == "" && !w.unsettled(a) })
+		st := w.wait(a, "waiting", func(st Status) bool {
+			return st.Waiting == Failure && st.Run == "" && st.Phase == "" && !w.unsettled(a)
+		})
 		if st.Problem != "" || w.waiting(a).attempts != n+1 {
 			t.Fatal(n, st)
 		}
