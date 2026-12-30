@@ -120,11 +120,14 @@ func TestLimit(t *testing.T) {
 	w.send(a, "three", team.Direct)
 	w.restart()
 	quiet(t, "asked before the limit renews", w.probes)
-	due := time.Now().Add(200 * time.Millisecond)
+	due := soon(200 * time.Millisecond)
 	w.expire(a, due)
 	p := receive(t, w.probes)
-	if time.Now().Before(due) || p.account != w.account || p.model != scripted.Model {
-		t.Fatal(p)
+	if now := time.Now(); now.Before(due) {
+		t.Fatalf("checked the limit %s before it was due", due.Sub(now))
+	}
+	if p.account != w.account || p.model != scripted.Model {
+		t.Fatal("checked the wrong account or model")
 	}
 	if st := w.status(a); st.Activity != Idle || st.Problem != LimitReached || !st.Until.IsZero() || !st.NextCheck.IsZero() {
 		t.Fatal(st)
