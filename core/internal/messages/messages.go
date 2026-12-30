@@ -160,7 +160,7 @@ func (s *Service) record(tx *store.Tx, m Message, from, to team.Subject) error {
 		return err
 	}
 	return errors.Join(
-		s.log.Record(tx, events.Event{Project: m.Project, Member: m.Member, Type: events.MessageSent, Data: data}),
+		s.log.Record(tx, events.Event{Project: m.Project, Member: m.Member, Type: events.MessageSent, Sender: from.Agent, Data: data}),
 		s.log.Touch(tx, events.Member, string(m.Member)),
 	)
 }
