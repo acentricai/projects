@@ -1,0 +1,23 @@
+[Unit]
+Description=Projects Gateway
+After=projects-core.service
+
+[Service]
+Type=exec
+User=projects-gateway
+# Access to client.sock, not Core's 0700 state directory or operator.sock.
+SupplementaryGroups=projects-core
+StateDirectory=projects-gateway
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/projects-gateway
+UMask=0077
+ExecStart=/opt/projects/current/gateway -listen 127.0.0.1:8788 -core /run/projects-core/client.sock
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

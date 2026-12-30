@@ -1,6 +1,9 @@
 package link
 
-import "strings"
+import (
+	"crypto/ed25519"
+	"strings"
+)
 
 // Machine is one connected computer. Take only the part you need, such as Files.
 type Machine interface {
@@ -37,3 +40,6 @@ type Info struct {
 	DaemonVersion string
 	Online        bool
 }
+
+// PublicKey identifies an installation during enrollment.
+type PublicKey = ed25519.PublicKey

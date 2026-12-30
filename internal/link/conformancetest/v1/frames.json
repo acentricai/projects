@@ -1,0 +1,512 @@
+[
+  {
+    "name": "info",
+    "type": "request",
+    "value": {
+      "Op": "info"
+    },
+    "hex": "0100000009a1624f7044696e666f"
+  },
+  {
+    "name": "bash",
+    "type": "request",
+    "value": {
+      "Op": "bash",
+      "Program": "cat",
+      "Run": {
+        "ID": "job",
+        "Cwd": "/tmp",
+        "Env": {
+          "KEY": "x"
+        },
+        "Stdin": "AP8=",
+        "Wait": 1000000000,
+        "Timeout": 2000000000
+      }
+    },
+    "hex": "0100000055a3624f7044626173686750726f6772616d436361746352756ea6624944436a6f6263437764442f746d7063456e76a1434b4559417865537464696e4200ff64576169741a3b9aca006754696d656f75741a77359400"
+  },
+  {
+    "name": "exec",
+    "type": "request",
+    "value": {
+      "Op": "exec",
+      "Program": "/bin/echo",
+      "Args": [
+        "$HOME",
+        ""
+      ],
+      "Run": {
+        "ID": "job",
+        "Cwd": "/tmp",
+        "Env": {
+          "KEY": "x"
+        },
+        "Stdin": "AP8=",
+        "Wait": 1000000000,
+        "Timeout": 2000000000
+      }
+    },
+    "hex": "0100000068a4624f7044657865636750726f6772616d492f62696e2f6563686f6441726773824524484f4d45406352756ea6624944436a6f6263437764442f746d7063456e76a1434b4559417865537464696e4200ff64576169741a3b9aca006754696d656f75741a77359400"
+  },
+  {
+    "name": "wait",
+    "type": "request",
+    "value": {
+      "Op": "wait",
+      "ID": "job",
+      "Wait": 1000000000
+    },
+    "hex": "010000001aa3624f704477616974624944436a6f6264576169741a3b9aca00"
+  },
+  {
+    "name": "stop",
+    "type": "request",
+    "value": {
+      "Op": "stop",
+      "ID": "job"
+    },
+    "hex": "0100000010a2624f704473746f70624944436a6f62"
+  },
+  {
+    "name": "forget",
+    "type": "request",
+    "value": {
+      "Op": "forget",
+      "ID": "job"
+    },
+    "hex": "0100000012a2624f7046666f72676574624944436a6f62"
+  },
+  {
+    "name": "output",
+    "type": "request",
+    "value": {
+      "Op": "output",
+      "ID": "job",
+      "Output": {
+        "Stream": "stderr",
+        "Offset": 65537,
+        "Follow": true
+      }
+    },
+    "hex": "010000003ca3624f70466f7574707574624944436a6f62664f7574707574a36653747265616d46737464657272664f66667365741a0001000166466f6c6c6f77f5"
+  },
+  {
+    "name": "read",
+    "type": "request",
+    "value": {
+      "Op": "read",
+      "Path": "/tmp/a",
+      "Offset": 5
+    },
+    "hex": "010000001da3624f7044726561646450617468462f746d702f61664f666673657405"
+  },
+  {
+    "name": "write",
+    "type": "request",
+    "value": {
+      "Op": "write",
+      "Path": "/tmp/a"
+    },
+    "hex": "0100000016a2624f704577726974656450617468462f746d702f61"
+  },
+  {
+    "name": "writeUnchanged",
+    "type": "request",
+    "value": {
+      "Op": "write",
+      "Path": "/tmp/a",
+      "Unchanged": {
+        "Size": 2,
+        "ModTime": "2026-01-02T03:04:05.123456789Z"
+      }
+    },
+    "hex": "010000004fa3624f704577726974656450617468462f746d702f6169556e6368616e676564a26453697a6502674d6f6454696d65581e323032362d30312d30325430333a30343a30352e3132333435363738395a"
+  },
+  {
+    "name": "stat",
+    "type": "request",
+    "value": {
+      "Op": "stat",
+      "Path": "/tmp/a"
+    },
+    "hex": "0100000015a2624f7044737461746450617468462f746d702f61"
+  },
+  {
+    "name": "dir",
+    "type": "request",
+    "value": {
+      "Op": "dir",
+      "Path": "~"
+    },
+    "hex": "010000000fa2624f70436469726450617468417e"
+  },
+  {
+    "name": "mkdir",
+    "type": "request",
+    "value": {
+      "Op": "mkdir",
+      "Path": "/tmp/b"
+    },
+    "hex": "0100000016a2624f70456d6b6469726450617468462f746d702f62"
+  },
+  {
+    "name": "rename",
+    "type": "request",
+    "value": {
+      "Op": "rename",
+      "Path": "/tmp/a",
+      "To": "/tmp/b/a"
+    },
+    "hex": "0100000023a3624f704672656e616d656450617468462f746d702f6162546f482f746d702f622f61"
+  },
+  {
+    "name": "remove",
+    "type": "request",
+    "value": {
+      "Op": "remove",
+      "Path": "/tmp/b/a"
+    },
+    "hex": "0100000019a2624f704672656d6f76656450617468482f746d702f622f61"
+  },
+  {
+    "name": "terminals",
+    "type": "request",
+    "value": {
+      "Op": "terminals"
+    },
+    "hex": "010000000ea1624f70497465726d696e616c73"
+  },
+  {
+    "name": "openTerminal",
+    "type": "request",
+    "value": {
+      "Op": "openTerminal",
+      "Options": {
+        "Command": "cat",
+        "Cwd": "/tmp",
+        "Env": null,
+        "Size": {
+          "Cols": 96,
+          "Rows": 35
+        }
+      }
+    },
+    "hex": "0100000048a2624f704c6f70656e5465726d696e616c674f7074696f6e73a467436f6d6d616e644363617463437764442f746d7063456e76f66453697a65a264436f6c73186064526f77731823"
+  },
+  {
+    "name": "attachTerminal",
+    "type": "request",
+    "value": {
+      "Op": "attachTerminal",
+      "Terminal": "t"
+    },
+    "hex": "010000001ea2624f704e6174746163685465726d696e616c685465726d696e616c4174"
+  },
+  {
+    "name": "input",
+    "type": "request",
+    "value": {
+      "Op": "input",
+      "Handle": "h",
+      "Input": "AP8="
+    },
+    "hex": "010000001ca3624f7045696e7075746648616e646c65416865496e7075744200ff"
+  },
+  {
+    "name": "resize",
+    "type": "request",
+    "value": {
+      "Op": "resize",
+      "Handle": "h",
+      "Size": {
+        "Cols": 96,
+        "Rows": 35
+      }
+    },
+    "hex": "0100000028a3624f7046726573697a656648616e646c6541686453697a65a264436f6c73186064526f77731823"
+  },
+  {
+    "name": "detach",
+    "type": "request",
+    "value": {
+      "Op": "detach",
+      "Handle": "h"
+    },
+    "hex": "0100000014a2624f70466465746163686648616e646c654168"
+  },
+  {
+    "name": "closeTerminal",
+    "type": "request",
+    "value": {
+      "Op": "closeTerminal",
+      "Terminal": "t"
+    },
+    "hex": "010000001da2624f704d636c6f73655465726d696e616c685465726d696e616c4174"
+  },
+  {
+    "name": "ports",
+    "type": "request",
+    "value": {
+      "Op": "ports"
+    },
+    "hex": "010000000aa1624f7045706f727473"
+  },
+  {
+    "name": "dial",
+    "type": "request",
+    "value": {
+      "Op": "dial",
+      "Port": 8080
+    },
+    "hex": "0100000011a2624f70446469616c64506f7274191f90"
+  },
+  {
+    "name": "success",
+    "type": "ack",
+    "value": {},
+    "hex": "0100000001a0"
+  },
+  {
+    "name": "exit-signal",
+    "type": "integer",
+    "value": -1,
+    "hex": "010000000120"
+  },
+  {
+    "name": "machine",
+    "type": "info",
+    "value": {
+      "ID": "home",
+      "Hostname": "lab",
+      "User": "dev",
+      "Home": "/home/dev",
+      "OS": "linux",
+      "Arch": "arm64",
+      "DaemonVersion": "dev",
+      "Online": true
+    },
+    "hex": "010000005ca862494444686f6d6568486f73746e616d65436c616264557365724364657664486f6d65492f686f6d652f646576624f53456c696e757864417263684561726d36346d4461656d6f6e56657273696f6e43646576664f6e6c696e65f5"
+  },
+  {
+    "name": "command-result",
+    "type": "command",
+    "value": {
+      "ID": "job",
+      "State": "exited",
+      "StartedAt": "2026-01-02T03:04:05.123456789Z",
+      "LogPath": "/log",
+      "Result": {
+        "ExitCode": 7,
+        "StoppedBy": "",
+        "Duration": 42,
+        "Bytes": 2,
+        "Lines": 1,
+        "Tail": "AP8=",
+        "Files": [
+          {
+            "Path": "/job/files/a.png",
+            "Size": 65537
+          }
+        ]
+      }
+    },
+    "hex": "01000000b2a5624944436a6f626553746174654665786974656469537461727465644174581e323032362d30312d30325430333a30343a30352e3132333435363738395a674c6f6750617468442f6c6f6766526573756c74a76845786974436f6465076953746f70706564427940684475726174696f6e182a65427974657302654c696e657301645461696c4200ff6546696c657381a26450617468502f6a6f622f66696c65732f612e706e676453697a651a00010001"
+  },
+  {
+    "name": "symlink",
+    "type": "file",
+    "value": {
+      "Name": "link",
+      "Size": 2,
+      "Mode": 134218239,
+      "ModTime": "2026-01-02T03:04:05.123456789Z",
+      "LinkTarget": "ab"
+    },
+    "hex": "0100000051a5644e616d65446c696e6b6453697a6502644d6f64651a080001ff674d6f6454696d65581e323032362d30312d30325430333a30343a30352e3132333435363738395a6a4c696e6b546172676574426162"
+  },
+  {
+    "name": "loopback",
+    "type": "port",
+    "value": {
+      "Number": 8080,
+      "Address": "127.0.0.1",
+      "Process": "echo",
+      "PID": 101,
+      "Command": "job",
+      "Terminal": ""
+    },
+    "hex": "0100000041a6664e756d626572191f906741646472657373447f0000016750726f63657373446563686f63504944186567436f6d6d616e64436a6f62685465726d696e616c40"
+  },
+  {
+    "name": "session",
+    "type": "terminal",
+    "value": {
+      "ID": "t",
+      "Cwd": "/tmp",
+      "Size": {
+        "Cols": 96,
+        "Rows": 35
+      },
+      "StartedAt": "2026-01-02T03:04:05.123456789Z",
+      "Attached": true
+    },
+    "hex": "0100000057a5624944417463437764442f746d706453697a65a264436f6c73186064526f7773182369537461727465644174581e323032362d30312d30325430333a30343a30352e3132333435363738395a684174746163686564f5"
+  },
+  {
+    "name": "attachment",
+    "type": "attachment",
+    "value": {
+      "Handle": "h",
+      "Info": {
+        "ID": "t",
+        "Cwd": "/tmp",
+        "Size": {
+          "Cols": 96,
+          "Rows": 35
+        },
+        "StartedAt": "2026-01-02T03:04:05.123456789Z",
+        "Attached": true
+      }
+    },
+    "hex": "0100000066a26648616e646c65416864496e666fa5624944417463437764442f746d706453697a65a264436f6c73186064526f7773182369537461727465644174581e323032362d30312d30325430333a30343a30352e3132333435363738395a684174746163686564f5"
+  },
+  {
+    "name": "error-invalid",
+    "type": "error",
+    "value": {
+      "Code": "invalid",
+      "Message": "example"
+    },
+    "hex": "020000001ea264436f646547696e76616c6964674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-notFound",
+    "type": "error",
+    "value": {
+      "Code": "notFound",
+      "Message": "example"
+    },
+    "hex": "020000001fa264436f6465486e6f74466f756e64674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-conflict",
+    "type": "error",
+    "value": {
+      "Code": "conflict",
+      "Message": "example"
+    },
+    "hex": "020000001fa264436f646548636f6e666c696374674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-denied",
+    "type": "error",
+    "value": {
+      "Code": "denied",
+      "Message": "example"
+    },
+    "hex": "020000001da264436f64654664656e696564674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-offline",
+    "type": "error",
+    "value": {
+      "Code": "offline",
+      "Message": "example"
+    },
+    "hex": "020000001ea264436f6465476f66666c696e65674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-detached",
+    "type": "error",
+    "value": {
+      "Code": "detached",
+      "Message": "example"
+    },
+    "hex": "020000001fa264436f6465486465746163686564674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-canceled",
+    "type": "error",
+    "value": {
+      "Code": "canceled",
+      "Message": "example"
+    },
+    "hex": "020000001fa264436f64654863616e63656c6564674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-deadline",
+    "type": "error",
+    "value": {
+      "Code": "deadline",
+      "Message": "example"
+    },
+    "hex": "020000001fa264436f646548646561646c696e65674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-closed",
+    "type": "error",
+    "value": {
+      "Code": "closed",
+      "Message": "example"
+    },
+    "hex": "020000001da264436f646546636c6f736564674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-unavailable",
+    "type": "error",
+    "value": {
+      "Code": "unavailable",
+      "Message": "example"
+    },
+    "hex": "0200000022a264436f64654b756e617661696c61626c65674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-missing",
+    "type": "error",
+    "value": {
+      "Code": "missing",
+      "Message": "example"
+    },
+    "hex": "020000001ea264436f6465476d697373696e67674d657373616765476578616d706c65"
+  },
+  {
+    "name": "error-permission",
+    "type": "error",
+    "value": {
+      "Code": "permission",
+      "Message": "example"
+    },
+    "hex": "0200000021a264436f64654a7065726d697373696f6e674d657373616765476578616d706c65"
+  },
+  {
+    "name": "data",
+    "type": "data",
+    "value": "AP9B",
+    "hex": "030000000300ff41"
+  },
+  {
+    "name": "end",
+    "type": "end",
+    "value": "",
+    "hex": "0400000000"
+  },
+  {
+    "name": "legacy-info",
+    "type": "request",
+    "value": {
+      "Op": "info"
+    },
+    "hex": "0100000092a5624f7044696e666f6352756ea662494440634377644063456e76f665537464696ef66457616974006754696d656f757400664f7574707574a36653747265616d40664f66667365740066466f6c6c6f77f4674f7074696f6e73a467436f6d6d616e6440634377644063456e76f66453697a65a264436f6c730064526f7773006453697a65a264436f6c730064526f777300",
+    "decodeOnly": true
+  },
+  {
+    "name": "unix-bytes",
+    "type": "request",
+    "value": {
+      "Op": "read",
+      "PathHex": "2fff"
+    },
+    "hex": "0100000011a2624f7044726561646450617468422fff"
+  }
+]

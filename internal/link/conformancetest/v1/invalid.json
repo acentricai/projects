@@ -1,0 +1,97 @@
+[
+  {
+    "name": "unknown-kind",
+    "hex": "ff00000000",
+    "error": "invalid"
+  },
+  {
+    "name": "nonempty-end",
+    "hex": "0400000001ff",
+    "error": "invalid"
+  },
+  {
+    "name": "empty-data",
+    "hex": "0300000000",
+    "error": "invalid"
+  },
+  {
+    "name": "empty-value",
+    "hex": "0100000000",
+    "error": "invalid"
+  },
+  {
+    "name": "large-value",
+    "hex": "0102000001",
+    "error": "invalid"
+  },
+  {
+    "name": "large-error",
+    "hex": "0200010001",
+    "error": "invalid"
+  },
+  {
+    "name": "large-data",
+    "hex": "0300010001",
+    "error": "invalid"
+  },
+  {
+    "name": "short-header",
+    "hex": "010000",
+    "error": "truncated"
+  },
+  {
+    "name": "short-body",
+    "hex": "0100000002ff",
+    "error": "truncated"
+  },
+  {
+    "name": "missing-body",
+    "hex": "0100000002",
+    "error": "truncated"
+  },
+  {
+    "name": "null",
+    "hex": "0100000001f6",
+    "error": "invalid"
+  },
+  {
+    "name": "undefined",
+    "hex": "0100000001f7",
+    "error": "invalid"
+  },
+  {
+    "name": "duplicate",
+    "hex": "010000000ba2624f704161624f704162",
+    "error": "invalid"
+  },
+  {
+    "name": "indefinite",
+    "hex": "0100000007bf624f704161ff",
+    "error": "invalid"
+  },
+  {
+    "name": "tag",
+    "hex": "0100000002c0a0",
+    "error": "invalid"
+  },
+  {
+    "name": "unknown-field",
+    "hex": "0100000004a1617800",
+    "error": "invalid"
+  },
+  {
+    "name": "trailing",
+    "hex": "0100000002a0a0",
+    "error": "invalid"
+  },
+  {
+    "name": "bad-op-type",
+    "hex": "0100000005a1624f7000",
+    "error": "invalid"
+  },
+  {
+    "name": "unknown-error",
+    "hex": "0200000018a264436f646547756e6b6e6f776e674d6573736167654178",
+    "error": "invalid"
+  }
+]

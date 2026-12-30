@@ -37,6 +37,35 @@ export interface Choice {
   persistent?: boolean;
 }
 
+/** Command is a saved snapshot, not an instruction to run anything. */
+export interface Command {
+  id: string;
+  machine_id: string;
+  state: string;
+  submitted_at: string;
+  started_at?: string;
+  finished_at?: string;
+  stop_requested: boolean;
+  setup?: boolean;
+  problem?: string;
+  result?: CommandResult;
+}
+
+export interface CommandFile {
+  path: string;
+  size: number;
+}
+
+export interface CommandResult {
+  exit_code: number | null;
+  stopped_by: string;
+  duration_ms: number;
+  bytes: number;
+  lines: number;
+  tail: string;
+  files: CommandFile[];
+}
+
 /**
  * CreateProject makes a project with its Manager. The answer comes before the
  * Machine is ready.
@@ -121,6 +150,21 @@ export interface Project {
   /** Such as "Europe/Berlin". Never empty. */
   timezone: string;
   avatar: Avatar;
+}
+
+/**
+ * StartCommand executes either a Bash script or a program with literal arguments.
+ * Idempotency-Key identifies the request. WaitMS may change across retries.
+ */
+export interface StartCommand {
+  bash?: string;
+  program?: string;
+  args?: string[];
+  cwd?: string;
+  env?: Record<string, string>;
+  stdin?: string;
+  timeout_ms?: number;
+  wait_ms?: number;
 }
 
 /** Status says that Core runs, and which one. */
