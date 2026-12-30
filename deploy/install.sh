@@ -9,10 +9,9 @@ umask 022
 root=/opt/projects
 mkdir -p "$root/releases"
 stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
-trap 'rm -rf "$stage"' EXIT
+trap 'rm -rf "$stage" "$stage.tar.gz"' EXIT
 line=$(awk '/^# PAYLOAD$/{print NR+1; exit}' "$0")
 tail -n +"$line" "$0" > "$stage.tar.gz"
-trap 'rm -rf "$stage" "$stage.tar.gz"' EXIT
 echo "@DIGEST@  $stage.tar.gz" | sha256sum --check --quiet
 tar --no-same-owner -C "$stage" -xzf "$stage.tar.gz"
 rm "$stage.tar.gz"

@@ -30,7 +30,11 @@ select_release() {
     ln -sfn "$1" "$root/next"
     mv -Tf "$root/next" "$root/current"
     systemctl daemon-reload
-    systemctl reset-failed "${units[@]}"
+    for unit in "${units[@]}"; do
+        if systemctl is-failed --quiet "$unit"; then
+            systemctl reset-failed "$unit"
+        fi
+    done
     systemctl restart "${units[@]}"
     bash "$root/current/manage.sh" healthy
 }
@@ -40,7 +44,7 @@ recover() {
         echo "Restoring $previous" >&2
         select_release "$previous"
     else
-        systemctl disable --now "${units[@]}"
+        systemctl disable --now "${units[@]}" || :
         rm -f "$root/current"
     fi
 }
