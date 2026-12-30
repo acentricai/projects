@@ -191,11 +191,23 @@ PLIST
     plutil -lint "$stage/service" >&2
 fi
 
+# A user service needs linger to run after logout and start at boot. Never
+# prompt or fail the install if the user needs an administrator to enable it.
+ensure_linger() {
+    if [ "$os/$scope" = Linux/user ] &&
+       [ "$(loginctl --no-ask-password show-user "$(id -u)" --property=Linger --value 2>/dev/null)" != yes ] &&
+       ! loginctl --no-ask-password enable-linger >/dev/null 2>&1; then
+        echo 'To keep Host running after logout and start it at boot, run:' >&2
+        echo 'sudo loginctl enable-linger "$(id -un)"' >&2
+    fi
+}
+
 # The legacy seven-argument installer explicitly requests a reinstall.
 if [ "$#" != 7 ] && [ -s "$root/.host-registration" ] &&
    cmp -s "$stage/options" "$root/.host-options" && cmp -s "$stage/service" "$file" &&
    cmp -s "$stage/binary" "$binary" && [ "$(readlink "$root/bin/tools")" = ../libexec/host ] &&
    [ "$(readlink "$root/bin/show")" = ../libexec/host ] && active; then
+    ensure_linger
     cat "$root/.host-registration"
     exit 0
 fi
@@ -229,6 +241,7 @@ as_service_owner install -m 644 "$stage/service" "$file"
 mv -f "$stage/options" "$root/.host-options"
 mv -f "$stage/registration" "$root/.host-registration"
 start >&2
+ensure_linger
 if [ "$#" = 7 ]; then finish; fi
 cat "$root/.host-registration"
 undo=no
