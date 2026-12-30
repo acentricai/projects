@@ -13,7 +13,7 @@ Step 3. Terminals, ports, preview connection in Core. The rules in [README](READ
 
 ## Inventory
 
-VM-57 to 60, HTTP-23, HTTP-73 to 74.
+VM-57 to 60, HTTP-73 to 74.
 
 ## Done
 

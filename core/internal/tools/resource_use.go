@@ -21,9 +21,6 @@ func useResources(ctx context.Context, access resources.Access, name string) ([]
 		}
 		out := make([]Command, 0, len(page.Rows))
 		for _, v := range page.Rows {
-			if !v.CanUse {
-				continue
-			}
 			summary := strings.Join(strings.Fields(v.Description), " ")
 			if summary == "" {
 				summary = "List resource commands."
@@ -33,7 +30,7 @@ func useResources(ctx context.Context, access resources.Access, name string) ([]
 		return out, nil
 	}
 	v, err := access.Lookup(ctx, name)
-	if errors.Is(err, resources.ErrMissing) || err == nil && !v.CanUse {
+	if errors.Is(err, resources.ErrMissing) {
 		return nil, nil
 	}
 	if err != nil {

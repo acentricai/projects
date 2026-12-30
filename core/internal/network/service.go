@@ -39,7 +39,7 @@ func (s *Service) resolve(tx *store.Tx, host id.Host, name string, port uint16) 
 		return route{}, err
 	}
 	r.src = src
-	r.dst, err = s.machines.ResolveNetwork(tx, n.ID, name)
+	r.dst, err = s.machines.ResolveNetwork(tx, n.Project, name)
 	if err != nil {
 		return route{}, err
 	}

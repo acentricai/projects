@@ -13,11 +13,6 @@ var resourceRoutes = []Route{
 	{Method: "GET", Path: "/v1/projects/{project}/resources/{resource}/tools", For: Browser, Response: []ResourceTool{}},
 
 	{Method: "GET", Path: "/v1/projects/{project}/resources/{resource}", For: Operator, Response: ResourceDetail{}},
-	{Method: "PUT", Path: "/v1/projects/{project}/resources/{resource}/manager", For: Operator, Request: ResourceRights{}},
-	{Method: "POST", Path: "/v1/projects/{project}/resources/{resource}/call", For: Operator, Key: true, Request: ResourceCall{}, Response: ResourceResult{}},
-	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/resources", For: Operator, Response: []Resource{}},
-	{Method: "PUT", Path: "/v1/projects/{project}/members/{member}/resources/{resource}", For: Operator},
-	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}/resources/{resource}", For: Operator},
 }
 
 type ResourceSettings struct {
@@ -44,11 +39,10 @@ type ResourceTool struct {
 }
 
 type CreateResource struct {
-	Name        string          `json:"name"`                   // Lowercase letter, then lowercase letters, digits or hyphens. Up to 64 bytes.
-	Description string          `json:"description,omitempty"`  // Up to 4096 bytes.
-	URL         string          `json:"url"`                    // HTTPS or loopback HTTP. Up to 4096 bytes.
-	BearerToken string          `json:"bearer_token,omitempty"` // Write only. Up to 8192 bytes.
-	Manager     *ResourceRights `json:"manager,omitempty"`      // Neither right by default. Settings grants both.
+	Name        string `json:"name"`                   // Lowercase letter, then lowercase letters, digits or hyphens. Up to 64 bytes.
+	Description string `json:"description,omitempty"`  // Up to 4096 bytes.
+	URL         string `json:"url"`                    // HTTPS or loopback HTTP. Up to 4096 bytes.
+	BearerToken string `json:"bearer_token,omitempty"` // Write only. Up to 8192 bytes.
 }
 
 // EditResource changes only the supplied fields. Changing the URL of a
@@ -70,28 +64,6 @@ type ResourceDetail struct {
 	Resource           Resource       `json:"resource"`
 	Tools              []ResourceTool `json:"tools"`
 	ManagedBy          string         `json:"managed_by"` // human or manager
-	Manager            ResourceRights `json:"manager"`
 	Members            []id.Member    `json:"members"`
 	PendingRevocations int            `json:"pending_revocations"`
-}
-
-type ResourceRights struct {
-	Use      bool `json:"use"`
-	Delegate bool `json:"delegate"`
-}
-
-// Supply at most one stdin. An empty stream is different from no input.
-type ResourceCall struct {
-	Tool        string   `json:"tool"`
-	Args        []string `json:"args,omitempty"`
-	Stdin       *string  `json:"stdin,omitzero"`
-	StdinBase64 *string  `json:"stdin_base64,omitzero"`
-}
-
-type ResourceResult struct {
-	ExitCode     int     `json:"exit_code"`
-	Stdout       *string `json:"stdout,omitzero"`
-	Stderr       *string `json:"stderr,omitzero"`
-	StdoutBase64 string  `json:"stdout_base64,omitempty"`
-	StderrBase64 string  `json:"stderr_base64,omitempty"`
 }

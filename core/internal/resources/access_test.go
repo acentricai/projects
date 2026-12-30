@@ -48,7 +48,7 @@ func TestResourceGrantDuringConnect(t *testing.T) {
 	s.roots = x509.NewCertPool()
 	s.roots.AddCert(srv.Certificate())
 	owner := s.owner
-	view, err := owner.Register(ctx, "reg", Spec{Name: "service", Endpoint: Endpoint{URL: srv.URL}}, "", nil)
+	view, err := owner.Register(ctx, "reg", Spec{Name: "service", Endpoint: Endpoint{URL: srv.URL}}, "")
 	require(t, err, nil)
 	require(t, owner.SetMember(ctx, s.job.Member, view.ID, true), nil)
 	block.Store(true)
@@ -112,7 +112,7 @@ func TestResourceIndependentDelivery(t *testing.T) {
 	owner := s.owner
 	queue := func(name string) Resource {
 		t.Helper()
-		v, err := owner.Register(ctx, name, Spec{Name: name, Endpoint: Endpoint{URL: server.URL + "/" + name}}, "original", nil)
+		v, err := owner.Register(ctx, name, Spec{Name: name, Endpoint: Endpoint{URL: server.URL + "/" + name}}, "original")
 		require(t, err, nil)
 		require(t, owner.SetMember(ctx, s.job.Member, v.ID, true), nil)
 		require(t, owner.SetMember(ctx, s.job.Member, v.ID, false), nil)

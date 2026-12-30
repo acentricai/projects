@@ -3,15 +3,12 @@ package resources
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"slices"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 )
@@ -58,7 +55,7 @@ func (a Access) admit(tx *store.Tx, ref Ref) (team.Subject, error) {
 	if err != nil {
 		return who, missing(err)
 	}
-	if who.Role != team.Human && (grant == "" || grant != ref.grant) {
+	if grant == "" || grant != ref.grant {
 		return who, ErrMissing
 	}
 	if rev != ref.Revision {
@@ -146,80 +143,4 @@ func (a Access) Invoke(ctx context.Context, ref Ref, in Input) (Result, error) {
 		return Result{}, err
 	}
 	return a.dispatch(ctx, p)
-}
-
-var ErrUnknown = problem.Conflict.Errorf("the resource call may have run; its result is unknown")
-
-// Call is for the owner API. Reserve the key before the network operation.
-// A second receipt publishes the answer. Losing the process between the two
-// leaves an unknown outcome, never permission to send another request.
-func (a Access) Call(ctx context.Context, key string, rid id.Resource, in Input) (Result, error) {
-	if !in.valid() {
-		return Result{}, ErrInvalid
-	}
-	data, err := json.Marshal(struct {
-		ID    id.Resource
-		Input Input
-	}{rid, in})
-	if err != nil {
-		return Result{}, err
-	}
-	req := store.Request{Actor: "human", Operation: "resource.call", Key: key, Digest: sha256.Sum256(data)}
-	var p prepared
-	var saved string
-	var replay bool
-	err = a.s.db.Write(ctx, func(tx *store.Tx) error {
-		who, err := a.resolve(tx)
-		if err != nil {
-			return err
-		}
-		if who.Role != team.Human {
-			return ErrDenied
-		}
-		req.Scope = string(who.Project)
-		if _, found, err := store.Replay(tx, req); err != nil {
-			return err
-		} else if found {
-			req.Operation = "resource.result"
-			saved, replay, err = store.Replay(tx, req)
-			if err == nil && !replay {
-				return ErrUnknown
-			}
-			return err
-		}
-		var ref Ref
-		ref.ID = rid
-		ref.ProjectID = who.Project
-		if err = tx.QueryRow(`SELECT revision FROM resources WHERE project=? AND id=?`, who.Project, rid).Scan(&ref.Revision); err != nil {
-			return missing(err)
-		}
-		p, err = a.prepare(tx, ref, in)
-		if err != nil {
-			return err
-		}
-		return store.Save(tx, req, p.message.ID)
-	})
-	if err != nil {
-		return Result{}, err
-	}
-	if replay {
-		var out Result
-		err = json.Unmarshal([]byte(saved), &out)
-		return out, err
-	}
-	fault.Point("resources/call/reserved")
-	out, err := a.dispatch(ctx, p)
-	if err != nil {
-		return Result{}, err
-	}
-	fault.Point("resources/call/answered")
-	data, err = json.Marshal(out)
-	if err != nil {
-		return Result{}, err
-	}
-	req.Operation = "resource.result"
-	if err = a.s.db.Write(ctx, func(tx *store.Tx) error { return store.Save(tx, req, string(data)) }); err != nil {
-		return Result{}, ErrUnknown
-	}
-	return out, nil
 }

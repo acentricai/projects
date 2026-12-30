@@ -264,8 +264,6 @@ export interface CreateResource {
   url: string;
   /** Write only. Up to 8192 bytes. */
   bearer_token?: string;
-  /** Neither right by default. Settings grants both. */
-  manager?: ResourceRights;
 }
 
 export interface CreditBalance {
@@ -494,10 +492,6 @@ export interface HostStatus {
   problem?: string;
 }
 
-export interface JoinMachineNetwork {
-  network_id: string;
-}
-
 /** Keep spending controls attached to their pool, even without a measured window. */
 export interface LimitPool {
   id: string;
@@ -560,17 +554,6 @@ export interface MachineLink {
   expires_at: string;
 }
 
-export interface MachineNetwork {
-  network_id: string;
-  hostname: string;
-}
-
-export interface MachinePower {
-  state: string;
-  sleep_at?: string;
-  data_expires_at?: string;
-}
-
 export interface MachineSetup {
   state: string;
   attempt: number;
@@ -595,18 +578,8 @@ export interface MachineStatus {
   power_problem: boolean;
   size?: string;
   install_version?: string;
-  capabilities: string[];
   setup?: MachineSetup;
   problem?: string;
-}
-
-export interface MachineTerminal {
-  id: string;
-  attached: boolean;
-  cwd: string;
-  cols: number;
-  rows: number;
-  started_at: string;
 }
 
 /**
@@ -665,11 +638,6 @@ export interface MemberMachine {
 
 export type MemberRole = "manager" | "member";
 
-export interface MemberUsage {
-  total: Usage;
-  shares: UsageShare[];
-}
-
 export interface Message {
   id: string;
   /** Puts messages in order. Later ones have higher numbers. */
@@ -680,13 +648,6 @@ export interface Message {
   sent_at: string;
   reply?: Reply;
   attachments: Attachment[];
-}
-
-export interface MissingUsage {
-  input: number;
-  cached: number;
-  writes: number;
-  output: number;
 }
 
 /**
@@ -725,20 +686,6 @@ export interface NewAvatar {
 
 /** ObjectKind is the kind of an object that screens show. */
 export type ObjectKind = "account" | "github" | "machine" | "member" | "owner" | "project";
-
-/**
- * OpenMachineTerminal starts a terminal, or connects to one that is running. With an
- * ID, nothing else may be set. Without a size, a new one has 80 by 24.
- */
-export interface OpenMachineTerminal {
-  id?: string;
-  /** Runs with bash -c. Left out is the login shell. */
-  command?: string;
-  cwd?: string;
-  env?: Record<string, string>;
-  cols?: number;
-  rows?: number;
-}
 
 /** Owner is the person this Core belongs to. */
 export interface Owner {
@@ -792,16 +739,6 @@ export interface Preview {
    * They begin when the Machine is awake.
    */
   left_ms: number;
-}
-
-export interface PreviewLimits {
-  grants: Grants;
-  /** Empty for every selectable granted model. */
-  model?: string;
-}
-
-export interface PreviewModels {
-  grants: Grants;
 }
 
 export interface Project {
@@ -888,40 +825,18 @@ export interface Resource {
   tool_count: number;
 }
 
-/** Supply at most one stdin. An empty stream is different from no input. */
-export interface ResourceCall {
-  tool: string;
-  args?: string[];
-  stdin?: string;
-  stdin_base64?: string;
-}
-
 export interface ResourceDetail {
   resource: Resource;
   tools: ResourceTool[];
   /** human or manager */
   managed_by: string;
-  manager: ResourceRights;
   members: string[];
   pending_revocations: number;
-}
-
-export interface ResourceResult {
-  exit_code: number;
-  stdout?: string;
-  stderr?: string;
-  stdout_base64?: string;
-  stderr_base64?: string;
 }
 
 /** A stale revision gives a conflict. Reload the resource list. */
 export interface ResourceRevision {
   revision: number;
-}
-
-export interface ResourceRights {
-  use: boolean;
-  delegate: boolean;
 }
 
 export interface ResourceSettings {
@@ -1102,33 +1017,6 @@ export interface TerminalResize {
 
 /** Upload is a body that is the file itself, not JSON. */
 export type Upload = Blob;
-
-/**
- * Usage counts settled turns separately from pending ones. Null means no
- * measurement. Each missing count refers only to settled turns.
- */
-export interface Usage {
-  runs: number;
-  pending: number;
-  input_tokens: number | null;
-  cached_input_tokens: number | null;
-  cache_write_tokens: number | null;
-  output_tokens: number | null;
-  missing: MissingUsage;
-}
-
-export interface UsageShare {
-  account: string;
-  agent: string;
-  provider: string;
-  model: string;
-  usage: Usage;
-}
-
-export interface ValidateChoice {
-  grants: Grants;
-  choice: Choice;
-}
 
 /** Work is a turn or a command that runs now. */
 export interface Work {

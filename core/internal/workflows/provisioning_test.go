@@ -72,7 +72,7 @@ func TestProvisioning(t *testing.T) {
 	}))
 	// Restart with an outstanding reservation and no installer. This fails
 	// before any external work, and releases a command waiting for readiness.
-	must(ms.Start(ctx, machines.Handlers{Finished: p.Finished, Failed: p.Failed, Prepare: p.Prepare, Setup: p.Setup}))
+	must(ms.Start(ctx, machines.Handlers{Finished: p.Finished, Failed: p.Failed, Setup: p.Setup}))
 	defer ms.Close()
 	for attempt := 1; attempt <= 2; attempt++ {
 		if err := ms.WaitReady(ctx, member.Machine); !errors.Is(err, problem.Unavailable) {
@@ -84,12 +84,6 @@ func TestProvisioning(t *testing.T) {
 			in, err := engine.Inputs(tx, manager.Agent, 0, 10)
 			if err != nil || len(in) != attempt || in[0].Delivery != team.Notice || !strings.Contains(in[0].Text, string(member.Member)) {
 				return errors.New("expected one creator notice per attempt")
-			}
-			if !errors.Is(ms.OperatorPrepare(tx, member.Machine), problem.Conflict) {
-				return errors.New("operator bypassed member retry")
-			}
-			if err := ms.OperatorPrepare(tx, manager.Machine); err != nil {
-				return err
 			}
 			if attempt == 1 {
 				return p.RetrySetup(tx, member, seen, false)

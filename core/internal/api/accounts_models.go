@@ -129,33 +129,6 @@ func AccountModels(db *store.DB, log *events.Log, s *accounts.Service) Handlers 
 			}
 			replyAt(w, r, head, out)
 		},
-		"POST /v1/accounts/{account}/models/preview": func(w http.ResponseWriter, r *http.Request) {
-			var in api.PreviewModels
-			if err := decode(w, r, &in); err != nil {
-				fail(w, r, err)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-			defer cancel()
-			rows, err := s.Choices(ctx, id.Account(r.PathValue("account")), accountGrants(in.Grants))
-			reply(w, r, modelViews(rows), providerProblem(err))
-		},
-		"POST /v1/accounts/{account}/models/validate": func(w http.ResponseWriter, r *http.Request) {
-			var in api.ValidateChoice
-			if err := decode(w, r, &in); err != nil {
-				fail(w, r, err)
-				return
-			}
-			if string(in.Choice.Account) != r.PathValue("account") {
-				fail(w, r, accounts.ErrInvalid)
-				return
-			}
-			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-			defer cancel()
-			c := accounts.Choice{Account: in.Choice.Account, Model: in.Choice.Model, Reasoning: provider.Reasoning(in.Choice.Reasoning), Persistent: in.Choice.Persistent}
-			c, err := s.ValidateChoice(ctx, c, accountGrants(in.Grants))
-			reply(w, r, api.Choice{Account: c.Account, Model: c.Model, Reasoning: string(c.Reasoning), Persistent: c.Persistent}, providerProblem(err))
-		},
 	}
 }
 

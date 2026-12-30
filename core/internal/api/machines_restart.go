@@ -28,33 +28,29 @@ func MachineRestart(db *store.DB, ms *machines.Service) Handlers {
 		}
 		var state machines.Health
 		err := db.Write(r.Context(), func(tx *store.Tx) error {
-			m := id.Machine(r.PathValue("machine"))
-			if m == "" {
-				p := id.Project(r.PathValue("project"))
-				owner, err := team.Primary(tx, p, id.Member(r.PathValue("member")))
-				if err != nil {
-					return err
-				}
-				if owner.Archived {
-					return problem.NotFound
-				}
-				m = owner.Machine
-				assigned, err := ms.Project(tx, m)
-				if err != nil {
-					return err
-				}
-				if assigned != p {
-					return problem.NotFound
-				}
+			p := id.Project(r.PathValue("project"))
+			owner, err := team.Primary(tx, p, id.Member(r.PathValue("member")))
+			if err != nil {
+				return err
+			}
+			if owner.Archived {
+				return problem.NotFound
+			}
+			m := owner.Machine
+			assigned, err := ms.Project(tx, m)
+			if err != nil {
+				return err
+			}
+			if assigned != p {
+				return problem.NotFound
 			}
 			if err := ms.Restart(tx, m, r.Header.Get(api.KeyHeader)); err != nil {
 				return err
 			}
-			var err error
 			state, err = ms.Health(tx, m)
 			return err
 		})
 		reply(w, r, memberMachine(state), err)
 	}
-	return Handlers{"POST /v1/projects/{project}/members/{member}/machine/restart": restart, "POST /v1/machines/{machine}/restart": restart}
+	return Handlers{"POST /v1/projects/{project}/members/{member}/machine/restart": restart}
 }

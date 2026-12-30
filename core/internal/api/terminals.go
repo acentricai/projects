@@ -11,17 +11,12 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/internal/link"
 )
 
 const (
-	// For the client to say what it wants.
-	openLimit         = 10 * time.Second
-	operatorOpenLimit = 15 * time.Second
-
+	openLimit    = 10 * time.Second // For the client to say what it wants.
 	writeLimit   = 30 * time.Second // For a client that does not read, such as a phone that sleeps.
 	maxInput     = 1 << 20
 	outputBuffer = 32 << 10
@@ -43,88 +38,55 @@ func (ws *workspace) terminals(w http.ResponseWriter, r *http.Request) {
 
 // closeTerminal succeeds if the terminal is gone already.
 func (ws *workspace) closeTerminal(w http.ResponseWriter, r *http.Request) {
-	reply(w, r, nil, ws.use(r, "", func(a access) error { return closeTerminal(a.Context, a.Lease, r) }))
-}
-
-func closeTerminal(ctx context.Context, l machines.Lease, r *http.Request) error {
-	ctx, cancel := context.WithTimeout(ctx, machineLimit)
-	defer cancel()
-	t := link.TerminalID(r.PathValue("terminal"))
-	if err := t.Validate(); err != nil {
-		return err
-	}
-	if err := l.Machine.CloseTerminal(ctx, t); !errors.Is(err, link.ErrNotFound) {
-		return err
-	}
-	return nil
-}
-
-func (ws *workspace) terminal(w http.ResponseWriter, r *http.Request) {
-	serveTerminal(w, r, openLimit, func(c *terminalClient, open api.TerminalOpen) (api.TerminalEnd, error) {
-		size := link.TerminalSize{Cols: open.Cols, Rows: open.Rows}
-		if size.Validate() != nil {
-			return api.TerminalInvalid, nil
+	reply(w, r, nil, ws.use(r, "", func(a access) error {
+		ctx, cancel := context.WithTimeout(a.Context, machineLimit)
+		defer cancel()
+		t := link.TerminalID(r.PathValue("terminal"))
+		if err := t.Validate(); err != nil {
+			return err
 		}
-		var end api.TerminalEnd
+		if err := a.Machine.CloseTerminal(ctx, t); !errors.Is(err, link.ErrNotFound) {
+			return err
+		}
+		return nil
+	}))
+}
+
+// terminal accepts the WebSocket, reads the opening message and says in the close
+// frame why it ended. Browsers cannot see an HTTP error in its place.
+func (ws *workspace) terminal(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return // Accept has answered.
+	}
+	defer conn.CloseNow()
+	conn.SetReadLimit(maxInput)
+	ctx, cancel := context.WithTimeout(r.Context(), openLimit)
+	kind, data, err := conn.Read(ctx)
+	cancel()
+	if err != nil {
+		return
+	}
+	var open api.TerminalOpen
+	size := func() link.TerminalSize { return link.TerminalSize{Cols: open.Cols, Rows: open.Rows} }
+	end := api.TerminalInvalid
+	if kind == websocket.MessageText && json.Unmarshal(data, &open, json.RejectUnknownMembers(true)) == nil && size().Validate() == nil {
 		err := ws.use(r, "", func(a access) error {
-			end = c.run(a.Context, a.Machine, link.TerminalID(open.ID), link.TerminalOptions{Cwd: a.Cwd, Size: size})
+			c := &terminalClient{conn, r.Context()}
+			end = c.run(a.Context, a.Machine, link.TerminalID(open.ID), link.TerminalOptions{Cwd: a.Cwd, Size: size()})
 			return nil
 		})
-		return end, err
-	})
-}
-
-// MachineTerminals serves the terminals of any Machine to an operator.
-func MachineTerminals(m *machines.Service) Handlers {
-	use := func(r *http.Request, f func(machines.Lease) error) error {
-		machine, err := id.Parse[id.Machine](r.PathValue("machine"))
-		if err != nil {
-			return err
+		switch {
+		case errors.Is(err, errReassigned):
+			end = api.TerminalReassigned
+		case errors.Is(err, problem.Busy):
+			end = api.TerminalBusy
+		case err != nil:
+			end = api.TerminalUnavailable
 		}
-		lease, err := m.Acquire(r.Context(), machine)
-		if err != nil {
-			return err
-		}
-		defer lease.Release()
-		return f(lease)
 	}
-	return Handlers{
-		"GET /v1/machines/{machine}/terminals": func(w http.ResponseWriter, r *http.Request) {
-			out := []api.MachineTerminal{}
-			err := use(r, func(l machines.Lease) error {
-				list, err := l.Machine.ListTerminals(r.Context())
-				for _, t := range list {
-					out = append(out, api.MachineTerminal{ID: string(t.ID), Attached: t.Attached, Cwd: t.Cwd,
-						Cols: t.Size.Cols, Rows: t.Size.Rows, StartedAt: t.StartedAt})
-				}
-				return err
-			})
-			reply(w, r, out, err)
-		},
-		"DELETE /v1/machines/{machine}/terminals/{terminal}": func(w http.ResponseWriter, r *http.Request) {
-			reply(w, r, nil, use(r, func(l machines.Lease) error { return closeTerminal(r.Context(), l, r) }))
-		},
-		"GET /v1/machines/{machine}/terminal": func(w http.ResponseWriter, r *http.Request) {
-			serveTerminal(w, r, operatorOpenLimit, func(c *terminalClient, open api.OpenMachineTerminal) (api.TerminalEnd, error) {
-				opts := link.TerminalOptions{Command: open.Command, Cwd: open.Cwd, Env: open.Env, Size: link.TerminalSize{Cols: open.Cols, Rows: open.Rows}}
-				if opts.Validate() != nil {
-					return api.TerminalInvalid, nil
-				}
-				var t link.TerminalID
-				if open.ID != nil {
-					t = link.TerminalID(*open.ID)
-					if t.Validate() != nil || open.Command != "" || open.Cwd != "" || open.Env != nil || opts.Size != (link.TerminalSize{}) {
-						return api.TerminalInvalid, nil
-					}
-				}
-				var end api.TerminalEnd
-				err := use(r, func(l machines.Lease) error {
-					end = c.run(r.Context(), l.Machine, t, opts)
-					return nil
-				})
-				return end, err
-			})
-		},
+	if end != "" {
+		_ = conn.Close(websocket.StatusNormalClosure, string(end))
 	}
 }
 
@@ -132,40 +94,6 @@ func MachineTerminals(m *machines.Service) Handlers {
 type terminalClient struct {
 	conn *websocket.Conn
 	ctx  context.Context // Of the request. Cancelling a read or write drops the connection.
-}
-
-// serveTerminal accepts the WebSocket, reads the opening message and says in the
-// close frame why it ended. Browsers cannot see an HTTP error in its place.
-func serveTerminal[T any](w http.ResponseWriter, r *http.Request, limit time.Duration, run func(*terminalClient, T) (api.TerminalEnd, error)) {
-	conn, err := websocket.Accept(w, r, nil)
-	if err != nil {
-		return // Accept has answered.
-	}
-	defer conn.CloseNow()
-	conn.SetReadLimit(maxInput)
-	c := &terminalClient{conn, r.Context()}
-	ctx, cancel := context.WithTimeout(c.ctx, limit)
-	kind, data, err := conn.Read(ctx)
-	cancel()
-	if err != nil {
-		return
-	}
-	var open T
-	end := api.TerminalInvalid
-	if kind == websocket.MessageText && json.Unmarshal(data, &open, json.RejectUnknownMembers(true)) == nil {
-		if end, err = run(c, open); err != nil {
-			end = api.TerminalUnavailable
-			switch {
-			case errors.Is(err, errReassigned):
-				end = api.TerminalReassigned
-			case errors.Is(err, problem.Busy):
-				end = api.TerminalBusy
-			}
-		}
-	}
-	if end != "" {
-		_ = conn.Close(websocket.StatusNormalClosure, string(end))
-	}
 }
 
 func (c *terminalClient) write(kind websocket.MessageType, data []byte) error {
@@ -252,8 +180,8 @@ func openTerminal(ctx context.Context, m link.Machine, t link.TerminalID, opts l
 		return m.OpenTerminal(ctx, opts)
 	}
 	term, err := m.AttachTerminal(ctx, t)
-	if err != nil || opts.Size == (link.TerminalSize{}) {
-		return term, err
+	if err != nil {
+		return nil, err
 	}
 	if err := term.Resize(ctx, opts.Size); err != nil {
 		term.Close()

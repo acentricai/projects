@@ -11,7 +11,6 @@ CREATE TABLE machines (
     restart_issue TEXT NOT NULL DEFAULT '',
     problem TEXT NOT NULL DEFAULT '',
     project TEXT NOT NULL DEFAULT '',
-    network TEXT NOT NULL DEFAULT '',
     hostname TEXT UNIQUE,
     -- Only Boat reservations have a token. It is also the create key.
     token TEXT UNIQUE,
@@ -37,7 +36,7 @@ CREATE TABLE machines (
     exit_code INTEGER,
     CHECK (token IS NOT NULL OR host IS NOT NULL),
     CHECK (state!='attached' OR host IS NOT NULL),
-    CHECK ((network='') = (hostname IS NULL))
+    CHECK ((project='') = (hostname IS NULL))
 ) STRICT;
 CREATE INDEX machines_work ON machines(state,problem);
 
