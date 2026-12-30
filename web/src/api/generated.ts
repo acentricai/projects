@@ -69,26 +69,6 @@ export interface AccountSignIn {
 export type AccountState = "connected" | "signed_out" | "unverified" | "identity_mismatch";
 
 /**
- * Activity is what a member and its subagents do and have just done. Texts have up
- * to 240 characters. The transcript has all of it.
- */
-export interface Activity {
-  /** In the order it started. */
-  current: Work[];
-  /** The oldest first. */
-  recent: Glance[];
-}
-
-/** AttachMachine binds a Machine to an already enrolled Host. */
-export interface AttachMachine {
-  host_id: string;
-}
-
-export interface AttachedMachine {
-  id: string;
-}
-
-/**
  * Attachment is a file or directory in a message. One that no message has used
  * disappears after 24 hours.
  */
@@ -149,11 +129,6 @@ export interface ChangesStart {
   number: number;
 }
 
-/** CheckPreview asks whether something listens on a port. */
-export interface CheckPreview {
-  port: number;
-}
-
 /** Choice is the account, model and settings of an agent. */
 export interface Choice {
   account: string;
@@ -162,35 +137,6 @@ export interface Choice {
   reasoning?: string;
   /** Left out is false. */
   persistent?: boolean;
-}
-
-/** Command is a saved snapshot, not an instruction to run anything. */
-export interface Command {
-  id: string;
-  machine_id: string;
-  state: string;
-  submitted_at: string;
-  started_at?: string;
-  finished_at?: string;
-  stop_requested: boolean;
-  setup?: boolean;
-  problem?: string;
-  result?: CommandResult;
-}
-
-export interface CommandFile {
-  path: string;
-  size: number;
-}
-
-export interface CommandResult {
-  exit_code: number | null;
-  stopped_by: string;
-  duration_ms: number;
-  bytes: number;
-  lines: number;
-  tail: string;
-  files: CommandFile[];
 }
 
 /**
@@ -205,15 +151,6 @@ export interface Conversation {
   messages: Message[];
   /** With "after" there are later ones, otherwise earlier ones. */
   more: boolean;
-}
-
-export interface CoreKey {
-  public_key: string;
-}
-
-export interface CreateAccount {
-  provider: AccountProvider;
-  name: string;
 }
 
 /**
@@ -298,17 +235,6 @@ export interface EditMachineDefaults {
 }
 
 /**
- * EditMember changes what it has. A new account is for the subagents too. Revision is
- * the one that the person saw. If it is not the current one, nothing changes, and
- * Error.Current is the Member.
- */
-export interface EditMember {
-  revision: number;
-  name?: string;
-  choice?: Choice;
-}
-
-/**
  * EditOwner changes what is set. Revision is the one that the person saw. If it is
  * not the current one, nothing changes, and Error.Current is the Owner.
  */
@@ -368,32 +294,6 @@ export interface EditTemplate {
   script?: string;
 }
 
-/**
- * Entry belongs to one turn, including turns that rolled back. Use its
- * position as ?after= to read the next page.
- */
-export interface Entry {
-  /** Grows across all agents, with gaps. */
-  position: number;
-  at: string;
-  run: string;
-  provider: string;
-  /** Of the provider. */
-  session: string;
-  /** Of the turn, not the one saved now. */
-  choice: Choice;
-  /** active, uncertain, committed, adopted or rolled_back */
-  outcome: string;
-  /** The sequence of the last message of the turn, once known. */
-  final?: number;
-  /** Its sequence counts within the turn. */
-  event: unknown;
-  /** The inputs that a user or steer message was made of. */
-  origins?: unknown;
-  /** After this event the provider summarized what came before. */
-  compaction?: boolean;
-}
-
 /** Error is the body of every response that is not a success. */
 export interface Error {
   code: ErrorCode;
@@ -448,49 +348,11 @@ export interface GitHubSignIn {
   account?: string;
 }
 
-/** Glance is an entry of a transcript in short. */
-export interface Glance {
-  position: number;
-  at: string;
-  agent: string;
-  kind: string;
-  /** Of the turn, see Entry. */
-  outcome: string;
-  text?: string;
-  tool?: string;
-  failed?: boolean;
-}
-
 /**
  * Grants are the models that a project may use, by account and model ID. What is
  * left out is not allowed.
  */
 export type Grants = Record<string, Record<string, ModelGrant>>;
-
-export interface HostRegistered {
-  id: string;
-}
-
-/**
- * HostRegistration accepts the record printed by host init. The bind address
- * is not a trusted dial target; only the operator supplies the Boat endpoint.
- */
-export interface HostRegistration {
-  id: string;
-  public_key: string;
-  mode: string;
-  address?: string;
-  endpoint?: string;
-}
-
-export interface HostStatus {
-  id: string;
-  online: boolean;
-  ready: boolean;
-  generation: number;
-  version?: string;
-  problem?: string;
-}
 
 /** Keep spending controls attached to their pool, even without a measured window. */
 export interface LimitPool {
@@ -554,33 +416,7 @@ export interface MachineLink {
   expires_at: string;
 }
 
-export interface MachineSetup {
-  state: string;
-  attempt: number;
-  command_id?: string;
-  exit_code?: number;
-  reason?: string;
-}
-
 export type MachineState = "starting" | "ready" | "offline" | "not_answering" | "restarting" | "updating" | "update_needed";
-
-/** MachineStatus is passive: it never wakes compute to answer a status request. */
-export interface MachineStatus {
-  id: string;
-  state: string;
-  created: string;
-  provider: string;
-  environment_id?: string;
-  host_id?: string;
-  ready: boolean;
-  online: boolean;
-  active_holds: number;
-  power_problem: boolean;
-  size?: string;
-  install_version?: string;
-  setup?: MachineSetup;
-  problem?: string;
-}
 
 /**
  * MarkRead says that the owner has seen the messages up to one from the member. It
@@ -727,20 +563,6 @@ export interface Port {
   process?: string;
 }
 
-/**
- * Preview says what access to the port is for. Gateway keeps the Machine with the
- * access that it gives, and names it with every connection. Then the access does
- * not carry over to a Machine that the Manager gets later.
- */
-export interface Preview {
-  machine: string;
-  /**
-   * What is left of the five seconds for asking the port and recording the access.
-   * They begin when the Machine is awake.
-   */
-  left_ms: number;
-}
-
 export interface Project {
   id: string;
   name: string;
@@ -823,15 +645,6 @@ export interface Resource {
   url: string;
   has_bearer_token: boolean;
   tool_count: number;
-}
-
-export interface ResourceDetail {
-  resource: Resource;
-  tools: ResourceTool[];
-  /** human or manager */
-  managed_by: string;
-  members: string[];
-  pending_revocations: number;
 }
 
 /** A stale revision gives a conflict. Reload the resource list. */
@@ -934,21 +747,6 @@ export interface SpendLimit {
   resets_at?: string;
 }
 
-/**
- * StartCommand executes either a Bash script or a program with literal arguments.
- * Idempotency-Key identifies the request. WaitMS may change across retries.
- */
-export interface StartCommand {
-  bash?: string;
-  program?: string;
-  args?: string[];
-  cwd?: string;
-  env?: Record<string, string>;
-  stdin?: string;
-  timeout_ms?: number;
-  wait_ms?: number;
-}
-
 /** Status says that Core runs, and which one. */
 export interface Status {
   version: string;
@@ -1017,19 +815,6 @@ export interface TerminalResize {
 
 /** Upload is a body that is the file itself, not JSON. */
 export type Upload = Blob;
-
-/** Work is a turn or a command that runs now. */
-export interface Work {
-  agent: string;
-  /** Of the subagent. */
-  name?: string;
-  since: string;
-  /** starting, inference, tools, compacting, settling, recovering, or bash for a command */
-  phase: string;
-  model?: string;
-  command?: string;
-  background?: boolean;
-}
 
 /** Every route that a browser may call. */
 export interface Routes {
