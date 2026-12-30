@@ -1,0 +1,233 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/acentricai/projects/core/internal/accounts"
+	"github.com/acentricai/projects/core/internal/commands"
+	"github.com/acentricai/projects/core/internal/commands/bash"
+	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/fault/faulttest"
+	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/tools"
+	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/linktest"
+)
+
+// Real services, private durable state and explicit barriers. Only the model
+// and the computer on the far side of the Host link are fake.
+type testHost struct{ host *linktest.Machine }
+
+func (h testHost) Ready(id.Host) (int64, bool)           { return 1, true }
+func (h testHost) Machine(id.Host) (link.Machine, error) { return h.host, nil }
+
+type system struct {
+	db      *store.DB
+	log     *events.Log
+	group   *team.Service
+	ms      *machines.Service
+	ac      *accounts.Service
+	engine  *loop.Service
+	native  *tools.Native
+	host    *linktest.Machine
+	account id.Account
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func openSystem(t *testing.T, dir, profile string, play func(*scripted.Turn)) *system {
+	t.Helper()
+	ctx := t.Context()
+	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
+	check(t, err)
+	t.Cleanup(func() { db.Close() })
+	log := events.New()
+	s := &system{db: db, log: log, group: team.New(log), host: new(linktest.Machine)}
+	s.ms = machines.New(db, log, testHost{s.host})
+	jobs := commands.New(db, s.ms)
+	s.ac = accounts.New(db, log, map[string]accounts.Factory{scripted.Model: func(_ context.Context, p provider.Profile) (provider.Provider, error) {
+		return scripted.OpenDisk(p, play)
+	}})
+	t.Cleanup(s.ac.Close)
+	a, err := s.ac.Register(ctx, scripted.Model, "load", profile)
+	check(t, err)
+	s.account = a.ID
+	s.engine, err = loop.New(ctx, db, log, s.ac)
+	check(t, err)
+	s.native = &tools.Native{DB: db, Loop: s.engine, Jobs: jobs, Bash: bash.New(jobs), Mail: messages.New(log, s.engine)}
+	return s
+}
+
+func (s *system) queue(t *testing.T) team.Subject {
+	t.Helper()
+	var who team.Subject
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
+		m, err := s.ms.Attach(tx, "h")
+		if err != nil {
+			return err
+		}
+		who, err = s.group.CreateProject(tx, team.NewProject{Name: "test", Grants: accounts.Grants{s.account: {scripted.Model: {}}}, Manager: team.NewMember{Machine: m, Choice: accounts.Choice{Account: s.account, Model: scripted.Model}}})
+		if err != nil {
+			return err
+		}
+		if err := s.ms.Assign(tx, m, who.Project); err != nil {
+			return err
+		}
+		return s.engine.Enqueue(tx, who.Agent, loop.Input{Key: "start", Kind: loop.KindSystem, Delivery: team.Direct, Text: "start"})
+	}))
+	return who
+}
+
+func (s *system) start(t *testing.T) func() {
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan error, 1)
+	go func() {
+		ended <- runTogether(cancel, []func() error{
+			func() error {
+				return s.native.Jobs.Run(ctx, commands.Handlers{Deliver: s.native.Deliver, Activity: work(s.log)})
+			},
+			func() error { return s.engine.Run(ctx, s.native) },
+		})
+	}()
+	stop := sync.OnceFunc(func() {
+		cancel()
+		if err := <-ended; err != nil {
+			t.Error(err)
+		}
+	})
+	t.Cleanup(stop)
+	return stop
+}
+
+func wait(t *testing.T, sig <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-sig:
+	case <-time.After(10 * time.Second):
+		t.Fatal("barrier not reached")
+	}
+}
+
+func (s *system) await(t *testing.T, a id.Agent, ok func(loop.Status) bool) {
+	t.Helper()
+	for {
+		next := s.log.Next()
+		var st loop.Status
+		check(t, s.db.Read(t.Context(), func(tx *store.Tx) error {
+			states, err := s.engine.Status(tx, []id.Agent{a})
+			st = states[a]
+			return err
+		}))
+		if ok(st) {
+			return
+		}
+		wait(t, next)
+	}
+}
+
+func TestArchiveDuringCommandAdmission(t *testing.T) {
+	s := openSystem(t, storetest.Dir(t), storetest.Dir(t), func(x *scripted.Turn) {
+		x.Call(provider.ToolCall{ID: "work", Name: "bash", Arguments: []byte(`{"command":"echo running"}`)})
+	})
+	who := s.queue(t)
+	entered, release := faulttest.Block(t, "commands/start/before-claim")
+	s.start(t)
+	defer release()
+	wait(t, entered)
+	// The Machine is on loan even though there is no command row yet.
+	err := s.db.Write(t.Context(), func(tx *store.Tx) error { return s.ms.Remove(tx, who.Machine) })
+	if !errors.Is(err, problem.Conflict) {
+		t.Fatalf("removal during acquisition: %v", err)
+	}
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
+		states, err := s.engine.Status(tx, []id.Agent{who.Agent})
+		if err != nil {
+			return err
+		}
+		if err := s.group.SetArchived(tx, who.Agent, true); err != nil {
+			return err
+		}
+		return s.engine.Interrupt(tx, []id.Run{states[who.Agent].Run})
+	}))
+	release()
+	s.await(t, who.Agent, func(st loop.Status) bool { return st.Activity == loop.Archived && st.Run == "" && st.Inputs == 1 })
+	rows, err := s.native.Jobs.List(t.Context(), who.Machine)
+	check(t, err)
+	if len(rows) != 0 || s.host.Starts() != 0 {
+		t.Fatal("archived agent ran a command")
+	}
+	// With the loan returned the opposite order wins. Even a stale holder
+	// of the Machine ID cannot acquire it again.
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error { return s.ms.Remove(tx, who.Machine) }))
+	if _, err := s.ms.Acquire(t.Context(), who.Machine); !errors.Is(err, problem.NotFound) {
+		t.Fatalf("acquired after removal: %v", err)
+	}
+}
+
+func TestRevokeGrantDuringTurn(t *testing.T) {
+	dir, profile := storetest.Dir(t), storetest.Dir(t)
+	started := make(chan struct{}, 1)
+	s := openSystem(t, dir, profile, func(x *scripted.Turn) { started <- struct{}{}; <-x.Done() })
+	who := s.queue(t)
+	reached, release := faulttest.Block(t, "loop/settle/after-uncertain")
+	stop := s.start(t)
+	defer release()
+	wait(t, started)
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
+		old, err := team.Grants(tx, who.Project)
+		if err != nil {
+			return err
+		}
+		if err = s.group.SetGrants(tx, who.Project, nil); err != nil {
+			return err
+		}
+		return s.engine.GrantsChanged(tx, []id.Agent{who.Agent}, old, nil)
+	}))
+	wait(t, reached)
+	// The cancellation is durable. Close the store before the old driver
+	// gets to roll back, forcing the next Core to use WithRecovery.
+	check(t, s.db.Close())
+	release()
+	stop()
+	s.ac.Close()
+	next := openSystem(t, dir, profile, func(x *scripted.Turn) { t.Error("ran without a grant"); x.Finish("unexpected") })
+	inUse := func(want bool) {
+		t.Helper()
+		check(t, next.db.Write(t.Context(), func(tx *store.Tx) error {
+			used, err := loop.InUse(tx, s.account)
+			if used != want {
+				return errors.New("wrong account removal guard")
+			}
+			return err
+		}))
+	}
+	inUse(true)
+	next.start(t)
+	next.await(t, who.Agent, func(st loop.Status) bool { return st.Run == "" && st.Problem == loop.SelectionDenied && st.Inputs == 1 })
+	inUse(false)
+	check(t, next.db.Read(t.Context(), func(tx *store.Tx) error {
+		rows, err := next.engine.Transcript(tx, who.Agent, loop.Window{}, 10)
+		if len(rows) != 1 || rows[0].Outcome != "rolled_back" {
+			return errors.New("turn did not roll back")
+		}
+		return err
+	}))
+}
