@@ -2,6 +2,7 @@ package team
 
 import (
 	"embed"
+	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -112,7 +113,16 @@ func (s *Service) insertMember(tx *store.Tx, p id.Project, role, by Role, n NewM
 		m, p, role, strings.TrimSpace(n.Name), by, n.Machine, n.Choice.Account, now()); err != nil {
 		return Subject{}, err
 	}
-	if err := errors.Join(s.log.Touch(tx, events.Project, string(p)), s.log.Touch(tx, events.Member, string(m))); err != nil {
+	data, err := json.Marshal(map[string]string{"name": strings.TrimSpace(n.Name), "creator": string(by)})
+	if err != nil {
+		return Subject{}, err
+	}
+	err = errors.Join(
+		s.log.Record(tx, events.Event{Project: p, Member: m, Type: events.MemberCreated, Data: data}),
+		s.log.Touch(tx, events.Project, string(p)),
+		s.touch(tx, m),
+	)
+	if err != nil {
 		return Subject{}, err
 	}
 	return insertAgent(tx, m, "", "", n.Choice, n.Instructions, n.Cwd)
@@ -143,6 +153,9 @@ func (s *Service) CreateSubagent(tx *store.Tx, parent Subject, n NewSubagent) (S
 }
 
 func (s *Service) touch(tx *store.Tx, m id.Member) error {
+	if _, err := tx.Exec(`UPDATE members SET updated=? WHERE id=?`, now(), m); err != nil {
+		return err
+	}
 	return s.log.Touch(tx, events.Member, string(m))
 }
 
