@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
-	"reflect"
+	"slices"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
@@ -123,7 +123,7 @@ func reopen(ctx context.Context, p accounts.Sessions, session, last string, want
 	if st.Interrupted != nil || st.State == provider.SessionRecoveryRequired || committed != last {
 		return nil, ErrUnsettled
 	}
-	if (len(have.Tools) != 0 || len(want.Tools) != 0) && !reflect.DeepEqual(have.Tools, want.Tools) {
+	if !slices.EqualFunc(have.Tools, want.Tools, sameTool) {
 		return nil, errTools
 	}
 	if have.Instructions != want.Instructions {
