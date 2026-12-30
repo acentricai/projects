@@ -1,12 +1,11 @@
-// See projects.ts.
-import { request } from "../api/client.ts";
+import { call } from "../api/client.ts";
+import type { Owner } from "../api/generated.ts";
 import type { Query } from "../api/live.ts";
-import type { AvatarLook } from "../ui/avatar.tsx";
 
-export type Owner = AvatarLook & { name: string };
+export type { Owner };
 
 export const owner: Query<Owner> = {
   key: "owner",
-  load: (signal) => request("GET", "/v1/owner", { signal }),
+  load: (signal) => call("GET /v1/owner", { signal }),
   changedBy: ({ kind }) => kind === "owner",
 };

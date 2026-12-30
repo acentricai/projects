@@ -18,9 +18,15 @@ build() {
     go build -mod=readonly -buildvcs=true -trimpath -ldflags='-s -w' "$@"
 }
 GOOS=linux GOARCH=amd64 build -o "$out/" ./core/cmd/core ./gateway/cmd/gateway
-for platform in linux-amd64 linux-arm64 darwin-amd64 darwin-arm64; do
-    GOOS=${platform%-*} GOARCH=${platform#*-} build -o "$out/hosts/$platform/host" ./host/cmd/host
-done
+# Host archives belong to this release, never to a separately checked-out
+# version. Untagged development releases sort by commit time (days, seconds).
+version=$(git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || :)
+if [[ -z $version ]]; then
+    timestamp=$(git show -s --format=%ct HEAD)
+    version=v0.$((timestamp / 86400)).$((timestamp % 86400))
+fi
+printf '%s\n' "$version" > "$out/version"
+go run -mod=readonly ./deploy/host -version "$version" -out "$out/hosts"
 (
     cd web
     npm ci --ignore-scripts --no-audit --no-fund

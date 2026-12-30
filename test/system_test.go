@@ -103,7 +103,7 @@ func TestSmoke(t *testing.T) {
 	state, client, address := filepath.Join(dir, "state"), filepath.Join(dir, "client.sock"), freeAddress(t)
 	check(t, os.Mkdir(state, 0700))
 	start(t, "core", "-state", state, "-client", client)
-	start(t, "gateway", "-listen", address, "-core", client)
+	browser := pairedBrowser(t, startGateway(t, address, client), address)
 
 	status := func(c *http.Client, base string) (st api.Status) {
 		eventually(t, func() error {
@@ -121,12 +121,12 @@ func TestSmoke(t *testing.T) {
 		return st
 	}
 	own := status(onSocket(filepath.Join(state, "operator.sock")), "http://core")
-	if browser := status(http.DefaultClient, "http://"+address); browser != own || own.Version == "" {
-		t.Fatal(browser, own)
+	if seen := status(browser, "http://"+address); seen != own || own.Version == "" {
+		t.Fatal(seen, own)
 	}
 
 	// The stream passes through Gateway without being held back.
-	res, err := http.Get("http://" + address + "/v1/changes")
+	res, err := browser.Get("http://" + address + "/v1/changes")
 	check(t, err)
 	defer res.Body.Close()
 	first, err := bufio.NewReader(res.Body).ReadString('\n')

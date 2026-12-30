@@ -147,6 +147,17 @@ func TestIdentityOnlyUpgrade(t *testing.T) {
 		_, err := tx.Exec(`INSERT INTO github(id,user_id,login,connected_at,access_token,refresh_token) VALUES('existing',42,'fixture',10,'identity','')`)
 		return err
 	}))
+	connected := func(want bool) {
+		t.Helper()
+		must(t, g.db.Read(ctx, func(tx *store.Tx) error {
+			got, err := Connected(tx)
+			if got != want {
+				t.Errorf("setup reports connected=%t", got)
+			}
+			return err
+		}))
+	}
+	connected(false)
 	if env, err := g.Environment(ctx); err != nil || len(env) != 0 {
 		t.Fatal("identity token exposed")
 	}
@@ -157,6 +168,7 @@ func TestIdentityOnlyUpgrade(t *testing.T) {
 	if err != nil || id != "existing" || !settings(t, g).Accounts[0].Connected {
 		t.Fatal("upgrade failed", err)
 	}
+	connected(true)
 	if _, err := g.save(ctx, grant{AccessToken: "too-broad", Scope: "repo,workflow,admin:org"}, id); err == nil {
 		t.Fatal("reconnect accepted an unrequested permission")
 	}
@@ -204,6 +216,42 @@ func TestConnectionOrder(t *testing.T) {
 		must(t, g.Disconnect(ctx, first, second))
 		if env, err := g.Environment(ctx); err != nil || env["GH_TOKEN"] != "second" {
 			t.Fatal("disconnected credential still exported", err)
+		}
+	})
+}
+
+func TestDropClient(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		g := service(t, func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/login/device/code":
+				fmt.Fprint(w, `{"device_code":"private","user_code":"TEST-ONLY","verification_uri":"https://github.com/login/device","expires_in":60}`)
+			case "/login/oauth/access_token":
+				fmt.Fprint(w, `{"access_token":"approved","scope":"repo"}`)
+			case "/user":
+				fmt.Fprint(w, `{"id":42,"login":"fixture"}`)
+			}
+		})
+		must(t, g.Start(ctx, "client", ""))
+		synctest.Wait()
+		must(t, g.DropClient(ctx, "other"))
+		if settings(t, g).Login == nil {
+			t.Fatal("wrong client dropped the challenge")
+		}
+		for range 2 {
+			must(t, g.DropClient(ctx, "client"))
+		}
+		time.Sleep(time.Minute)
+		if s := settings(t, g); s.Login != nil || len(s.Accounts) != 0 {
+			t.Fatal("dropped challenge survived")
+		}
+		must(t, g.Start(ctx, "client", ""))
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		must(t, g.DropClient(ctx, "client"))
+		if s := settings(t, g); s.Login != nil || len(s.Accounts) != 1 || !s.Accounts[0].Connected {
+			t.Fatal("drop removed a finished account")
 		}
 	})
 }
