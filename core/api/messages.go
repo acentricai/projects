@@ -52,7 +52,9 @@ type Reply struct {
 // "denied" means that the next choice is not allowed or not offered any more, and
 // "invalid" also that an attachment has expired or was sent already. "conflict"
 // with Error.Current, a Member, means that the choice is not Change.Before any more.
-// Then nothing was sent.
+// "busy" means that it cannot change yet, because it is not known how a turn of the
+// member or its subagents ended. In all these cases nothing was sent, and after
+// "busy" the same request can be repeated.
 type SendMessage struct {
 	Content     string          `json:"content"`               // Up to 2 MiB.
 	Attachments []id.Attachment `json:"attachments,omitempty"` // Up to 256.
