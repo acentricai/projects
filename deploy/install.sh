@@ -2,11 +2,15 @@
 # build.sh appends the compressed release after the last line.
 set -euo pipefail
 umask 022
-[[ $EUID = 0 && $(uname -sm) = 'Linux x86_64' ]] || {
-    echo 'Run as root on Linux x86-64' >&2
-    exit 1
-}
+[[ $(uname -sm) = 'Linux x86_64' ]] || { echo 'Requires Linux x86-64' >&2; exit 1; }
 root=/opt/projects
+if [[ ${1:-} = --user && $EUID != 0 ]]; then
+    shift
+    root=$HOME/.local/share/projects
+elif [[ $EUID != 0 ]]; then
+    echo 'Use sudo for a system installation or --user for development' >&2
+    exit 1
+fi
 mkdir -p "$root/releases"
 stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
 trap 'rm -rf "$stage" "$stage.tar.gz"' EXIT
@@ -17,9 +21,10 @@ tar --no-same-owner -C "$stage" -xzf "$stage.tar.gz"
 rm "$stage.tar.gz"
 chmod -R a+rX,go-w "$stage"
 if ! command -v curl >/dev/null; then
+    [[ $EUID = 0 ]] || { echo 'Install curl first' >&2; exit 1; }
     apt-get update
     apt-get install -y --no-install-recommends curl
 fi
-bash "$stage/manage.sh" install
+bash "$stage/manage.sh" install "$@"
 exit 0
 # PAYLOAD

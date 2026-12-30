@@ -7,11 +7,13 @@ Type=exec
 User=projects-gateway
 # Access to client.sock, not Core's 0700 state directory or operator.sock.
 SupplementaryGroups=projects-core
+InaccessiblePaths=-%S/projects-core
 StateDirectory=projects-gateway
 StateDirectoryMode=0700
-WorkingDirectory=/var/lib/projects-gateway
+WorkingDirectory=%S/projects-gateway
 UMask=0077
-ExecStart=/opt/projects/current/gateway -listen 127.0.0.1:8788 -core /run/projects-core/client.sock -state /var/lib/projects-gateway -web /opt/projects/current/web -origin http://127.0.0.1:8788
+EnvironmentFile=/opt/projects/current/site.env
+ExecStart=/opt/projects/current/gateway -listen 127.0.0.1:8788 -core %t/projects-core/client.sock -state %S/projects-gateway -web /opt/projects/current/web -origin ${PROJECTS_ORIGIN}
 Restart=on-failure
 RestartSec=4
 NoNewPrivileges=yes
