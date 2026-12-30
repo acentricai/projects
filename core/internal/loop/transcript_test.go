@@ -159,6 +159,65 @@ func TestTranscript(t *testing.T) {
 	}
 }
 
+// A provider notes each steer before it sends it, and its checkpoint lists them all. So
+// one that is only bound here was never sent, and waits for the next turn.
+func TestUnsentSteers(t *testing.T) {
+	recorded := func(key string) provider.SteerReceipt {
+		return provider.SteerReceipt{AttemptID: "attempt", MessageID: key, State: provider.SteerRecorded}
+	}
+	refused := provider.SteerReceipt{AttemptID: "attempt", MessageID: "b", State: provider.SteerRejected}
+	for _, c := range []struct {
+		what   string
+		took   bool // Whether the model took the first steer.
+		steers []provider.SteerReceipt
+		err    error
+		states []State
+		next   string
+	}{
+		{"one taken", true, []provider.SteerReceipt{recorded("b")}, nil, []State{Delivered, Delivered, Waiting, Waiting}, "c d"},
+		{"one refused", false, []provider.SteerReceipt{refused}, nil, []State{Delivered, Waiting, Waiting, Waiting}, "b c d"},
+		{"taken by another attempt", true, []provider.SteerReceipt{recorded("b"), {AttemptID: "other", MessageID: "c", State: provider.SteerRecorded}}, ErrUnsettled, nil, ""},
+		{"not known", true, []provider.SteerReceipt{recorded("b"), {AttemptID: "attempt", MessageID: "c", State: provider.SteerUncertain}}, ErrUnsettled, nil, ""},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			w := newWorld(t, nil)
+			a := w.member()
+			w.send(a, "a", team.Direct)
+			x, _, err := w.begin(a, "run")
+			check(t, err)
+			w.send(a, "b", team.Direct)
+			b, err := w.steer(x, "attempt")
+			check(t, err)
+			answer := uint64(1)
+			if c.took {
+				check(t, w.record(x, 1, provider.SteerMessage{MessageID: "b", Text: b.text}, b))
+				answer++
+			} else {
+				w.write(func(tx *store.Tx) error { return reject(tx, x.run, refused) })
+			}
+			w.send(a, "c", team.Direct)
+			w.send(a, "d", team.Direct)
+			late, err := w.steer(x, "attempt")
+			check(t, err)
+			if len(late.keys) != 2 {
+				t.Fatal("not one message", late.keys)
+			}
+			check(t, w.record(x, answer, said("answer"), batch{}))
+			before := states(w.inputs(a))
+			if err = w.commit(x, provider.RunCheckpoint{FinalSequence: answer, Steers: c.steers}); c.err != nil {
+				want(t, err, c.err)
+				equal(t, "states", states(w.inputs(a)), before...)
+				return
+			}
+			check(t, err)
+			equal(t, "states", states(w.inputs(a)), c.states...)
+			_, n, err := w.begin(a, "next")
+			check(t, err)
+			equal(t, "the next turn", n.keys, strings.Fields(c.next)...)
+		})
+	}
+}
+
 func TestReconciliation(t *testing.T) {
 	w := newWorld(t, nil)
 	a := w.member()
@@ -169,7 +228,9 @@ func TestReconciliation(t *testing.T) {
 	_, err = w.steer(old, "attempt")
 	check(t, err)
 	check(t, w.record(old, 1, said("partial"), batch{}))
-	want(t, w.commit(old, provider.RunCheckpoint{FinalSequence: 1}), ErrUnsettled) // The steer has no receipt.
+	// The model has seen the steer, but nobody here knows when.
+	seen := provider.SteerReceipt{AttemptID: "attempt", MessageID: "b", State: provider.SteerRecorded}
+	want(t, w.commit(old, provider.RunCheckpoint{FinalSequence: 1, Steers: []provider.SteerReceipt{seen}}), ErrUnsettled)
 	_, _, err = w.begin(a, "new")
 	want(t, err, ErrUnsettled)
 	w.rollback(old)

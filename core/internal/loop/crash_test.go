@@ -27,6 +27,7 @@ const (
 	commits   = "commits"
 	cancelled = "is cancelled"
 	unsaved   = "completes, but the answer is lost"
+	early     = "commits without the second input" // Which is just being steered.
 )
 
 // crashes lists where Core stops. Late means that the point only counts when the
@@ -45,6 +46,8 @@ var crashes = []struct {
 	{"loop/tool/after-call", commits, false},
 	{"loop/steer/after-save", commits, false},
 	{"loop/steer/after-send", commits, false},
+	{"loop/steer/after-save", early, false},
+	{"loop/steer/after-send", early, false},
 	{"loop/run/returned", commits, false},
 	{"loop/settle/after-status", commits, false},
 	{"loop/settle/after-commit", commits, false},
@@ -101,7 +104,7 @@ func TestCrash(t *testing.T) {
 }
 
 func crash(t *testing.T, agents int, point, ending string, late bool) {
-	p := &player{ending: ending}
+	p := &player{ending: ending, hurry: make(chan struct{}), finished: make(chan struct{}, agents)}
 	var reached <-chan struct{}
 	var release func()
 	arm := sync.OnceFunc(func() { reached, release = faulttest.Block(t, point) })
@@ -121,6 +124,12 @@ func crash(t *testing.T, agents int, point, ending string, late bool) {
 	w.start()
 	receive(t, armed)
 	receive(t, reached)
+	if ending == early {
+		close(p.hurry)
+		for range agents {
+			receive(t, p.finished)
+		}
+	}
 	// The process is cut off before the point lets it go on.
 	w.dead.Store(true)
 	killed := make(chan struct{})
@@ -159,6 +168,8 @@ type player struct {
 	w      *world
 	ending string
 	late   func()
+	// Only of a turn that ends early: when it does, and that the provider has committed it.
+	hurry, finished chan struct{}
 
 	mu    sync.Mutex
 	calls map[string]int   // By run and call.
@@ -172,11 +183,17 @@ const (
 
 func (p *player) play(x *scripted.Turn) {
 	text := x.Request.Input
-	if !strings.Contains(text, proof) {
+	if strings.Contains(text, "input one") && !strings.Contains(text, proof) {
 		results := x.Call(provider.ToolCall{ID: "work", Name: "work"})
 		if results == nil {
 			return
 		}
+	}
+	if !strings.Contains(text, "input two") && p.ending == early {
+		<-p.hurry
+		x.Finish("the answer")
+		p.finished <- struct{}{}
+		return
 	}
 	if !strings.Contains(text, "input two") {
 		select {
