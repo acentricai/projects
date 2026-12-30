@@ -124,7 +124,7 @@ func (s *Service) check(ctx context.Context, a id.Agent, slot *slot) error {
 		choice, grants, revision, err = team.Assignment(tx, a)
 		return err
 	})
-	if err != nil || w.reason != Limit || w.due <= 0 || w.due > time.Now().UnixNano() {
+	if err != nil || w.reason != Limit || w.due <= 0 {
 		return err
 	}
 	next := w

@@ -133,10 +133,12 @@ func TestLimit(t *testing.T) {
 	w.wait(a, "waiting for the new time", func(st Status) bool { return st.Until.Equal(reset) })
 	w.expire(a, time.Now())
 	p = receive(t, w.probes)
+	w.send(a, "four", team.Notice)
+	quiet(t, "gave up the question for a message", p.gone)
 	quiet(t, "started without an answer", w.turns)
 	p.limits <- limits(w.account, accounts.LimitWindow{ID: "week"})
 	x := receive(t, w.turns)
-	if n := strings.Count(x.Request.Input, "input "); n != 3 {
+	if n := strings.Count(x.Request.Input, "input "); n != 4 {
 		t.Fatal("lost an input", x.Request.Input)
 	}
 	x.Finish("done")
