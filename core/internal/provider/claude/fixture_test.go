@@ -700,3 +700,22 @@ func TestDelayedTool(t *testing.T) {
 		t.Fatal(err, n.Load())
 	}
 }
+
+// LoopFixture is the model endpoint for the cross-package adoption test.
+func LoopFixture(t *testing.T, two, steer bool) func(context.Context, provider.Profile) (provider.Provider, error) {
+	url, _ := fixtureEndpoint(t, func(i int, req wire) string {
+		if i == 1 {
+			if two {
+				return lookup + "|" + lookup
+			}
+			return lookup
+		}
+		if steer && i == 2 && !strings.Contains(string(req.Messages), "revise the answer") {
+			return "early"
+		}
+		return "answer"
+	})
+	return func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
+		return open(ctx, Options{Profile: p}, url)
+	}
+}
