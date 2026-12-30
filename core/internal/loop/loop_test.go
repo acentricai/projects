@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -19,19 +20,25 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 )
 
-// world is a Core with one account. The provider survives a crash, as the files of
-// a real one do. Everything in process belongs to the running Core.
+// world is a Core with one account for its agents and a second one to move them to.
+// The provider survives a crash, as the files of a real one do. Everything in process
+// belongs to the running Core.
 type world struct {
 	t      *testing.T
 	dir    string
 	model  *scripted.Provider
+	other  *scripted.Provider
 	turns  chan *scripted.Turn // Unless the test plays the model itself.
 	probes chan probe          // Questions about the limits of an account.
 	tools  Tools
+	setup  func(*process)
 
-	account id.Account
-	grants  accounts.Grants
-	manager team.Subject
+	account  id.Account
+	second   id.Account
+	home     string // Of the second account.
+	runtimes map[string]accounts.Factory
+	grants   accounts.Grants
+	manager  team.Subject
 
 	*process
 }
@@ -99,11 +106,16 @@ func newWorld(t *testing.T, play func(*scripted.Turn)) *world {
 	if play == nil {
 		play = func(x *scripted.Turn) { w.turns <- x }
 	}
-	w.model = scripted.New(play)
+	w.model, w.other = scripted.New(play), scripted.New(play)
+	w.home = storetest.Dir(t)
+	w.runtimes = map[string]accounts.Factory{"scripted": w.runtime, "antigravity": w.antigravity}
 	w.open()
 	a, err := w.accounts.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
 	check(t, err)
-	w.account, w.grants = a.ID, accounts.Grants{a.ID: {scripted.Model: {}}}
+	b, err := w.accounts.Register(t.Context(), "scripted", "Second", w.home)
+	check(t, err)
+	w.account, w.second = a.ID, b.ID
+	w.grants = accounts.Grants{a.ID: {scripted.Model: {}}, b.ID: {scripted.Model: {}}}
 	w.write(func(tx *store.Tx) error {
 		w.manager, err = w.team.CreateProject(tx, team.NewProject{Name: "Test", Grants: w.grants,
 			Manager: team.NewMember{Machine: id.New[id.Machine](), Choice: w.choice()}})
@@ -116,13 +128,20 @@ func (w *world) choice() accounts.Choice {
 	return accounts.Choice{Account: w.account, Model: scripted.Model}
 }
 
+func (w *world) runtime(ctx context.Context, p provider.Profile) (provider.Provider, error) {
+	if p.Home == w.home {
+		return w.other.Open(ctx, p)
+	}
+	return w.model.Open(ctx, p)
+}
+
 // open builds the modules as Core does when it starts.
 func (w *world) open() {
 	w.t.Helper()
 	db, err := store.Open(w.t.Context(), w.dir, events.Schema, accounts.Schema, team.Schema, Schema)
 	check(w.t, err)
 	log := events.New()
-	p := &process{db: db, probes: w.probes, team: team.New(log), accounts: accounts.New(db, log, map[string]accounts.Factory{"scripted": w.model.Open, "antigravity": w.antigravity})}
+	p := &process{db: db, probes: w.probes, team: team.New(log), accounts: accounts.New(db, log, w.runtimes)}
 	p.loop, err = New(w.t.Context(), db, log, p)
 	check(w.t, err)
 	p.kill = func() { p.dead.Store(true); db.Close(); p.accounts.Close() }
@@ -335,6 +354,10 @@ func (g gates) Call(ctx context.Context, at Attempt, c provider.ToolCall, releas
 	case <-x.done:
 		return provider.ToolResult{Text: "completed"}, nil
 	}
+}
+
+func (g gates) SaveTranscript(_ context.Context, _ team.Subject, write func(io.Writer) error) error {
+	return write(io.Discard)
 }
 
 func (g gates) Evidence(context.Context, Attempt, provider.ToolCall) (Evidence, error) {

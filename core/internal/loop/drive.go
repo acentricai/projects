@@ -42,7 +42,7 @@ func (s *Service) drive(ctx context.Context, a admission, p plan, slot *slot) er
 	s.setPhase(slot, Inference)
 	result := make(chan error, 1)
 	go func() {
-		_, err := p.session.Run(running, provider.RunRequest{RunID: string(p.turn.run), Input: p.batch.text, Images: p.batch.images, Layout: p.batch.layout},
+		_, err := p.session.Run(running, provider.RunRequest{RunID: string(p.turn.run), Input: p.batch.text, Images: p.batch.images, Layout: p.batch.layout, Handoff: p.handoff},
 			provider.Handlers{OnEvent: d.event, OnToolCall: d.tool, OnCompaction: d.compaction})
 		result <- err
 	}()
@@ -156,11 +156,14 @@ func (d *driver) event(ctx context.Context, e provider.Event) error {
 	return nil
 }
 
-func (d *driver) compaction(_ context.Context, u provider.CompactionUpdate) error {
+func (d *driver) compaction(ctx context.Context, u provider.CompactionUpdate) error {
 	if u.Stage == provider.CompactionStarted {
 		d.s.setPhase(d.slot, Compacting)
-	} else {
-		d.s.setPhase(d.slot, Inference)
+		return nil
+	}
+	d.s.setPhase(d.slot, Inference)
+	if u.Stage == provider.CompactionCompleted {
+		return d.s.compacted(ctx, d.turn.run)
 	}
 	return nil
 }

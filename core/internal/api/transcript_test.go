@@ -3,8 +3,12 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +32,10 @@ func (lookupTool) Definitions(team.Subject) []provider.Tool {
 func (lookupTool) Call(context.Context, loop.Attempt, provider.ToolCall, <-chan struct{}) (provider.ToolResult, error) {
 	return provider.ToolResult{Text: "label"}, nil
 }
+func (lookupTool) SaveTranscript(_ context.Context, _ team.Subject, write func(io.Writer) error) error {
+	return write(io.Discard)
+}
+
 func (lookupTool) Evidence(context.Context, loop.Attempt, provider.ToolCall) (loop.Evidence, error) {
 	return "", nil
 }
@@ -129,6 +137,48 @@ func TestTranscript(t *testing.T) {
 	for _, query := range []string{"?after=-1", "?after=x", "?limit=0", "?limit=1001", "?through=0", "?kind=secret"} {
 		read(member, query, 400)
 	}
+	export := func(who team.Subject, query string, status int) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest("GET", "/v1/projects/"+string(who.Project)+"/members/"+string(who.Member)+"/transcript/export"+query, nil))
+		if w.Code != status || w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: got %d, want %d: %s", query, w.Code, status, w.Body)
+		}
+		return w.Body.String()
+	}
+	// A line of the export is the entry that the other route returns.
+	lines := strings.SplitAfter(export(member, "?format=jsonl", 200), "\n")
+	if len(lines) != 5 {
+		t.Fatal(lines)
+	}
+	for i, line := range lines[:4] {
+		got, want := map[string]any{}, map[string]any{}
+		data, err := json.Marshal(all[i])
+		check(t, errors.Join(err, json.Unmarshal([]byte(line), &got), json.Unmarshal(data, &want)))
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("got  %v\nwant %v", got, want)
+		}
+	}
+	if part := export(member, "?format=jsonl&after="+position64(all[0])+"&through="+position64(all[2]), 200); part != lines[1]+lines[2] {
+		t.Fatal(part)
+	}
+	if text := export(member, "?format=markdown&agent="+string(helper.Agent), 200); !strings.Contains(text, sub[0].Session) || strings.Contains(text, all[0].Session) {
+		t.Fatal(text)
+	}
+	for _, query := range []string{"", "?format=raw", "?format=jsonl&limit=2", "?format=jsonl&kind=tool_call", "?format=jsonl&after=-1"} {
+		export(member, query, 400)
+	}
+	export(member, "?format=jsonl&agent="+string(foreign.Agent), 404)
+
+	broken := &brokenWriter{ResponseRecorder: httptest.NewRecorder(), left: 1}
+	func() {
+		defer func() {
+			if recover() != http.ErrAbortHandler {
+				t.Error("a broken export looks complete")
+			}
+		}()
+		mux.ServeHTTP(broken, httptest.NewRequest("GET", "/v1/projects/"+string(member.Project)+"/members/"+string(member.Member)+"/transcript/export?format=jsonl", nil))
+	}()
 	read(manager, "?agent="+string(helper.Agent), 404)
 	read(member, "?agent="+string(foreign.Agent), 404)
 	read(member, "?agent=missing", 404)
@@ -137,3 +187,16 @@ func TestTranscript(t *testing.T) {
 }
 
 func position64(e api.Entry) string { b, _ := json.Marshal(e.Position); return string(b) }
+
+// brokenWriter loses the connection after a few writes.
+type brokenWriter struct {
+	*httptest.ResponseRecorder
+	left int
+}
+
+func (w *brokenWriter) Write(p []byte) (int, error) {
+	if w.left--; w.left < 0 {
+		return 0, io.ErrClosedPipe
+	}
+	return w.ResponseRecorder.Write(p)
+}

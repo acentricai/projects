@@ -110,7 +110,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Loop: engine, Messages: mail,
 		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
 	members := workflows.Members{Mail: post, Machines: ms}
-	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post}
+	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post, Machines: ms}
 	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	callbacks := commands.Handlers{
 		// Setup already belongs to a project, even before a member can use it.
@@ -159,6 +159,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	if err := tools.RegisterSubagents(registry, callers, members); err != nil {
+		return err
+	}
+	if err := tools.RegisterTranscripts(registry, callers, engine); err != nil {
 		return err
 	}
 	server, err := handlers.New(
