@@ -58,3 +58,9 @@ func TestCheckpointCorruption(t *testing.T) {
 		return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}, BinaryPath: script}), nil
 	})
 }
+
+func TestSettingsCrash(t *testing.T) {
+	adaptertest.SettingsCrash(t, fixtureRequest("run"), fixtureScript(t, t.TempDir()), func(t *testing.T, home, script string) adaptertest.Provider {
+		return openFixture(t, Options{Profile: provider.Profile{Home: home, AccountID: "demo"}, BinaryPath: script})
+	})
+}

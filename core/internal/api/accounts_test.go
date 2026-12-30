@@ -14,9 +14,11 @@ import (
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
 )
 
 // Run the real authenticators against stand-in CLIs. As in
@@ -83,10 +85,11 @@ type accountAPI struct {
 	wait      func(status api.AccountLoginStatus) api.AccountSettings
 	connected func(bool)
 	state     string
+	providers string
 }
 
 func accountServer(t *testing.T) accountAPI {
-	db := storetest.Open(t, events.Schema, accounts.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema)
 	state, providers := storetest.Dir(t), providerFixture(t)
 	log := events.New()
 	mux := http.NewServeMux()
@@ -154,7 +157,7 @@ func accountServer(t *testing.T) accountAPI {
 			return err
 		}))
 	}
-	return accountAPI{open, func() { profiles.Close() }, call, read, wait, connected, state}
+	return accountAPI{open, func() { profiles.Close() }, call, read, wait, connected, state, providers}
 }
 
 func TestAntigravityLogin(t *testing.T) {
@@ -218,6 +221,7 @@ func TestManagedAccounts(t *testing.T) {
 	f.close()
 	f.open()
 	connected(true)
+	call("two", "DELETE", "accounts/"+k, "", 409, nil)
 	if a := read("two").Accounts[0]; a.State != api.Unverified || a.Email != "" || a.Plan != "" {
 		t.Fatal("identity was persisted")
 	}
@@ -237,6 +241,17 @@ func TestManagedAccounts(t *testing.T) {
 		t.Fatal("an identity swap was not isolated")
 	}
 	call("one", "POST", "accounts/"+k+"/sign-out", "", 409, nil)
+	call("one", "DELETE", "accounts/"+k, "", 409, nil)
+	// The stub CLI reports a signed-out profile only after its own state is gone.
+	home := filepath.Join(f.state, "accounts", k)
+	check(t, os.Remove(filepath.Join(home, "login")))
+	for range 2 {
+		call("one", "DELETE", "accounts/"+k, "", 204, nil)
+	}
+	if _, err := os.Stat(home); !os.IsNotExist(err) || len(read("one").Accounts) != 0 {
+		t.Fatal("retired profile remains")
+	}
+
 }
 
 func TestAccountEdits(t *testing.T) {

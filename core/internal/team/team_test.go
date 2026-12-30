@@ -11,6 +11,7 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 )
@@ -29,10 +30,9 @@ func want(t *testing.T, err, target error) {
 	}
 }
 
-var choice = accounts.Choice{Account: "a-1", Model: "m"}
-
 // two projects with a Manager and a member each. The first member has a subagent.
 type family struct {
+	choice                            accounts.Choice
 	db                                *store.DB
 	s                                 *Service
 	manager, member, second, helper   Subject
@@ -47,11 +47,16 @@ func (f *family) write(t *testing.T, fn func(*store.Tx) error) error {
 func newFamily(t *testing.T) *family {
 	t.Helper()
 	f := &family{db: storetest.Open(t, events.Schema, accounts.Schema, Schema), s: New(events.New())}
+	ac := accounts.New(f.db, events.New(), map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
+	t.Cleanup(ac.Close)
+	a, err := ac.Register(t.Context(), "scripted", "Test", storetest.Dir(t))
+	check(t, err)
+	f.choice = accounts.Choice{Account: a.ID, Model: "m"}
 	member := func(name string) NewMember {
-		return NewMember{Name: name, Machine: id.New[id.Machine](), Choice: choice, Cwd: "~/repo"}
+		return NewMember{Name: name, Machine: id.New[id.Machine](), Choice: f.choice, Cwd: "~/repo"}
 	}
 	check(t, f.write(t, func(tx *store.Tx) (err error) {
-		grants := accounts.Grants{"a-1": {"m": {}}}
+		grants := accounts.Grants{f.choice.Account: {"m": {}}}
 		if f.manager, err = f.s.CreateProject(tx, NewProject{Name: "One", Grants: grants, Manager: member("")}); err != nil {
 			return err
 		}
@@ -161,12 +166,12 @@ func TestAssignment(t *testing.T) {
 		return c, g, revision
 	}
 	c, g, before := read(f.helper.Agent)
-	if c != choice || !reflect.DeepEqual(g, accounts.Grants{"a-1": {"m": {}}}) {
+	if c != f.choice || !reflect.DeepEqual(g, accounts.Grants{f.choice.Account: {"m": {}}}) {
 		t.Fatal("a subagent has the choice of its parent and the grants of the project", c, g)
 	}
-	next := accounts.Grants{"a-1": {"m": {DisablePersistent: true}, "gone": nil}}
+	next := accounts.Grants{f.choice.Account: {"m": {DisablePersistent: true}, "gone": nil}}
 	check(t, f.write(t, func(tx *store.Tx) error { return f.s.SetGrants(tx, f.member.Project, next) }))
-	if _, g, after := read(f.helper.Agent); after <= before || len(g["a-1"]) != 1 || !g["a-1"]["m"].DisablePersistent {
+	if _, g, after := read(f.helper.Agent); after <= before || len(g[f.choice.Account]) != 1 || !g[f.choice.Account]["m"].DisablePersistent {
 		t.Fatal(g, before, after)
 	}
 	if _, g, _ := read(f.otherMember.Agent); len(g) != 0 {
@@ -176,7 +181,7 @@ func TestAssignment(t *testing.T) {
 	want(t, f.write(t, func(tx *store.Tx) error {
 		return f.s.SetGrants(tx, f.member.Project, accounts.Grants{"": {"m": {}}})
 	}), problem.Invalid)
-	if _, g, _ := read(f.member.Agent); len(g["a-1"]) != 1 {
+	if _, g, _ := read(f.member.Agent); len(g[f.choice.Account]) != 1 {
 		t.Fatal("a refused change left something behind", g)
 	}
 }
@@ -211,7 +216,7 @@ func TestArchive(t *testing.T) {
 
 func TestCreateRefusals(t *testing.T) {
 	f := newFamily(t)
-	member := NewMember{Name: "X", Machine: "m-x", Choice: choice}
+	member := NewMember{Name: "X", Machine: "m-x", Choice: f.choice}
 	subagent := func(from Subject, n NewSubagent) func(*store.Tx) error {
 		return func(tx *store.Tx) error { _, err := f.s.CreateSubagent(tx, from, n); return err }
 	}
@@ -255,9 +260,9 @@ func TestInstructions(t *testing.T) {
 	f := newFamily(t)
 	check(t, f.db.Read(t.Context(), func(tx *store.Tx) error {
 		morning := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
-		a, err := Instructions(tx, f.member.Agent, morning)
-		b, e := Instructions(tx, f.member.Agent, morning.Add(20*time.Hour))
-		if a != b || !strings.Contains(a, `"current_date": "2026-12-30"`) || !strings.Contains(a, `"name": "Ada"`) {
+		a, err := Instructions(tx, f.member, morning, false)
+		b, e := Instructions(tx, f.member, morning.Add(20*time.Hour), false)
+		if a != b || !strings.Contains(a, `"current_date": "2026-12-30"`) || !strings.Contains(a, `"member_name": "Ada"`) {
 			t.Error(a, b)
 		}
 		return errors.Join(err, e)
@@ -283,4 +288,29 @@ func TestProjects(t *testing.T) {
 		}
 		return err
 	}))
+}
+
+func TestAccountRemovalGuard(t *testing.T) {
+	f := newFamily(t)
+	ac := accounts.New(f.db, events.New(), map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
+	defer ac.Close()
+	extra, err := ac.Register(t.Context(), "scripted", "Second", storetest.Dir(t))
+	check(t, err)
+	p := f.manager.Project
+	check(t, f.write(t, func(tx *store.Tx) error {
+		if err := f.s.SetGrants(tx, p, accounts.Grants{extra.ID: {"other": {}}}); err != nil {
+			return err
+		}
+		for _, k := range []id.Account{extra.ID, f.choice.Account} {
+			if used, err := AccountInUse(tx, k); err != nil || !used {
+				t.Errorf("missed grant or assignment: %s %v", k, err)
+			}
+		}
+		return nil
+	}))
+	want(t, f.write(t, func(tx *store.Tx) error { return f.s.SetGrants(tx, p, accounts.Grants{"missing": {"other": {}}}) }), accounts.ErrMissing)
+	want(t, f.write(t, func(tx *store.Tx) error {
+		_, err := f.s.CreateMember(tx, f.manager, NewMember{Name: "New", Machine: "m-new", Choice: accounts.Choice{Account: "missing", Model: "other"}})
+		return err
+	}), accounts.ErrMissing)
 }

@@ -38,7 +38,14 @@ func (s *Service) admit(ctx context.Context, agent id.Agent) (a admission, err e
 		if a.choice, a.grants, a.revision, err = team.Assignment(tx, agent); err != nil {
 			return err
 		}
-		a.instructions, err = team.Instructions(tx, agent, time.Now())
+		var boat bool
+		if s.IsBoat != nil {
+			boat, err = s.IsBoat(tx, a.Machine)
+			if err != nil {
+				return err
+			}
+		}
+		a.instructions, err = team.Instructions(tx, a.Subject, time.Now(), boat)
 		return err
 	})
 	return a, err
