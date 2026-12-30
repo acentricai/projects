@@ -20,6 +20,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/hosts"
+	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
@@ -102,9 +103,13 @@ func Run(ctx context.Context, c Config) (err error) {
 	mail := messages.New(log, engine)
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: mail}
 	callbacks := commands.Handlers{
-		Environment: git.CommandEnvironment(team.MachineAssigned),
-		Activity:    work(log),
-		Deliver:     native.Deliver,
+		// Setup already belongs to a project, even before a member can use it.
+		Environment: git.CommandEnvironment(func(tx *store.Tx, m id.Machine) (bool, error) {
+			project, err := ms.Project(tx, m)
+			return project != "", err
+		}),
+		Activity: work(log),
+		Deliver:  native.Deliver,
 	}
 	registry := tools.New()
 	netService := network.New(db, ms, jobs)
