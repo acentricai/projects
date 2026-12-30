@@ -18,7 +18,7 @@ func TestReplyAt(t *testing.T) {
 func TestStaleEdit(t *testing.T) {
 	w := httptest.NewRecorder()
 	failStale(w, api.Owner{Name: "A", Revision: 3})
-	const want = `{"code":"conflict","message":"this was changed meanwhile","current":{"name":"A","avatar":{},"revision":3}}` + "\n"
+	const want = `{"code":"conflict","message":"this was changed meanwhile","current":{"name":"A","avatar":{},"timezone":"","revision":3}}` + "\n"
 	if w.Code != 409 || w.Body.String() != want {
 		t.Fatal(w.Code, w.Body)
 	}

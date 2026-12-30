@@ -18,4 +18,5 @@ var Routes = slices.Concat(
 	accountRoutes,
 	ownerRoutes,
 	projectRoutes,
+	setupRoutes,
 )
