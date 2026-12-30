@@ -50,7 +50,7 @@ type Service struct {
 	log       *events.Log
 	providers map[string]Factory
 	dir       string
-	auth      map[string]authenticator
+	auth      map[string]Authenticator
 	life      context.Context
 	stop      context.CancelFunc
 	close     func()
