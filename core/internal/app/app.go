@@ -134,6 +134,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Hosts(links),
 		handlers.Machines(db, ms),
 		handlers.MachineLifecycle(db, ms),
+		handlers.MachineRestart(db, ms),
 		handlers.Boat(ms),
 		handlers.MachineTerminals(ms),
 		handlers.Workspace(db, log, ms, team.ManagerMachine),
@@ -190,7 +191,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		releases = filepath.Join(filepath.Dir(exe), "hosts")
 	}
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
-	if err := ms.Start(ctx, machines.Handlers{Commands: jobs, Installer: machines.Deployment{Deployer: deploy}}); err != nil {
+	if err := ms.Start(ctx, machines.Handlers{Commands: jobs, Interrupt: jobs.InterruptMachine, Installer: machines.Deployment{Deployer: deploy}}); err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return nil
 		}
