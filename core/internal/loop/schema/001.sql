@@ -60,13 +60,20 @@ CREATE TABLE transcript (
 CREATE INDEX transcript_agent ON transcript (agent, position);
 CREATE UNIQUE INDEX transcript_head ON transcript (run, head) WHERE head IS NOT NULL;
 
--- An agent that must not start a turn yet. Due -1 waits for a person or a direct
--- message. The row stays until a turn commits, because attempts make waits longer.
+-- An agent that must not start a turn yet. At the due time it tries again, or at a
+-- limit first asks the provider. Due -1 waits for a person or a direct message. The
+-- row stays until a turn commits, because attempts make waits longer.
 CREATE TABLE waits (
  agent TEXT PRIMARY KEY REFERENCES agents (id) ON DELETE CASCADE,
  reason TEXT NOT NULL CHECK (reason IN ('failure', 'limit')),
- due INTEGER NOT NULL,
- attempts INTEGER NOT NULL
+ due INTEGER NOT NULL, -- 0 when the wait is over.
+ attempts INTEGER NOT NULL,
+ -- What was refused, only of a limit.
+ account TEXT NOT NULL,
+ model TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ window TEXT NOT NULL,
+ reset INTEGER NOT NULL -- When the provider said it renews, or 0.
 ) STRICT;
 
 -- The next look at an uncertain turn. Rollback is set before the provider is asked
