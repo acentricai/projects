@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -524,6 +525,59 @@ func TestPreviewConnection(t *testing.T) {
 	at(fmt.Sprintf("%d?machine=%s", port, p.Machine), "invalid") // Without an upgrade.
 	at("0?machine="+string(p.Machine), "invalid")
 	at(fmt.Sprint(port), "invalid")
+}
+
+// slowMachine answers on a port after delay.
+type slowMachine struct {
+	linktest.Machine
+	delay time.Duration
+}
+
+// slowHosts need 20 seconds until the Machine can be used.
+type slowHosts struct{ machine *slowMachine }
+
+func (h slowHosts) Machine(id.Host) (link.Machine, error) {
+	time.Sleep(20 * time.Second)
+	return h.machine, nil
+}
+func (h slowHosts) Ready(id.Host) (int64, bool) { return 1, true }
+
+func (m *slowMachine) DialLoopback(ctx context.Context, _ uint16) (net.Conn, error) {
+	select {
+	case <-time.After(m.delay):
+		near, _ := net.Pipe()
+		return near, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// Asking the port has five seconds, without the time that the Machine needs to wake.
+func TestPreviewTime(t *testing.T) {
+	for _, c := range []struct {
+		delay, took time.Duration
+		want        string
+	}{
+		{2 * time.Second, 22 * time.Second, `"left_ms":3000`},
+		{time.Minute, 25 * time.Second, `"code":"timeout"`},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			log, hosts := events.New(), slowHosts{&slowMachine{delay: c.delay}}
+			db := storetest.Open(t, events.Schema, machines.Schema)
+			service := machines.New(db, log, hosts)
+			var machine id.Machine
+			check(t, db.Write(t.Context(), func(tx *store.Tx) (err error) { machine, err = service.Attach(tx, "h-0"); return err }))
+			ws := &workspace{db, log, service, func(*store.Tx, id.Project) (id.Machine, string, error) { return machine, "/work", nil }}
+			r := httptest.NewRequest("POST", "/", strings.NewReader(`{"port":3000}`))
+			r.Header.Set("Content-Type", "application/json")
+			r.SetPathValue("project", string(id.New[id.Project]()))
+			w, begin := httptest.NewRecorder(), time.Now()
+			ws.checkPreview(w, r)
+			if took := time.Since(begin); took != c.took || !strings.Contains(w.Body.String(), c.want) {
+				t.Error(took, w.Code, w.Body)
+			}
+		})
+	}
 }
 
 // When the Manager gets another Machine, everything that is open on the old one

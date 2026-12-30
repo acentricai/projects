@@ -7,7 +7,10 @@ import type { Thread } from "./history.ts";
 import { useFollow } from "./use-follow.ts";
 import { useRead } from "./use-read.ts";
 
-const Reply = lazy(() => import("./Markdown.tsx"));
+// A tab that was open during an upgrade can ask for a file that is gone. Then it shows plain text.
+const Reply = lazy(() => import("./Markdown.tsx").catch(() => ({ default: PlainText })));
+
+const PlainText = ({ text }: { text: string }) => <p className="message-text">{text}</p>;
 
 /** "11:56 PM" today, then "Yesterday, 11:56 PM", then "Dec 20, 11:56 PM". */
 function sentAt(at: string) {
@@ -72,10 +75,10 @@ const Message = memo(function Message({
         <blockquote className="reply-excerpt">{m.reply.excerpt}</blockquote>
       )}
       {own ? (
-        <p className="message-text">{m.content}</p>
+        <PlainText text={m.content} />
       ) : (
         <div className="message-body">
-          <Suspense fallback={<p className="message-text">{m.content}</p>}>
+          <Suspense fallback={<PlainText text={m.content} />}>
             <Reply text={m.content} />
           </Suspense>
         </div>

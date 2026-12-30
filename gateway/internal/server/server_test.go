@@ -19,6 +19,7 @@ import (
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/gateway/internal/devices"
+	"github.com/acentricai/projects/gateway/internal/previews"
 	"github.com/acentricai/projects/gateway/internal/state"
 )
 
@@ -57,7 +58,7 @@ func testServer(t *testing.T, address string, core http.HandlerFunc) *Server {
 	srv.Listener = ln
 	srv.Start()
 	t.Cleanup(srv.Close)
-	s, err := build(Config{Origin: address, Core: path, Devices: devices.New(st.DB), Web: fstest.MapFS{
+	s, err := build(Config{Origin: address, Core: path, DB: st.DB, Web: fstest.MapFS{
 		"index.html":       {Data: []byte("<title>Projects</title>")},
 		"favicon.svg":      {Data: []byte("<svg/>")},
 		"secret.txt":       {Data: []byte("not public")},
@@ -388,6 +389,81 @@ func TestCoreIsDown(t *testing.T) {
 	s.paired(s.core.pass)(w, request(s, cookie, "GET", "/v1/open/a", ""))
 	expect(t, "open", w, "502 unavailable")
 	call(t, s, cookie, "GET", "/api/session", "", "200")
+}
+
+// The routes of Gateway around a preview. The package previews tests the rest.
+func TestPreviewRoutes(t *testing.T) {
+	const machine = "m-aaaaaaaaaaaaaaaaaaaaaaaaaa"
+	var device atomic.Value
+	s := testServer(t, origin, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(api.ClientHeader) != device.Load() {
+			http.Error(w, "wrong label", 500)
+			return
+		}
+		switch r.Method + " " + r.URL.String() {
+		case "POST /v1/projects/pr-1/manager/previews":
+			fmt.Fprint(w, `{"machine":"`+machine+`","left_ms":5000}`)
+		case "GET /v1/projects/pr-1/manager/previews/3000?machine=" + machine:
+			conn, rw, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				return
+			}
+			defer conn.Close()
+			fmt.Fprint(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+			if _, err := http.ReadRequest(rw.Reader); err == nil {
+				fmt.Fprint(conn, "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello")
+			}
+		default:
+			w.WriteHeader(503)
+			fmt.Fprint(w, `{"code":"offline","message":"the Machine is offline"}`)
+		}
+	})
+	d, cookie := pairBrowser(t, s)
+	device.Store(d.ID)
+	const path = "/v1/projects/pr-1/manager/previews"
+	call(t, s, nil, "POST", path, `{"port":3000}`, "401 signed_out")
+	for _, body := range []string{``, `{}`, `{"port":0}`, `{"port":65536}`, `{"port":80,"machine":"anything"}`} {
+		call(t, s, cookie, "POST", path, body, "400 invalid")
+	}
+	call(t, s, cookie, "POST", "/v1/projects/pr-2/manager/previews", `{"port":3000}`, "503 offline")
+	call(t, s, cookie, "POST", "/v1/projects/..%2f..%2foperator/manager/previews", `{"port":3000}`, "503 offline")
+	ticket := decode[previews.Ticket](t, call(t, s, cookie, "POST", path, `{"port":3000}`, "200"))
+
+	ask := func(host, query string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/preview-allowed?domain="+query, nil)
+		r.Host = host
+		w := httptest.NewRecorder()
+		if s.ServeHTTP(w, r); w.Code != want {
+			t.Errorf("%s about %s: %d", host, query, w.Code)
+		}
+	}
+	name := strings.TrimPrefix(ticket.Origin, "https://")
+	ask("127.0.0.1:8788", name, 204)
+	ask("127.0.0.1:8788", "x"+name, 403)
+	ask("projects.example.test", name, 404) // Nobody outside can ask.
+	ask(name, name, 401)
+	ask("other.test", name, 421)
+
+	r := httptest.NewRequest("POST", ticket.Origin+previews.Exchange, strings.NewReader(ticket.Ticket))
+	r.Header.Set("Origin", origin)
+	w := httptest.NewRecorder()
+	if s.ServeHTTP(w, r); w.Code != 204 {
+		t.Fatal(w.Code, w.Body)
+	}
+	r = httptest.NewRequest("GET", ticket.Origin+"/api/session", nil)
+	r.AddCookie(w.Result().Cookies()[0])
+	w = httptest.NewRecorder()
+	if s.ServeHTTP(w, r); w.Code != 200 || w.Body.String() != "hello" {
+		t.Fatal(w.Code, w.Body)
+	}
+	// The cookie of a preview does not open Gateway, nor the other way round.
+	r = httptest.NewRequest("GET", ticket.Origin+"/", nil)
+	r.AddCookie(cookie)
+	w = httptest.NewRecorder()
+	if s.ServeHTTP(w, r); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
 }
 
 // live returns a Gateway on a real address, for what needs connections.

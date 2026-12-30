@@ -1,0 +1,40 @@
+.account-list {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: var(--stroke);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  list-style: none;
+  text-align: left;
+}
+.account-list li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 60px;
+  padding: 0 14px 0 16px;
+}
+.account-list li + li {
+  border-top: var(--stroke);
+}
+.account-list li > :is(img, svg) {
+  flex: none;
+}
+.account-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font: 500 14px/20px var(--sans);
+}
+.account-name small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.account-list .ade-btn {
+  height: 30px;
+}
+.account-check {
+  color: var(--ok);
+}
