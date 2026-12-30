@@ -2,6 +2,11 @@
 
 Step 3. Attachments, history, read marks, model change on send. The rules in [README](README.md) apply.
 
+The types and routes for the web client are in `core/api` already. Two things about their handlers:
+
+- An upload can take longer than the 15 seconds that `core/internal/api/server.go` allows for reading a request. Give that handler its own read deadline. In the old system large uploads broke off here.
+- A message that was sent, and a read mark, `Touch` the member. Screens read the conversation again only then.
+
 ## Paths
 
 - `core/internal/messages/`

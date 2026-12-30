@@ -1,11 +1,44 @@
 // Made by `make types` from core/api. Do not edit.
 
+/** AttachMachine binds a Machine to an already enrolled Host. */
+export interface AttachMachine {
+  host_id: string;
+}
+
+export interface AttachedMachine {
+  id: string;
+}
+
+/**
+ * Attachment is a file or directory in a message. One that no message has used
+ * disappears after 24 hours.
+ */
+export interface Attachment {
+  id: string;
+  name: string;
+  kind: AttachmentKind;
+  /** Bytes. Of the tar file, for a directory. */
+  size: number;
+}
+
+export type AttachmentKind = "file" | "directory";
+
 /** Avatar is a gradient or a picture. Exactly one is set. */
 export interface Avatar {
   /** 0 to 5. */
   gradient?: number;
   /** The address of a PNG. A new picture has a new address. */
   picture?: string;
+}
+
+/** BoatAccount describes the current connection without exposing the key. */
+export interface BoatAccount {
+  name: string;
+  /** disconnected, connected, rejected, or unavailable */
+  state: string;
+  /** Server supplies the key. It cannot be replaced here. */
+  managed: boolean;
+  revision: string;
 }
 
 /**
@@ -17,6 +50,13 @@ export interface Change {
   number: number;
   kind: ObjectKind;
   id: string;
+}
+
+/** ChangeChoice applies to this message and everything after it. */
+export interface ChangeChoice {
+  /** What the person saw: Member.Choice. */
+  before: Choice;
+  next: Choice;
 }
 
 /**
@@ -66,8 +106,38 @@ export interface CommandResult {
   files: CommandFile[];
 }
 
+/**
+ * Conversation is one page of what the owner and a member wrote to each other, and
+ * the member at the same moment. What an agent thinks or does is not part of it.
+ *
+ * Every new message and every change of the member is a Change of the member.
+ */
+export interface Conversation {
+  member: Member;
+  /** The oldest first. Up to 50, fewer if they are long. */
+  messages: Message[];
+  /** With "after" there are later ones, otherwise earlier ones. */
+  more: boolean;
+}
+
 export interface CoreKey {
   public_key: string;
+}
+
+/**
+ * CreateMember starts a member with its first message. Its name is the beginning of
+ * that message. The answer comes before its Machine is ready.
+ *
+ * "denied" means that the choice is not allowed or not offered any more, "invalid"
+ * also that an attachment has expired or was sent already, and "busy" that the
+ * project itself is still being set up.
+ */
+export interface CreateMember {
+  /** Up to 2 MiB. */
+  content: string;
+  /** Up to 256. */
+  attachments?: string[];
+  choice: Choice;
 }
 
 /**
@@ -96,6 +166,15 @@ export interface CreateProject {
 /** DeleteProject repeats the current name, so that nobody deletes the wrong one. */
 export interface DeleteProject {
   name: string;
+}
+
+/**
+ * EditBoat connects a key for the first time or replaces one on the same account.
+ * Send the revision from GET even for a first connection. On conflict read again.
+ */
+export interface EditBoat {
+  key: string;
+  revision: string;
 }
 
 /**
@@ -165,6 +244,89 @@ export interface HostStatus {
   problem?: string;
 }
 
+export interface JoinMachineNetwork {
+  network_id: string;
+}
+
+export interface MachineNetwork {
+  network_id: string;
+  hostname: string;
+}
+
+export interface MachinePower {
+  state: string;
+  sleep_at?: string;
+  data_expires_at?: string;
+}
+
+export interface MachineSetup {
+  state: string;
+  attempt: number;
+  command_id?: string;
+  exit_code?: number;
+  reason?: string;
+}
+
+/** MachineStatus is passive: it never wakes compute to answer a status request. */
+export interface MachineStatus {
+  id: string;
+  state: string;
+  created: string;
+  provider: string;
+  environment_id?: string;
+  host_id?: string;
+  ready: boolean;
+  online: boolean;
+  active_holds: number;
+  power_problem: boolean;
+  size?: string;
+  install_version?: string;
+  capabilities: string[];
+  setup?: MachineSetup;
+  problem?: string;
+}
+
+/**
+ * MarkRead says that the owner has seen the messages up to one from the member. It
+ * is the same for all devices and never goes back. Any other number is "invalid".
+ */
+export interface MarkRead {
+  number: number;
+}
+
+/**
+ * Member is a Member or the Manager of a project. The Manager has an ID of its own
+ * too, see Project.Manager, and is used in the same routes.
+ */
+export interface Member {
+  id: string;
+  role: MemberRole;
+  name: string;
+  archived: boolean;
+  /** For the next turn. */
+  choice: Choice;
+  /** A turn runs, or something waits to start one. */
+  busy: boolean;
+  /** Left out if nothing keeps it from working. */
+  stop?: Stop;
+  /** Message.Number of the newest unread message to the owner. 0 if there is none. */
+  unread: number;
+}
+
+export type MemberRole = "manager" | "member";
+
+export interface Message {
+  id: string;
+  /** Puts messages in order. Later ones have higher numbers. */
+  number: number;
+  from: Sender;
+  /** Markdown, if it is from the member. */
+  content: string;
+  sent_at: string;
+  reply?: Reply;
+  attachments: Attachment[];
+}
+
 /** ModelGrant allows a model, except for some settings. */
 export interface ModelGrant {
   disabled_reasoning?: string[];
@@ -197,9 +359,41 @@ export interface Project {
   /** Such as "Europe/Berlin". Never empty. */
   timezone: string;
   avatar: Avatar;
+  manager: string;
   /** Goes up with every edit. */
   revision: number;
 }
+
+/** Reply is the message that another one answers. */
+export interface Reply {
+  number: number;
+  /** One line of up to 160 characters. */
+  excerpt: string;
+}
+
+export interface RetryMachineSetup {
+  attempt: number;
+  use_project_setup: boolean;
+}
+
+/**
+ * SendMessage also continues a stopped member and reopens an archived one.
+ *
+ * "denied" means that the next choice is not allowed or not offered any more, and
+ * "invalid" also that an attachment has expired or was sent already. "conflict"
+ * with Error.Current, a Member, means that the choice is not Change.Before any more.
+ * Then nothing was sent.
+ */
+export interface SendMessage {
+  /** Up to 2 MiB. */
+  content: string;
+  /** Up to 256. */
+  attachments?: string[];
+  change?: ChangeChoice;
+}
+
+/** Sender is one of the two sides of a conversation. */
+export type Sender = "owner" | "member";
 
 /**
  * StartCommand executes either a Bash script or a program with literal arguments.
@@ -222,13 +416,37 @@ export interface Status {
   started_at: string;
 }
 
+/** Stop says why a member does not work. Only the reason that matters most is given. */
+export interface Stop {
+  reason: StopReason;
+  /** Resuming, or a new message, continues it. Otherwise it continues by itself. */
+  resume: boolean;
+  /** When it continues by itself, if that is known. */
+  until?: string;
+}
+
+export type StopReason = "paused" | "ready" | "limit_reached" | "retrying" | "checking" | "authentication_required" | "selection_denied" | "model_unavailable" | "provider_unavailable" | "archive_unavailable" | "images_unavailable" | "failed";
+
+/** Upload is a body that is the file itself, not JSON. */
+export type Upload = Blob;
+
 /** Every route that a browser may call. */
 export interface Routes {
+  "GET /v1/boat": { key: false; response: BoatAccount };
+  "PUT /v1/boat": { key: false; request: EditBoat; response: BoatAccount };
   "GET /v1/changes": { key: false; events: Change };
   "GET /v1/owner/avatar/{version}": { key: false };
   "GET /v1/owner": { key: false; response: Owner };
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
+  "GET /v1/projects/{project}/attachments/{attachment}": { key: false };
+  "POST /v1/projects/{project}/attachments": { key: false; request: Upload; response: Attachment };
   "GET /v1/projects/{project}/avatar/{version}": { key: false };
+  "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
+  "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };
+  "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
+  "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
+  "GET /v1/projects/{project}/members": { key: false; response: Member[] };
+  "POST /v1/projects/{project}/members": { key: true; request: CreateMember; response: Member };
   "DELETE /v1/projects/{project}": { key: false; request: DeleteProject };
   "PATCH /v1/projects/{project}": { key: false; request: EditProject; response: Project };
   "GET /v1/projects": { key: false; response: Project[] };
