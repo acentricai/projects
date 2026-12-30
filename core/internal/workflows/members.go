@@ -8,6 +8,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -170,6 +171,9 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 	}
 	if n.Message != "" {
 		first := messages.Draft{From: by, To: string(member.Member), Content: n.Message, Files: files, Key: "create:" + string(member.Member)}
+		for _, a := range n.Uploads {
+			first.Attachments = append(first.Attachments, string(a))
+		}
 		if _, err := s.Deliver(tx, first); err != nil {
 			return team.Subject{}, err
 		}
@@ -191,53 +195,59 @@ type Edit struct {
 }
 
 // Update changes a member, all of it or nothing. A new account is for its subagents
-// too, see Choose. A running turn keeps its choice, and nothing resumes.
+// too, see Choose. A running turn keeps its choice, and nothing resumes. While the new
+// choice is checked, somebody else can change the member. This edit was then meant for
+// something that is no more, and returns team.ErrChanged.
 func (s Members) Update(ctx context.Context, find Who, e Edit) (member team.Subject, choice accounts.Choice, err error) {
-	for range 3 { // The choices can change while the new one is checked.
-		var plan move
-		var grants accounts.Grants
-		err = s.DB.Read(ctx, func(tx *store.Tx) error {
-			if member, err = find(tx); err != nil {
-				return err
-			}
-			plan.before, grants, err = team.Selections(tx, member.Member)
+	var plan move
+	var grants accounts.Grants
+	err = s.DB.Read(ctx, func(tx *store.Tx) error {
+		if member, err = find(tx); err != nil {
 			return err
-		})
-		if err != nil {
-			return member, choice, err
 		}
-		choice = plan.before[0].Choice
-		if e.Account != "" || e.Model != "" || e.Reasoning != nil {
-			if choice, err = s.edited(ctx, choice, e, grants); err != nil {
-				return member, choice, err
-			}
-			if plan.next, err = Choose(ctx, s.Accounts, plan.before, grants, choice); err != nil {
-				return member, choice, err
-			}
-			choice = plan.next[0].Choice
-		}
-		err = s.DB.Write(ctx, func(tx *store.Tx) error {
-			if member, err = find(tx); err != nil {
-				return err
-			}
-			if plan.next != nil {
-				if err := s.move(tx, member.Member, plan); err != nil {
-					return err
-				}
-			}
-			if e.Name == "" {
-				return nil
-			}
-			if err := s.Team.Rename(tx, member.Member, e.Name); err != nil {
-				return err
-			}
-			member, err = find(tx)
-			return err
-		})
-		if !errors.Is(err, team.ErrChanged) {
-			return member, choice, err
-		}
+		plan.before, grants, err = team.Selections(tx, member.Member)
+		return err
+	})
+	if err != nil {
+		return member, choice, err
 	}
+	choice = plan.before[0].Choice
+	if e.Account != "" || e.Model != "" || e.Reasoning != nil {
+		if choice, err = s.edited(ctx, choice, e, grants); err != nil {
+			return member, choice, err
+		}
+		if plan.next, err = Choose(ctx, s.Accounts, plan.before, grants, choice); err != nil {
+			return member, choice, err
+		}
+		choice = plan.next[0].Choice
+	}
+	err = s.DB.Write(ctx, func(tx *store.Tx) error {
+		now, err := find(tx)
+		if err != nil {
+			return err
+		}
+		if now.Member != member.Member || e.Name != "" && now.Name != member.Name {
+			return team.ErrChanged
+		}
+		if plan.next != nil {
+			if open, err := loop.Unsettled(tx, plan.changed()); err != nil {
+				return err
+			} else if open {
+				return problem.Busy.Errorf("it is not known yet how the last turn ended, try again when that is settled")
+			}
+			if err := s.move(tx, member.Member, plan); err != nil {
+				return err
+			}
+		}
+		if e.Name == "" {
+			return nil
+		}
+		if err := s.Team.Rename(tx, member.Member, e.Name); err != nil {
+			return err
+		}
+		member, err = find(tx)
+		return err
+	})
 	return member, choice, err
 }
 

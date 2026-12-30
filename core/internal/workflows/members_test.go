@@ -53,6 +53,17 @@ func (d *desk) profile(m id.Member) (p team.Family, c accounts.Choice) {
 	return p, c
 }
 
+// d2 stands for the second account of a desk that is not there yet.
+const d2 id.Account = "second"
+
+// hire adds a third subagent.
+func (d *desk) hire() error {
+	return d.write(func(tx *store.Tx) error {
+		_, err := d.Team.CreateSubagent(tx, d.member, team.NewSubagent{Name: "c", Choice: accounts.Choice{Account: d.one, Model: "both"}})
+		return err
+	})
+}
+
 func (d *desk) grant(g accounts.Grants) error {
 	return d.write(func(tx *store.Tx) error { return d.Team.SetGrants(tx, d.member.Project, g) })
 }
@@ -270,35 +281,86 @@ func TestUpdateMemberAtLimit(t *testing.T) {
 	}
 }
 
-// Two changes at the same time: the later one starts again with what the first has
-// left, and neither is lost.
+// An edit is meant for what was there when it began. If somebody changes the same
+// thing while the provider is asked, nothing of the later one is saved.
 func TestUpdateMemberMeanwhile(t *testing.T) {
-	d := newDesk(t)
-	s := d.members()
-	other := true
-	d.new.check = func() error {
-		if other {
-			other = false
-			_, _, err := s.Update(t.Context(), d.as(team.Member), Edit{Name: "First", Model: "old"})
+	other := func(e Edit) func(*desk) error {
+		return func(d *desk) error {
+			if e.Account == d2 {
+				e.Account = d.two
+			}
+			_, _, err := d.members().Update(d.t.Context(), d.as(team.Member), e)
 			return err
 		}
-		return nil
 	}
-	m, _, err := s.Update(t.Context(), d.as(team.Member), Edit{Account: d.two, Model: "both"})
-	check(t, err)
-	if m.Name != "First" || d.models() != "two both both both" {
-		t.Fatal(m, d.models())
-	}
-	// It gives up if there is always something new.
-	d.new.check = func() error {
-		return d.write(func(tx *store.Tx) error {
-			_, err := tx.Exec(`UPDATE agents SET revision=revision+1 WHERE id=?`, d.member.Agent)
-			return err
+	for what, x := range map[string]struct {
+		slow   Edit
+		first  func(*desk) error
+		want   error
+		name   string
+		models string
+	}{
+		"name":              {Edit{Name: "Slow", Model: "both"}, other(Edit{Name: "First"}), team.ErrChanged, "First", "one scripted both old"},
+		"model":             {Edit{Name: "Slow", Model: "both"}, other(Edit{Model: "old"}), team.ErrChanged, "Ada", "one old both old"},
+		"account":           {Edit{Model: "both"}, other(Edit{Account: d2, Model: scripted.Model}), team.ErrChanged, "Ada", "two scripted both scripted"},
+		"both accounts":     {Edit{Account: d2, Model: "both"}, other(Edit{Model: "old"}), team.ErrChanged, "Ada", "one old both old"},
+		"grants":            {Edit{Model: "both"}, func(d *desk) error { return d.grant(accounts.Grants{d.one: {"both": {}}}) }, team.ErrChanged, "Ada", "one scripted both old"},
+		"another subagent":  {Edit{Account: d2, Model: "both"}, (*desk).hire, team.ErrChanged, "Ada", "one scripted both both old"},
+		"something else":    {Edit{Model: "both"}, other(Edit{Name: "First"}), nil, "First", "one both both old"},
+		"name, not a model": {Edit{Name: "Slow"}, nil, nil, "Slow", "one scripted both old"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			d := newDesk(t)
+			if x.slow.Account == d2 {
+				x.slow.Account = d.two
+			}
+			meanwhile := x.first
+			ask := func() error {
+				if first := meanwhile; first != nil {
+					meanwhile = nil
+					return first(d)
+				}
+				return nil
+			}
+			d.old.check, d.new.check = ask, ask
+			_, _, err := d.members().Update(t.Context(), d.as(team.Member), x.slow)
+			want(t, err, x.want)
+			if p, _ := d.profile(d.member.Member); p.Name != x.name || d.models() != x.models {
+				t.Fatal(p.Name, d.models())
+			}
 		})
 	}
-	_, _, err = s.Update(t.Context(), d.as(team.Member), Edit{Name: "Lost", Model: scripted.Model})
-	want(t, err, team.ErrChanged)
-	if p, _ := d.profile(d.member.Member); p.Name != "First" {
-		t.Fatal(p)
+}
+
+// Nobody knows yet how an uncertain turn ended, so the choice of its agent stays.
+func TestUpdateMemberUncertain(t *testing.T) {
+	d := newDesk(t)
+	turn := func(a team.Subject, state string) {
+		t.Helper()
+		check(t, d.write(func(tx *store.Tx) error {
+			_, err := tx.Exec(`INSERT OR REPLACE INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state) VALUES(?,?,'s','scripted',?,'m','',0,?)`, "r-"+a.Agent, a.Agent, d.one, state)
+			return err
+		}))
 	}
+	edit := func(target error, e Edit) {
+		t.Helper()
+		_, _, err := d.members().Update(t.Context(), d.as(team.Member), e)
+		want(t, err, target)
+	}
+	turn(d.member, "uncertain")
+	before := d.models()
+	edit(problem.Busy, Edit{Name: "Lost", Model: "old"})
+	if p, _ := d.profile(d.member.Member); p.Name != "Ada" || d.models() != before {
+		t.Fatal(p, d.models())
+	}
+	edit(nil, Edit{Name: "Fine"})
+	turn(d.member, "active")
+	turn(d.b, "uncertain")
+	edit(nil, Edit{Model: "old"})
+	edit(problem.Busy, Edit{Account: d.two, Model: "both"})
+	if d.models() != "one old both old" {
+		t.Fatal(d.models())
+	}
+	turn(d.b, "active")
+	edit(nil, Edit{Account: d.two, Model: "both"})
 }

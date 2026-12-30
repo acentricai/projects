@@ -159,7 +159,7 @@ type zeros struct{}
 
 func (zeros) Read(p []byte) (int, error) { clear(p); return len(p), nil }
 
-// A file lives as long as its message, or 24 hours without one.
+// A file lives as long as its message or delivery, or 24 hours without one.
 func TestAttachmentLifetime(t *testing.T) {
 	o := newOffice(t)
 	ctx := t.Context()
@@ -176,6 +176,9 @@ func TestAttachmentLifetime(t *testing.T) {
 	}
 	_, err = o.attach("l", unused)
 	want(t, err, problem.Invalid)
+	stop := o.deliver()
+	o.settled(o.manager)
+	stop()
 	check(t, o.write(func(tx *store.Tx) error {
 		_, err := tx.Exec(`DELETE FROM messages WHERE number=?`, m.Number)
 		return err
@@ -200,7 +203,7 @@ func TestAttachmentLifetime(t *testing.T) {
 	if len(o.stored()) != 2 {
 		t.Fatal(o.stored())
 	}
-	_, err = Open(ctx, o.db, events.New(), o.loop, o.state)
+	_, err = Open(ctx, o.db, events.New(), o.loop, o.machines, o.state)
 	check(t, err)
 	if left := o.stored(); len(left) != 1 || left[0] != string(late) {
 		t.Fatal(left)

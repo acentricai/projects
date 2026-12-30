@@ -68,6 +68,8 @@ export class Raw {
 export async function startFake(port = 0) {
   const keys = new Set<string>();
   const devices = new Map<string, Device & { token: string }>();
+  /** The unused key that a device made last. */
+  const invitations = new Map<string, { id: string; key: string; expires_at: number }>();
   const numbers = new Map<string, { kind: ObjectKind; id: string; number: number }>();
   const changeStreams = new Set<ServerResponse>();
   const deviceStreams = new Map<ServerResponse, string>();
@@ -100,6 +102,11 @@ export async function startFake(port = 0) {
     devices: () => [...devices.values()],
     removeDevice(name: string) {
       for (const [id, device] of devices) if (device.name === name) devices.delete(id);
+      deviceEvent();
+    },
+    /** The unused keys stop working, as after ten minutes. */
+    expireKeys() {
+      invitations.clear();
       deviceEvent();
     },
     /** An object changed. Change it in the fake first. */
@@ -143,6 +150,7 @@ export async function startFake(port = 0) {
     if (current) return failed(409, "already_paired");
     const { key, name } = body as { key: string; name: string };
     if (!keys.delete(key)) return failed(400, "invalid_key");
+    for (const [id, invitation] of invitations) if (invitation.key === key) invitations.delete(id);
     const device = { id: "d-" + randomUUID(), name, last_used_at: Date.now(), token: randomUUID() };
     devices.set(device.id, device);
     deviceEvent();
@@ -171,6 +179,17 @@ export async function startFake(port = 0) {
         return visible(device);
       case "DELETE /api/session":
         return remove(device.id);
+      case "GET /api/devices": {
+        const { id: pending, expires_at: pending_expires_at } = invitations.get(device.id) ?? {};
+        const list = [...devices.values()].map((d) => visible(d).body).reverse();
+        return { status: 200, body: { devices: list, current: device.id, pending, pending_expires_at } };
+      }
+      case "POST /api/pairing-keys": {
+        const invitation = { id: "k-" + randomUUID(), key: fake.issueKey(), expires_at: Date.now() + 600_000 };
+        invitations.set(device.id, invitation);
+        deviceEvent();
+        return { status: 201, body: { ...invitation, link: origin + "/pair#" + invitation.key } };
+      }
       case "GET /api/devices/events":
         openStream(response).write("data: changed\n\n");
         deviceStreams.set(response, device.id);
@@ -191,6 +210,13 @@ export async function startFake(port = 0) {
         return { status: 200, body: fake.owner };
       case "GET /v1/setup":
         return { status: 200, body: fake.setup };
+    }
+    const [, removed] = /^DELETE \/api\/devices\/([^/]+)$/.exec(route) ?? [];
+    if (removed) return remove(removed);
+    if (route === "DELETE /api/pairing-keys/" + invitations.get(device.id)?.id) {
+      invitations.delete(device.id);
+      deviceEvent();
+      return { status: 204 };
     }
     for (const [pattern, handler] of fake.routes) {
       const match = new RegExp("^" + pattern.replace(/\{(\w+)\}/g, "(?<$1>[^/]+)") + "$").exec(route);

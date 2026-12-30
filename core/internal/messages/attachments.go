@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
@@ -54,7 +54,7 @@ type files struct {
 // Open returns a service that keeps attachments in the state directory of Core.
 // It removes what an interrupted upload has left there, so nothing else may use
 // the directory yet.
-func Open(ctx context.Context, db *store.DB, log *events.Log, l *loop.Service, state string) (*Service, error) {
+func Open(ctx context.Context, db *store.DB, log *events.Log, l *loop.Service, ms *machines.Service, state string) (*Service, error) {
 	f := &files{db, filepath.Join(state, "attachments")}
 	if err := os.Mkdir(f.dir, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
@@ -93,23 +93,7 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, l *loop.Service, s
 			}
 		}
 	}
-	return &Service{log: log, loop: l, files: f}, nil
-}
-
-// Run removes attachments that nobody can use any more, until ctx ends.
-func (s *Service) Run(ctx context.Context) error {
-	tick := time.NewTicker(time.Hour)
-	defer tick.Stop()
-	for {
-		if err := s.files.sweep(ctx, time.Now()); err != nil && ctx.Err() == nil {
-			slog.Error("unused attachments could not be removed", "error", err)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-tick.C:
-		}
-	}
+	return &Service{log: log, loop: l, files: f, machines: ms, pending: make(chan struct{}, 1)}, nil
 }
 
 // sweep removes rows and then their files. If Core stops in between, Open
@@ -117,7 +101,7 @@ func (s *Service) Run(ctx context.Context) error {
 func (f *files) sweep(ctx context.Context, now time.Time) error {
 	var gone []string
 	if err := f.db.Write(ctx, func(tx *store.Tx) error {
-		rows, err := tx.Query(`DELETE FROM attachments WHERE message IS NULL AND expires<=? RETURNING id`, now.UnixMilli())
+		rows, err := tx.Query(`DELETE FROM attachments WHERE message IS NULL AND delivery IS NULL AND expires<=? RETURNING id`, now.UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -133,8 +117,12 @@ func (f *files) sweep(ctx context.Context, now time.Time) error {
 	}); err != nil {
 		return err
 	}
+	return f.remove(gone)
+}
+
+func (f *files) remove(ids []string) error {
 	var errs []error
-	for _, a := range gone {
+	for _, a := range ids {
 		errs = append(errs, os.Remove(filepath.Join(f.dir, a)))
 	}
 	return errors.Join(errs...)
@@ -308,12 +296,23 @@ func (f *files) images(ctx context.Context, list []Attachment) (out []loop.Image
 	return out, nil
 }
 
-// claim makes prepared files part of m. Another message may have used them since,
-// or they may have expired.
-func claim(tx *store.Tx, m *Message, list []Attachment) error {
+// claim makes prepared files part of m, and queues them for an agent. Another
+// message may have used them since, or they may have expired.
+func (s *Service) claim(tx *store.Tx, m *Message, to team.Recipient, list []Attachment) error {
+	if len(list) == 0 {
+		return nil
+	}
+	var delivery any
+	if to.Agent != "" {
+		delivery = m.ID
+		if _, err := tx.Exec(`INSERT INTO deliveries(message, number, agent) VALUES(?, ?, ?)`, m.ID, m.Number, to.Agent); err != nil {
+			return err
+		}
+		tx.AfterCommit(s.deliver)
+	}
 	for i, a := range list {
-		r, err := tx.Exec(`UPDATE attachments SET message=?, position=?, expires=0 WHERE id=? AND project=? AND message IS NULL AND expires>?`,
-			m.Number, i, a.ID, m.Project, time.Now().UnixMilli())
+		r, err := tx.Exec(`UPDATE attachments SET message=?, position=?, delivery=?, expires=0 WHERE id=? AND project=? AND message IS NULL AND expires>?`,
+			m.Number, i, delivery, a.ID, m.Project, time.Now().UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -325,6 +324,21 @@ func claim(tx *store.Tx, m *Message, list []Attachment) error {
 	}
 	m.Attachments = list
 	return nil
+}
+
+func sorted(rows *sql.Rows, err error) (list []Attachment, _ error) {
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a Attachment
+		if err := rows.Scan(&a.ID, &a.Name, &a.Kind, &a.Size); err != nil {
+			return nil, err
+		}
+		list = append(list, a)
+	}
+	return list, rows.Err()
 }
 
 // attachments fills in those of each message.

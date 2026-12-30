@@ -32,7 +32,7 @@ func RegisterMembers(r *Registry, m Members) error {
 			},
 			Run: func(ctx context.Context, call Call) (protocol.Result, error) {
 				out, err := run(ctx, m.manager(ctx, call.Host), call)
-				if errors.Is(err, errCaller) {
+				if errors.Is(err, errManager) {
 					return unavailable(), nil
 				}
 				if err != nil {
@@ -72,14 +72,14 @@ func RegisterMembers(r *Registry, m Members) error {
 	)
 }
 
-// errCaller is for a caller that is no Manager any more.
-var errCaller = problem.Denied.Errorf("only the Manager can do this")
+// errManager is for a caller that is no Manager any more.
+var errManager = problem.Denied.Errorf("only the Manager can do this")
 
 func (m Members) manager(ctx context.Context, h id.Host) workflows.Who {
 	return func(tx *store.Tx) (team.Subject, error) {
 		who, err := m.Resolve(tx, h, Invocation(ctx))
 		if err != nil || who.Role != team.Manager {
-			return team.Subject{}, errCaller
+			return team.Subject{}, errManager
 		}
 		return who, nil
 	}
@@ -99,7 +99,7 @@ func find(tx *store.Tx, who workflows.Who, member string) (team.Subject, error) 
 }
 
 func (m Members) create(ctx context.Context, who workflows.Who, call Call) (any, error) {
-	n, key, err := parseCreate(call)
+	n, key, err := parseNewMember(call)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (m Members) create(ctx context.Context, who workflows.Who, call Call) (any,
 	}{member.Member, member.Name, state}, nil
 }
 
-func parseCreate(call Call) (n workflows.NewMember, key string, err error) {
+func parseNewMember(call Call) (n workflows.NewMember, key string, err error) {
 	f := newFlags()
 	f.StringVar(&n.Name, "name", "", "")
 	account := f.String("account", "", "")

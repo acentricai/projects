@@ -51,6 +51,9 @@ type MachineSample struct {
 	Machine                       id.Machine
 	Existing, Ready, PowerProblem bool
 	Problem                       string
+	Restarting                    bool
+	RestartIssue                  string
+	RestartGeneration             int64 // Includes a restart completed entirely between two samples.
 }
 
 // A managed Machine sleeping, or a setup failure, does not count as a

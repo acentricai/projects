@@ -54,9 +54,9 @@ func newOffice(t *testing.T) *office {
 	o.account = string(account.ID)
 	o.loop, err = loop.New(t.Context(), db, log, ac)
 	o.check(err)
-	mail, err := messages.Open(t.Context(), db, log, o.loop, storetest.Dir(t))
-	o.check(err)
 	ms := machines.New(db, log, offline{})
+	mail, err := messages.Open(t.Context(), db, log, o.loop, ms, storetest.Dir(t))
+	o.check(err)
 	o.Members = Members{Callers{DB: db, Machines: ms}, workflows.Members{Machines: ms,
 		Mail: workflows.Mail{DB: db, Log: log, Accounts: ac, Team: team.New(log), Loop: o.loop, Messages: mail, Automations: automations.New(db, log, mail, nil, ms.Ready)}}}
 	o.manager = o.project("One")
@@ -183,14 +183,14 @@ func TestMemberCreateCLI(t *testing.T) {
 		t.Fatal(d)
 	}
 
-	n, _, err := parseCreate(Call{Args: base, Stdin: []byte("a brief")})
+	n, _, err := parseNewMember(Call{Args: base, Stdin: []byte("a brief")})
 	if err != nil || n.Message != "a brief" {
 		t.Fatal(n, err)
 	}
-	if n, _, err = parseCreate(Call{Args: base, Stdin: []byte{}}); err != nil || n.Message != "" {
+	if n, _, err = parseNewMember(Call{Args: base, Stdin: []byte{}}); err != nil || n.Message != "" {
 		t.Fatal("empty input is no message", n, err)
 	}
-	if _, _, err = parseCreate(Call{Args: append(base, "--message", "x"), Stdin: []byte("y")}); !errors.Is(err, errUsage) {
+	if _, _, err = parseNewMember(Call{Args: append(base, "--message", "x"), Stdin: []byte("y")}); !errors.Is(err, errUsage) {
 		t.Fatal("two messages", err)
 	}
 }
@@ -371,6 +371,65 @@ func TestMemberFacts(t *testing.T) {
 		if strings.Contains(string(data), private) {
 			t.Fatal("shows", private, string(data))
 		}
+	}
+}
+
+// The last activity is also what nobody else is told about.
+func TestMemberLastActivity(t *testing.T) {
+	o := newOffice(t)
+	m := o.add("a")
+	first := team.Subject{}
+	o.check(o.DB.Read(t.Context(), func(tx *store.Tx) (err error) { first, err = team.Find(tx, o.agent(m)); return err }))
+	journal := func() (n int) {
+		t.Helper()
+		o.check(o.DB.Read(t.Context(), func(tx *store.Tx) error { return tx.QueryRow(`SELECT count(*) FROM journal`).Scan(&n) }))
+		return n
+	}
+	past := time.UnixMilli(1000).UTC()
+	public := journal()
+	var sub team.Subject
+	do := func(fn func(*store.Tx) error) func() {
+		return func() { t.Helper(); o.check(o.DB.Write(t.Context(), fn)) }
+	}
+	for _, x := range []struct {
+		what string
+		do   func()
+	}{
+		{"name", func() { o.call(o.update, nil, m, "--name", "b") }},
+		{"choice", func() { o.call(o.update, nil, m, "--reasoning", "low") }},
+		{"subagent", do(func(tx *store.Tx) (err error) {
+			sub, err = o.Work.Team.CreateSubagent(tx, first, team.NewSubagent{Name: "audit"})
+			return err
+		})},
+		{"input", do(func(tx *store.Tx) error {
+			return o.loop.Enqueue(tx, sub.Agent, loop.Input{Key: "brief", Kind: loop.KindMessage, Delivery: team.Direct, From: "parent", Text: "brief"})
+		})},
+		{"input of a turn", func() {
+			o.write(`INSERT INTO turns(run,agent,session,provider,account,model,reasoning,persistent,state) VALUES('r-1',?,'s','scripted','a','m','',0,'active')`, sub.Agent)
+			o.write(`UPDATE inputs SET run='r-1',at=?`, time.Now().UnixNano())
+		}},
+		{"transcript", func() {
+			o.write(`UPDATE turns SET state='committed'`)
+			o.write(`INSERT INTO transcript(agent,run,sequence,at,event) VALUES(?,'r-1',1,?,'{}')`, sub.Agent, time.Now().UnixNano())
+		}},
+		{"message", func() {
+			o.write(`INSERT INTO messages(id,project,member,sender,recipient,delivery,content,at,key,digest) VALUES('msg-1',?,?,'manager','x','direct','Go',?,'k',x'')`, first.Project, m, time.Now().UnixMilli())
+		}},
+	} {
+		o.write(`UPDATE members SET updated=?`, past.UnixMilli())
+		o.write(`UPDATE messages SET at=?`, past.UnixMilli())
+		o.write(`UPDATE inputs SET at=?`, past.UnixNano())
+		o.write(`UPDATE transcript SET at=?`, past.UnixNano())
+		if at := o.details(m).LastActive; !at.Equal(past) {
+			t.Fatal("before", x.what, at)
+		}
+		x.do()
+		if at := o.details(m).LastActive; time.Since(at) > time.Minute {
+			t.Error(x.what, at)
+		}
+	}
+	if got := journal(); got != public {
+		t.Fatal("this was no test of private changes", public, got)
 	}
 }
 

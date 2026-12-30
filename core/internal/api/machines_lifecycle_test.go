@@ -4,15 +4,18 @@ import (
 	"encoding/json/v2"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/workflows"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
 
@@ -104,4 +107,40 @@ func TestMachineLifecycleOperator(t *testing.T) {
 	request("DELETE", c, "", "", 409)
 	request("DELETE", a, "", "", 204)
 	request("DELETE", a, "", "", 204)
+}
+
+func TestDisconnectRejectsBusyAndManagedMachines(t *testing.T) {
+	db := storetest.Open(t, events.Schema, hosts.Schema, machines.Schema)
+	log := events.New()
+	hs, err := hosts.New(db, storetest.Dir(t))
+	check(t, err)
+	ms := machines.New(db, log, hs)
+	var managed, personal id.Machine
+	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
+		var err error
+		managed, err = ms.Reserve(tx, machines.Spec{})
+		if err != nil {
+			return err
+		}
+		personal, err = ms.Attach(tx, "h")
+		if err != nil {
+			return err
+		}
+		_, err = ms.JoinNetwork(tx, personal, "manual")
+		return err
+	}))
+	mux := http.NewServeMux()
+	for pattern, h := range Personal(workflows.Personal{DB: db, Hosts: hs, Machines: ms}, log) {
+		mux.HandleFunc(pattern, h)
+	}
+	for _, m := range []id.Machine{managed, personal} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest("DELETE", "/v1/personal-machines/"+string(m), nil))
+		if response.Code != http.StatusConflict {
+			t.Errorf("wrong response: %d", response.Code)
+		}
+		if _, err := ms.Status(t.Context(), m); err != nil {
+			t.Error(err)
+		}
+	}
 }

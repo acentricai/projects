@@ -14,6 +14,7 @@ type Family struct {
 	Subject        // Its first agent.
 	Creator   Role // Human or Manager.
 	Created   time.Time
+	Updated   time.Time // Its name, choice or archive, or with a new subagent.
 	Subagents []Subject // The oldest first.
 }
 
@@ -37,7 +38,7 @@ func FindMember(tx *store.Tx, p id.Project, m id.Member) (Family, error) {
 // families returns the member m, or all if it is empty.
 func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 	rows, err := tx.Query(`SELECT CASE WHEN a.parent IS NULL THEN m.role ELSE 'subagent' END, m.project, m.id, a.id, coalesce(a.parent, ''),
- CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived, m.creator, m.created FROM agents a JOIN members m ON m.id = a.member
+ CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived, m.creator, m.created, m.updated FROM agents a JOIN members m ON m.id = a.member
  WHERE m.project=? AND (?='' OR m.id=?) ORDER BY m.role <> 'manager', m.created, m.id, a.parent IS NOT NULL, a.created, a.id`, p, m, m)
 	if err != nil {
 		return nil, err
@@ -46,9 +47,9 @@ func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 	var all []Family
 	for rows.Next() {
 		var x Family
-		var created int64
+		var created, updated int64
 		s := &x.Subject
-		if err := rows.Scan(&s.Role, &s.Project, &s.Member, &s.Agent, &s.Parent, &s.Name, &s.Machine, &s.Cwd, &s.Archived, &x.Creator, &created); err != nil {
+		if err := rows.Scan(&s.Role, &s.Project, &s.Member, &s.Agent, &s.Parent, &s.Name, &s.Machine, &s.Cwd, &s.Archived, &x.Creator, &created, &updated); err != nil {
 			return nil, err
 		}
 		if s.Role == Subagent {
@@ -56,7 +57,7 @@ func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 			first.Subagents = append(first.Subagents, *s)
 			continue
 		}
-		x.Created = time.UnixMilli(created).UTC()
+		x.Created, x.Updated = time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
 		all = append(all, x)
 	}
 	return all, rows.Err()

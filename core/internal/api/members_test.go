@@ -33,9 +33,9 @@ func TestOwnerMembers(t *testing.T) {
 	check(t, err)
 	engine, err := loop.New(t.Context(), db, log, ac)
 	check(t, err)
-	mail, err := messages.Open(t.Context(), db, log, engine, storetest.Dir(t))
-	check(t, err)
 	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}})
+	mail, err := messages.Open(t.Context(), db, log, engine, ms, storetest.Dir(t))
+	check(t, err)
 	work := workflows.Members{Machines: ms, Mail: workflows.Mail{DB: db, Log: log, Accounts: ac, Team: team.New(log), Loop: engine, Messages: mail,
 		Automations: automations.New(db, log, mail, nil, ms.Ready)}}
 	write := func(fn func(*store.Tx) error) { t.Helper(); check(t, db.Write(t.Context(), fn)) }
@@ -95,7 +95,22 @@ func TestOwnerMembers(t *testing.T) {
 	call(client, "POST", path, "b", api.CreateMember{Content: " ", Choice: choice}, 400, nil)
 	call(client, "POST", path, "b", api.CreateMember{Content: "x", Attachments: []id.Attachment{"at-gone"}, Choice: choice}, 400, nil)
 	call(client, "POST", path, "b", api.CreateMember{Content: "x", Choice: api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
-	call(client, "POST", path, "b", api.CreateMember{Content: "Test it", Choice: choice}, 200, &second)
+	file, err := mail.Upload(t.Context(), manager.Project, "plan.txt", strings.NewReader("Plan"))
+	check(t, err)
+	test := api.CreateMember{Content: "Test it", Attachments: []id.Attachment{file.ID}, Choice: choice}
+	call(client, "POST", path, "b", test, 200, &second)
+	check(t, db.Read(t.Context(), func(tx *store.Tx) error {
+		sent, _, err := messages.After(tx, second.ID, 0)
+		if err == nil && (len(sent) != 1 || len(sent[0].Attachments) != 1 || sent[0].Attachments[0].ID != file.ID) {
+			t.Errorf("%+v", sent)
+		}
+		return err
+	}))
+	// The file is used now, which matters only for another request.
+	if call(client, "POST", path, "b", test, 200, &again); again != second {
+		t.Fatalf("created another one: %+v", again)
+	}
+	call(client, "POST", path, "c", test, 400, nil)
 	if second.Name != "Test it" {
 		t.Fatal(second.Name)
 	}

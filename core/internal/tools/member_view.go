@@ -9,10 +9,10 @@ import (
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/commands"
-	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
@@ -147,12 +147,27 @@ func label(s team.Subject) string {
 	return string(s.Agent)
 }
 
+// lastActive is when something about a member last changed, or when one of its agents
+// received or did something.
 func (m Members) lastActive(tx *store.Tx, p team.Family) (time.Time, error) {
-	page, err := m.Work.Log.Page(tx, events.Scope{Project: p.Project}, events.Filter{Member: p.Member, Recent: true, Limit: 1})
-	if err != nil || len(page.Events) == 0 {
-		return p.Created, err
+	agents := []id.Agent{p.Agent}
+	for _, s := range p.Subagents {
+		agents = append(agents, s.Agent)
 	}
-	return page.Events[0].At, nil
+	all, err := loop.LastActive(tx, agents)
+	if err != nil {
+		return time.Time{}, err
+	}
+	last, err := messages.LastAt(tx, p.Member)
+	if p.Updated.After(last) {
+		last = p.Updated
+	}
+	for _, at := range all {
+		if at.After(last) {
+			last = at
+		}
+	}
+	return last, err
 }
 
 type memberFilter struct {
@@ -162,7 +177,7 @@ type memberFilter struct {
 	limit                  int
 }
 
-func parseList(args []string) (memberFilter, error) {
+func parseMemberList(args []string) (memberFilter, error) {
 	f := newFlags()
 	active, paused, failed := f.Bool("active", false, ""), f.Bool("paused", false, ""), f.Bool("error", false, "")
 	var q memberFilter
@@ -196,7 +211,7 @@ func parseCursor(text string) (at time.Time, m id.Member, err error) {
 }
 
 func (m Members) list(ctx context.Context, who workflows.Who, call Call) (any, error) {
-	q, err := parseList(call.Args)
+	q, err := parseMemberList(call.Args)
 	if err != nil {
 		return nil, err
 	}
