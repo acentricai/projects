@@ -59,6 +59,7 @@ func (g *Service) post(ctx context.Context, path string, form url.Values, into a
 type user struct {
 	ID        int64  `json:"id"`
 	Login     string `json:"login"`
+	Name      string `json:"name"`
 	AvatarURL string `json:"avatar_url"`
 }
 

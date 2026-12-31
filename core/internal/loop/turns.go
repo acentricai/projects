@@ -269,6 +269,9 @@ func (s *Service) commit(tx *store.Tx, t turn, c provider.RunCheckpoint) error {
 	if err := s.archiveCompacted(tx, t.run); err != nil {
 		return err
 	}
+	if err := s.remind(tx, t); err != nil {
+		return err
+	}
 	s.end(tx, t)
 	return s.work(tx, t.Subject, false)
 }

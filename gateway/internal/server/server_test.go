@@ -64,6 +64,13 @@ func testServer(t *testing.T, address string, core http.HandlerFunc) *Server {
 		"favicon.svg":      {Data: []byte("<svg/>")},
 		"secret.txt":       {Data: []byte("not public")},
 		"assets/app-1a.js": {Data: []byte("run()")},
+	}, Releases: fstest.MapFS{
+		"one/web/assets/app-0a.js":       {Data: []byte("old()")},
+		"one/web/assets/dir/app.js":      {Data: []byte("not public")},
+		"one/web/index.html":             {Data: []byte("not public")},
+		"one/commit":                     {Data: []byte("not public")},
+		"two/web/assets/app-1a.js":       {Data: []byte("run()")},
+		".stage.three/web/assets/new.js": {Data: []byte("not installed")},
 	}}, testRoutes)
 	check(t, err)
 	return s
@@ -261,6 +268,17 @@ func TestWebClient(t *testing.T) {
 	call(t, s, nil, "GET", "/favicon.svg", "", "200")
 	if w := call(t, s, nil, "GET", "/assets/app-1a.js", "", "200"); !strings.Contains(w.Header().Get("Cache-Control"), "immutable") {
 		t.Fatal(w.Header())
+	}
+	// A tab from before the update asks for a file of its own release.
+	if w := call(t, s, nil, "GET", "/assets/app-0a.js", "", "200"); w.Body.String() != "old()" || !strings.Contains(w.Header().Get("Cache-Control"), "immutable") ||
+		!strings.Contains(w.Header().Get("Content-Type"), "javascript") {
+		t.Fatal(w.Header(), w.Body)
+	}
+	for _, file := range []string{"new.js", "dir", "dir/app.js", "dir%2fapp.js", "..%2findex.html", "..%2f..%2fcommit", "%2e%2e", "%2e", "*"} {
+		w := httptest.NewRecorder()
+		if s.ServeHTTP(w, request(s, nil, "GET", "/assets/"+file, "")); w.Code == 200 {
+			t.Fatal(file, w.Body)
+		}
 	}
 	// During an update a page may ask for a file that is not there yet.
 	if w := call(t, s, nil, "GET", "/assets/app-2b.js", "", "404"); strings.Contains(w.Header().Get("Cache-Control"), "immutable") {

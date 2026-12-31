@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { CallError } from "../api/client.ts";
 import { readSession, type Device } from "../api/session.ts";
+import { forgetDrafts } from "../chat/index.tsx";
 import { suggestName } from "../pair/device-name.ts";
 
 const Pair = lazy(() => import("../pair/Pair.tsx").then((m) => ({ default: m.Pair })));
@@ -65,6 +66,11 @@ export function App() {
       clearTimeout(timer);
     };
   }, [exit]);
+
+  // Whoever pairs next in this tab may be somebody else.
+  useEffect(() => {
+    if (state === "pair") forgetDrafts();
+  }, [state]);
 
   // A pairing link can be opened in a tab that already shows the client.
   useEffect(() => {

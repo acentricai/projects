@@ -14,6 +14,8 @@ type Props = {
   escape?: boolean;
   /** Centers across the full viewport for top-level screens. */
   full?: boolean;
+  /** Around everything. It also gets mistakes that have nothing to do with a new version. */
+  outermost?: boolean;
   children: ReactNode;
 };
 
@@ -39,8 +41,8 @@ export class ChunkBoundary extends Component<Props, State> {
 
   override render() {
     if (!this.state.failed) return this.props.children;
-    const { title, backLabel = "Back", onBack, modal, escape, full } = this.props;
-    return <Fallback title={title} backLabel={backLabel} onBack={onBack} modal={modal} escape={escape} full={full} />;
+    const { title, backLabel = "Back", onBack, modal, escape, full, outermost } = this.props;
+    return <Fallback title={title} backLabel={backLabel} onBack={onBack} modal={modal} escape={escape} full={full} outermost={outermost} />;
   }
 }
 
@@ -51,6 +53,7 @@ function Fallback({
   modal,
   escape,
   full,
+  outermost,
 }: {
   title: string;
   backLabel: string;
@@ -58,6 +61,7 @@ function Fallback({
   modal?: boolean;
   escape?: boolean;
   full?: boolean;
+  outermost?: boolean;
 }) {
   useEffect(() => {
     if (!onBack || modal || !escape) return;
@@ -71,9 +75,11 @@ function Fallback({
     return () => document.removeEventListener("keydown", onKey);
   }, [onBack, modal, escape]);
 
-  const message = onBack
-    ? "A newer version of Projects is available. Reload this page to open it, or go back to keep any unsent drafts."
-    : "A newer version of Projects is available. Reload this page to continue.";
+  const message = outermost
+    ? "Reload this page to continue."
+    : onBack
+      ? "A newer version of Projects is available. Reload this page to open it, or go back to keep any unsent drafts."
+      : "A newer version of Projects is available. Reload this page to continue.";
 
   if (modal) {
     return (
@@ -110,7 +116,7 @@ function Fallback({
             {backLabel}
           </Button>
         )}
-        <Button kind="primary" onClick={() => location.reload()} autoFocus={!onBack}>
+        <Button kind="primary" onClick={() => location.reload()} autoFocus={full && !onBack}>
           Reload page
         </Button>
       </div>

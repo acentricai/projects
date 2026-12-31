@@ -27,10 +27,12 @@ import (
 )
 
 type Config struct {
-	Origin string // Where browsers find Gateway, such as https://projects.example.com.
-	Core   string // Path of client.sock.
-	Web    fs.FS  // The built web client. Nil serves none, for development with Vite.
-	DB     *sql.DB
+	CaddyPort uint16 // Local listener. Zero with no TLS or an external proxy.
+	Origin    string // Where browsers find Gateway, such as https://projects.example.com.
+	Core      string // Path of client.sock.
+	Web       fs.FS  // The built web client. Nil serves none, for development with Vite.
+	Releases  fs.FS  // All installed releases, each with its web client in web/. May be nil.
+	DB        *sql.DB
 }
 
 type Server struct {
@@ -53,7 +55,7 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	}
 	mux := http.NewServeMux()
 	s := &Server{origin: origin, devices: devices.New(c.DB), core: newCore(c.Core), mux: mux, handler: compress(mux), policy: pagePolicy(origin)}
-	s.previews = previews.New(c.DB, s.devices, s.core, origin)
+	s.previews = previews.New(c.DB, s.devices, s.core, origin, c.CaddyPort)
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("GET /api/session", s.paired(s.session))
 	s.mux.HandleFunc("DELETE /api/session", s.paired(s.signOut))
@@ -78,7 +80,7 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	s.mux.HandleFunc("/api/", notFound)
 	s.mux.HandleFunc("/v1/", notFound)
 	if c.Web != nil {
-		if err := s.web(c.Web); err != nil {
+		if err := s.web(c.Web, c.Releases); err != nil {
 			return nil, err
 		}
 	}
@@ -99,7 +101,7 @@ func parseOrigin(text string) (*url.URL, error) {
 }
 
 // web serves the page at the addresses that the client knows. See route.ts there.
-func (s *Server) web(files fs.FS) error {
+func (s *Server) web(files, releases fs.FS) error {
 	if _, err := fs.Stat(files, "index.html"); err != nil {
 		return fmt.Errorf("the web client is missing: %w", err)
 	}
@@ -117,9 +119,31 @@ func (s *Server) web(files fs.FS) error {
 		}
 		// The names contain a digest. The file server takes this back for an error.
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		if _, err := fs.Stat(files, "assets/"+r.PathValue("file")); err != nil && releases != nil {
+			if name := released(releases, r.PathValue("file")); name != "" {
+				http.ServeFileFS(w, r, releases, name)
+				return
+			}
+		}
 		static.ServeHTTP(w, r)
 	})
 	return nil
+}
+
+// released finds a file of the web client in any installed release. A tab that was
+// open during an update still asks for those of the release it came from.
+func released(releases fs.FS, file string) string {
+	entries, _ := fs.ReadDir(releases, ".")
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") { // Not installed yet.
+			continue
+		}
+		name := e.Name() + "/web/assets/" + file
+		if info, err := fs.Stat(releases, name); err == nil && info.Mode().IsRegular() {
+			return name
+		}
+	}
+	return ""
 }
 
 // Whatever Core returns, such as a file from a member, never runs as a page.

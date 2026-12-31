@@ -84,8 +84,10 @@ func (s *server) serveStream(parent context.Context, st transport.Stream) {
 	defer cancel()
 	// The client leaves its write side open while waiting. A reset or
 	// disconnect cancels the operation, including a blocked log follower.
-	// Uploads and forwarded streams consume that direction themselves.
-	if q.Op != "write" && q.Op != "dial" && q.Op != "accept" {
+	// Uploads, terminals and forwarded streams consume that direction themselves.
+	switch q.Op {
+	case "write", "dial", "accept", "openTerminal", "attachTerminal":
+	default:
 		go func() { var b [1]byte; st.Read(b[:]); cancel() }()
 	}
 	if err := s.dispatch(ctx, st, q); err != nil {

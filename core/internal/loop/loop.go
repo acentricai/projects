@@ -68,6 +68,9 @@ var (
 type Service struct {
 	// IsBoat is an optional local read for the turn environment. Set before Run.
 	IsBoat func(*store.Tx, id.Machine) (bool, error)
+	// ToldHuman says when an agent last sent the person a message, or zero. Without it,
+	// no agent is reminded of a reply. Set before Run.
+	ToldHuman func(*store.Tx, team.Subject) (time.Time, error)
 
 	db       *store.DB
 	log      *events.Log

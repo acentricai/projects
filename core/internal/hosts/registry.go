@@ -89,7 +89,7 @@ func (s *Service) RegisterAt(tx *store.Tx, key link.PublicKey, endpoint string) 
 	return host, nil
 }
 
-// ReplaceRoute is explicit, never a side effect of installation.
+// ReplaceRoute retires the old binding, invalidating outstanding sessions.
 func (s *Service) ReplaceRoute(tx *store.Tx, host id.Host, key link.PublicKey, endpoint string) error {
 	peer, err := identity.PeerFromKey(key)
 	if err != nil || !validEndpoint(endpoint) {

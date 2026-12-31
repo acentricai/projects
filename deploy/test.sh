@@ -64,9 +64,13 @@ stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
 cp -a "$release/." "$stage/"
 sed -i '/cert_issuer acme {/,/^\s*}/c\	local_certs\n\tskip_install_trust' "$stage/Caddyfile"
 grep -q local_certs "$stage/Caddyfile"
+script=$(basename "$(find "$release/web/assets" -name '*.js' -print -quit)")
+rm "$stage/web/assets/$script"
 bash "$stage/manage.sh" install --tls-port 18443 projects.example.test
 probe=(curl -ksS --noproxy '*' --max-time 5 --connect-to projects.example.test:443:127.0.0.1:18443 -o /dev/null -w '%{http_code}')
 [[ $("${probe[@]}" https://projects.example.test/pair) = 200 ]]
 [[ $("${probe[@]}" https://projects.example.test/machine/connect) = 403 ]]
+# A tab from before the upgrade still gets its script files.
+[[ $("${probe[@]}" "https://projects.example.test/assets/$script") = 200 ]]
 # Check that a Host release resolves and uses the public address. Never print the link.
 "${link[@]}" -f | grep -qF https://projects.example.test/machine/install

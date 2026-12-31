@@ -64,7 +64,8 @@ func (g *Service) check(ctx context.Context, id string) error {
 		return err
 	}
 	if err := g.db.Write(ctx, func(tx *store.Tx) error {
-		r, err := tx.Exec(`UPDATE github SET login=? WHERE id=? AND user_id=? AND access_token=? AND login!=?`, u.Login, id, u.ID, token, u.Login)
+		r, err := tx.Exec(`UPDATE github SET login=?, display_name=? WHERE id=? AND user_id=? AND access_token=?
+			AND (login!=? OR display_name!=?)`, u.Login, u.Name, id, u.ID, token, u.Login, u.Name)
 		if err != nil {
 			return err
 		}
@@ -178,17 +179,17 @@ func (g *Service) save(ctx context.Context, from grant, account string) (string,
 	err = g.db.Write(ctx, func(tx *store.Tx) error {
 		var err error
 		if account != "" {
-			err = tx.QueryRow(`UPDATE github SET login=?, access_token=?, refresh_token=?, expires_at=?, repo_access=1, refreshing=0
-				WHERE id=? AND user_id=? RETURNING id`, u.Login, from.AccessToken, from.RefreshToken, from.expiry(), account, u.ID).Scan(&id)
+			err = tx.QueryRow(`UPDATE github SET login=?, display_name=?, access_token=?, refresh_token=?, expires_at=?, repo_access=1, refreshing=0
+				WHERE id=? AND user_id=? RETURNING id`, u.Login, u.Name, from.AccessToken, from.RefreshToken, from.expiry(), account, u.ID).Scan(&id)
 			if errors.Is(err, sql.ErrNoRows) {
 				return errIdentity
 			}
 		} else {
-			err = tx.QueryRow(`INSERT INTO github (id, user_id, login, connected_at, access_token, refresh_token, expires_at, repo_access)
-				VALUES (?,?,?,?,?,?,?,1)
-				ON CONFLICT (user_id) DO UPDATE SET login=excluded.login, access_token=excluded.access_token,
-					refresh_token=excluded.refresh_token, expires_at=excluded.expires_at, repo_access=1, refreshing=0
-				RETURNING id`, newID(), u.ID, u.Login, time.Now().UnixMilli(), from.AccessToken, from.RefreshToken, from.expiry()).Scan(&id)
+			err = tx.QueryRow(`INSERT INTO github (id, user_id, login, display_name, connected_at, access_token, refresh_token, expires_at, repo_access)
+				VALUES (?,?,?,?,?,?,?,?,1)
+				ON CONFLICT (user_id) DO UPDATE SET login=excluded.login, display_name=excluded.display_name,
+					access_token=excluded.access_token, refresh_token=excluded.refresh_token, expires_at=excluded.expires_at, repo_access=1, refreshing=0
+				RETURNING id`, newID(), u.ID, u.Login, u.Name, time.Now().UnixMilli(), from.AccessToken, from.RefreshToken, from.expiry()).Scan(&id)
 		}
 		if err != nil {
 			return err

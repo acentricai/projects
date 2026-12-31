@@ -4,8 +4,10 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -158,6 +160,14 @@ func TestRecoveryCoreCrash(t *testing.T) {
 			if len(page.Messages) != want || page.Messages[0].ID != first.ID || tc.delivered && page.Messages[1].Content != "original reply" {
 				t.Fatal("wrong stored messages")
 			}
+			// Without a reply there is exactly one reminder, wherever Core stopped.
+			eventually(t, func() error {
+				_, reminders := l.turns(t, path)
+				if tc.delivered && len(reminders) == 0 || !tc.delivered && len(reminders) == 1 && slices.Contains(slices.Collect(maps.Values(reminders)), "committed") {
+					return nil
+				}
+				return fmt.Errorf("%d reminders: %v", len(reminders), reminders)
+			})
 		})
 	}
 }
@@ -205,7 +215,7 @@ func TestNativeLostAck(t *testing.T) {
 			t.Parallel()
 			l := newLab(t)
 			// NUL is legal on stdout but must not poison the input queue.
-			l.script(t, fmt.Sprintf(`[{"steps":[{"calls":[{"id":"work","name":"bash","arguments":{"command":"echo launch >> marker; until test -f release; do sleep .02; done; printf 'completed-\\000on-host\\n' ","cwd":%q,"wait":0,"timeout":25}}]}]}]`, l.dir), "-stop-at", tc.point)
+			l.script(t, fmt.Sprintf(`[{"when":"start","steps":[{"calls":[{"id":"work","name":"bash","arguments":{"command":"echo launch >> marker; until test -f release; do sleep .02; done; printf 'completed-\\000on-host\\n' ","cwd":%q,"wait":0,"timeout":25}}]}]}]`, l.dir), "-stop-at", tc.point)
 			m := l.attach(t, l.install(t))
 			path := l.create(t, m)
 			_ = l.request(t, "POST", path+"/messages", "initial", api.SendMessage{Content: "start"}, nil)

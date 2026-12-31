@@ -166,6 +166,10 @@ func sandboxHost(r record, endpoint, version string) hosts.Spec {
 }
 
 func setupFailure(m id.Machine, step string, err error) string {
+	return machineFailure(m, "Machine setup failed", step, err)
+}
+
+func machineFailure(m id.Machine, message, step string, err error) string {
 	attrs := []any{"machine", m, "step", step}
 	var f *hosts.Failure
 	if errors.As(err, &f) {
@@ -193,6 +197,6 @@ func setupFailure(m id.Machine, step string, err error) string {
 		}
 		attrs = append(attrs, "kind", kind)
 	}
-	slog.Warn("Machine setup failed", attrs...)
+	slog.Warn(message, attrs...)
 	return step
 }

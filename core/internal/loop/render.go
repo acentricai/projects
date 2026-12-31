@@ -4,6 +4,8 @@ import (
 	"html"
 	"regexp"
 	"strings"
+
+	"github.com/acentricai/projects/core/internal/team"
 )
 
 // Keep Markdown, code and links. Only Core can write a tag that has a meaning,
@@ -33,7 +35,13 @@ func render(in Input) string {
 		return "<system" + at + ">\n" + body + "\n</system>"
 	}
 	var b strings.Builder
-	b.WriteString("<message" + attr("from", in.From) + attr("name", in.Name) + attr("id", in.Ref) + at + ">\n")
+	note := ""
+	if in.From == string(team.Human) {
+		// Beside the message, because some models forget the instructions by then. It does
+		// not ask for a reply, or others would send empty ones.
+		note = "Only send_message reaches them, not your final response."
+	}
+	b.WriteString("<message" + attr("from", in.From) + attr("name", in.Name) + attr("id", in.Ref) + at + attr("note", note) + ">\n")
 	if r := in.Reply; r != nil {
 		b.WriteString("<reply_to" + attr("id", r.Ref) + attr("from", r.From) + ">\n" + escape(r.Excerpt) + "\n</reply_to>\n\n")
 	}

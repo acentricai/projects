@@ -53,6 +53,8 @@ type endpoint struct {
 	machine machines.MachineID
 	server  bool
 	peer    identity.Peer
+
+	protocol byte // Of the Host, if this is a client.
 }
 
 func (e *endpoint) authorize(ctx context.Context) error {
@@ -131,6 +133,7 @@ func (e *endpoint) handshake(ctx context.Context, raw net.Conn, cfg settings) (*
 		if _, err := io.ReadFull(conn, v[:]); err != nil {
 			return nil, err
 		}
+		e.protocol = v[0]
 		if v[0] < oldestHostProtocol {
 			return nil, &UnsupportedProtocol{Host: e.peer.MachineID(), Version: v[0]}
 		}
@@ -212,7 +215,9 @@ func refuse(conn *tls.Conn) {
 //   - Raise the number together with a request that Core must not send to an older Host,
 //     and let Core look at the number first.
 //   - A Host goes on serving the requests of the previous release of Core.
-const HostProtocol byte = 1
+//
+// Version 2 takes the input and size of a terminal on the stream of its attachment.
+const HostProtocol byte = 2
 
 // oldestHostProtocol goes up only when Core stops supporting older Hosts. Personal
 // Machines with one are offline then until their owner installs the Host again.

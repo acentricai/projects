@@ -150,6 +150,10 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 
 **Startup order:** take the process lock, apply schemas, restore leases for unfinished commands, mark running turns uncertain, install all handlers, then accept connections and start workers. An offline Machine delays only its own work.
 
+### When an agent forgets to reply
+
+Nobody sees the final response of a turn, but some models put their answer there. If a committed turn took in a direct message from the owner and the agent has not sent the owner anything since the model got it, Core gives the agent one more turn with a reminder. It is stored together with the commit, so there is at most one for each message, also after a crash. Core never sends the final response itself, because it is often only "Waiting for results".
+
 ### When a provider fails
 
 - **An account is refused while a turn runs:** Core still settles the turn, so the agent can go on with another account. Only if that fails is the turn offered as stuck.

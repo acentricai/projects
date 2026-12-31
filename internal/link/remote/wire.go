@@ -109,16 +109,11 @@ func writeFrame(w io.Writer, kind byte, data []byte) error {
 	if len(data) > frameLimit(kind) || len(data) == 0 && kind != endFrame {
 		return invalid("invalid or oversized frame")
 	}
-	var header [headerSize]byte
-	putHeader(header[:], kind, len(data))
-	if _, err := w.Write(header[:]); err != nil {
-		return err
-	}
-	if len(data) > 0 {
-		_, err := w.Write(data)
-		return err
-	}
-	return nil
+	// In one write. A proxy may hold a second small one back until the first arrived.
+	frame := make([]byte, headerSize, headerSize+len(data))
+	putHeader(frame, kind, len(data))
+	_, err := w.Write(append(frame, data...))
+	return err
 }
 
 // A stream owns its scratch space. Small frame data is valid until the

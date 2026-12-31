@@ -137,6 +137,80 @@ test("keeps a draft for each conversation, and creates a member with the first m
   assert.equal(await field(p).inputValue(), "");
 });
 
+test("keeps the text and the model over a reload, and sends a message once whose answer was lost", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await field(p).fill("Only once");
+  await p.reload();
+  await model(p, "Claude Opus 5.6").waitFor();
+  assert.equal(await field(p).inputValue(), "Only once");
+
+  // The reload comes while the message is on its way.
+  await new Promise<void>((arrived) => {
+    void intercept(p, "POST", "**/messages", async (route) => {
+      await route.fetch();
+      arrived();
+    }).then(() => field(p).press("Enter"));
+  });
+  await p.reload();
+  await said(p, "You").getByText("Only once").waitFor();
+  assert.equal(await field(p).inputValue(), "Only once");
+  await field(p).press("Enter");
+  await p.waitForFunction(() => document.querySelector("textarea")!.value === "");
+  assert.equal(chat.sent.length, 2);
+  assert.deepEqual(chat.sent[0], chat.sent[1]);
+  assert.equal(await said(p, "You").count(), 1);
+  await p.reload();
+  await said(p, "You").getByText("Only once").waitFor();
+  assert.equal(await field(p).inputValue(), "");
+
+  // The same for a new member, with a file. The tab only has its upload after the reload.
+  await button(p, "New member").click();
+  await heading(p, "New member in Default");
+  await model(p, "Claude Opus 5.6").waitFor();
+  await field(p).fill("Hired once");
+  await p.getByLabel("Attach files").setInputFiles([notes]);
+  await button(p, "Remove notes.txt").waitFor();
+  await new Promise<void>((arrived) => {
+    void intercept(p, "POST", "**/members", async (route) => {
+      await route.fetch();
+      arrived();
+    }).then(() => field(p).press("Enter"));
+  });
+  await p.reload();
+  await heading(p, "New member in Default");
+  await model(p, "Claude Opus 5.6").waitFor();
+  assert.equal(await field(p).inputValue(), "Hired once");
+  await field(p).press("Enter");
+  await p.waitForURL(/\/members\/mb-/);
+  await p.getByRole("link", { name: "notes.txt" }).waitFor();
+  assert.equal(chat.sent.length, 4);
+  assert.deepEqual(chat.sent[2], chat.sent[3]);
+  assert.equal(chat.uploads, 1);
+  assert.equal(chat.members.get("pr-one")!.length, 2);
+
+  // And for a message to that member.
+  await field(p).fill("Read it once");
+  await p.getByLabel("Attach files").setInputFiles([notes]);
+  await button(p, "Remove notes.txt").waitFor();
+  await new Promise<void>((arrived) => {
+    void intercept(p, "POST", "**/messages", async (route) => {
+      await route.fetch();
+      arrived();
+    }).then(() => field(p).press("Enter"));
+  });
+  await p.reload();
+  await said(p, "You").getByText("Read it once").waitFor();
+  await field(p).press("Enter");
+  await p.waitForFunction(() => document.querySelector("textarea")!.value === "");
+  assert.equal(chat.sent.length, 6);
+  assert.deepEqual(chat.sent[4], chat.sent[5]);
+  assert.equal(chat.uploads, 2);
+  assert.equal(await said(p, "You").count(), 2);
+});
+
 test("forgets the drafts of a project that is deleted, also from elsewhere", async () => {
   const { fake } = await two();
   const p = await paired(fake);
@@ -355,6 +429,31 @@ test("does not repeat a read mark whose answer was lost", async () => {
   assert.equal((await again.json()).member.unread, 0);
   await p.waitForTimeout(500);
   assert.equal(chat.reads.length, 1);
+});
+
+test("sends with the chosen model before the list of models is there", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await p.getByText("Start your work in Default").waitFor();
+  for (const address of ["**/accounts", "**/accounts/*/models"]) {
+    const held: (() => void)[] = [];
+    await p.route(address, async (route) => {
+      await new Promise<void>((go) => held.push(go));
+      await route.fallback();
+    });
+    await p.reload();
+    await p.getByRole("button", { name: "Model, Loading models…", exact: true }).waitFor();
+    const before = chat.sent.length;
+    await field(p).fill("With " + address);
+    await field(p).press("Enter");
+    await said(p, "You").getByText("With " + address, { exact: true }).waitFor();
+    assert.equal(chat.sent.length, before + 1);
+    assert.equal(await p.getByRole("dialog", { name: "Choose model" }).count(), 0);
+    await p.getByRole("button", { name: "Model, Loading models…", exact: true }).waitFor();
+    for (const go of held) go();
+    await model(p, "GPT-6.3 Astra, High").waitFor();
+    await p.unroute(address);
+  }
 });
 
 test("offers the level that is still allowed, on the same model", async () => {

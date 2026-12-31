@@ -109,6 +109,7 @@ func (s *Service) restart(r record) {
 					s.mu.Lock()
 					defer s.mu.Unlock()
 					delete(s.powerProblems, r.ID)
+					delete(s.wakes, r.ID)
 					if s.leases[r.ID] > 0 && s.cycles[r.ID] == nil {
 						s.beginCycle(r.ID, r.token, r.Environment)
 					}
@@ -187,6 +188,7 @@ func (s *Service) restartStep(ctx context.Context, r record) (next, stop, issue 
 			issue = r.restartIssue
 		}
 		if st.State == "awake" {
+			s.refreshRoute(ctx, r.ID, r.Environment, r.token)
 			return "", "", issue
 		}
 		if st.State == "asleep" && time.Now().UnixMilli() >= r.resumeAfter {

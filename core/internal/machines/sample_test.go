@@ -60,9 +60,17 @@ func TestSampledAvailability(t *testing.T) {
 	delete(s.leases, "boat")
 	s.hosts = sleepingRegistry{registry{host}}
 	sample()
-	if v := read("boat"); v.Idle || v.State != "not_answering" || v.Since.IsZero() {
-		t.Fatal("lost Host timeout", v)
+	if v := read("boat"); !v.Idle || v.State != "offline" || v.Reason != "" {
+		t.Fatal("sleep incorrectly reported as a fault", v)
 	}
+	if v := read("personal"); v.State != "not_answering" {
+		t.Fatal("personal timeout hidden", v)
+	}
+	s.leases["boat"] = 1
+	if v := read("boat"); v.Idle || v.State != "not_answering" {
+		t.Fatal("active timeout hidden", v)
+	}
+	delete(s.leases, "boat")
 	host.SetOnline(true)
 	if v := read("boat"); v.State != "ready" || !v.Since.IsZero() {
 		t.Fatal("stale outage timestamp after reconnect", v)

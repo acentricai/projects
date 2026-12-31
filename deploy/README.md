@@ -111,6 +111,10 @@ and systemd units back and checks them again. `/opt/projects/accepted` tracks
 the last successful release. After a hard interruption run the installer
 again: it recovers an unfinished switch before trying the new release.
 
+Gateway also serves the script files of earlier releases in
+`/opt/projects/releases`, because tabs that were open during an upgrade still
+ask for them. Once a release is deleted, such a tab offers a reload instead.
+
 Rollback **does not rewind state**: that could repeat a command or a paid
 operation. Keep schema changes compatible with the previous release. Never
 edit a schema file already applied to a server you want to keep.
@@ -139,3 +143,10 @@ For disaster recovery only, on an isolated fresh server:
 On a **disposable, clean** Ubuntu server, `sudo bash deploy/test.sh dist/projects.run`
 installs the real programs, exercises contention and recovery and leaves them
 running. The release workflow does this before publishing the artifact.
+
+With built-in HTTPS, opening a preview for the first time can take up to
+three minutes. Gateway waits for a verified TLS handshake on Caddy's local
+port before the browser visits the new address. Listing ports never requests
+certificates. For a timeout, check the `projects-caddy` journal for ACME
+errors such as rate limits: the TLS handshake does not report those details.
+`--no-tls` skips this check, including behind an external HTTPS proxy.

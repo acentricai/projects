@@ -355,7 +355,7 @@ func (s *Service) cleanup(r record) {
 		if _, err := tx.Exec(`DELETE FROM machines WHERE id=? AND generation=? AND state='removing'`, r.ID, r.generation); err != nil {
 			return err
 		}
-		tx.AfterCommit(func() { s.mu.Lock(); delete(s.powerProblems, r.ID); s.mu.Unlock() })
+		tx.AfterCommit(func() { s.mu.Lock(); delete(s.powerProblems, r.ID); delete(s.wakes, r.ID); s.mu.Unlock() })
 		return s.log.Touch(tx, events.Machine, string(r.ID))
 	})
 }

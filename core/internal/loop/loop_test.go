@@ -24,6 +24,8 @@ import (
 // The provider survives a crash, as the files of a real one do. Everything in process
 // belongs to the running Core.
 type world struct {
+	sentAt atomic.Int64 // When an agent last sent the person a message.
+
 	t      *testing.T
 	dir    string
 	model  *scripted.Provider
@@ -144,6 +146,7 @@ func (w *world) open() {
 	p := &process{db: db, probes: w.probes, team: team.New(log), accounts: accounts.New(db, log, w.runtimes)}
 	p.loop, err = New(w.t.Context(), db, log, p)
 	check(w.t, err)
+	p.loop.ToldHuman = func(*store.Tx, team.Subject) (time.Time, error) { return time.UnixMilli(w.sentAt.Load()), nil }
 	a, err := p.accounts.Register(w.t.Context(), "scripted", "Test", w.first)
 	check(w.t, err)
 	b, err := p.accounts.Register(w.t.Context(), "scripted", "Second", w.home)

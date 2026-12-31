@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/internal/link"
 )
 
 // A user can opt out of individual scopes during authorization. Keep
@@ -37,7 +39,7 @@ func (g *Service) CommandEnvironment(assigned func(*store.Tx, id.Machine) (bool,
 		if err := g.db.Read(ctx, check); err != nil || !ok {
 			return nil, err
 		}
-		env, err := g.Environment(ctx)
+		env, err := g.environment(ctx, true)
 		if err != nil || env == nil {
 			return nil, err
 		}
@@ -50,13 +52,19 @@ func (g *Service) CommandEnvironment(assigned func(*store.Tx, id.Machine) (bool,
 	}
 }
 
-// Environment resolves the first authorized account for a command or a
-// template build. Refresh credentials never leave Core. Git uses the same
+// Environment resolves the first authorized account for a template build.
+// Refresh credentials never leave Core. Git uses the same
 // token as gh, only for HTTPS requests to github.com.
 func (g *Service) Environment(ctx context.Context) (map[string]string, error) {
-	var account string
+	return g.environment(ctx, false)
+}
+
+func (g *Service) environment(ctx context.Context, forHost bool) (map[string]string, error) {
+	var account, login, name string
+	var userID int64
 	err := g.db.Read(ctx, func(tx *store.Tx) error {
-		return tx.QueryRow(`SELECT id FROM github WHERE repo_access=1 AND access_token!='' ORDER BY connected_at,rowid LIMIT 1`).Scan(&account)
+		return tx.QueryRow(`SELECT id, user_id, login, display_name FROM github
+			WHERE repo_access=1 AND access_token!='' ORDER BY connected_at,rowid LIMIT 1`).Scan(&account, &userID, &login, &name)
 	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -68,7 +76,7 @@ func (g *Service) Environment(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]string{
+	env := map[string]string{
 		"GH_TOKEN":           token,
 		"GITHUB_TOKEN":       token,
 		"GIT_CONFIG_COUNT":   "2",
@@ -76,5 +84,21 @@ func (g *Service) Environment(ctx context.Context) (map[string]string, error) {
 		"GIT_CONFIG_VALUE_0": "",
 		"GIT_CONFIG_KEY_1":   "credential.https://github.com.helper",
 		"GIT_CONFIG_VALUE_1": "!gh auth git-credential",
-	}, nil
+	}
+	if forHost {
+		// Git identities fit on one line. Never use the account's email.
+		name = strings.Map(func(r rune) rune {
+			if r < ' ' {
+				return ' '
+			}
+			return r
+		}, name)
+		// Git rejects names made up entirely of these characters.
+		if strings.Trim(strings.TrimSpace(name), ` ,:;<>"'\`) == "" {
+			name = login
+		}
+		env[link.GitNameEnv] = name
+		env[link.GitEmailEnv] = fmt.Sprintf("%d+%s@users.noreply.github.com", userID, login)
+	}
+	return env, nil
 }
