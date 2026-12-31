@@ -20,12 +20,17 @@ import (
 )
 
 type registry struct {
-	host    *linktest.Machine
-	checked chan struct{}
+	host      *linktest.Machine
+	checked   chan struct{}
+	reconnect chan struct{}
 }
 
 func (r registry) Machine(id.Host) (link.Machine, error) { return r.host, nil }
 func (r registry) Ready(id.Host) (int64, bool)           { return 1, r.host.Info().Online }
+func (r registry) Refresh(id.Host) error {
+	r.reconnect <- struct{}{}
+	return nil
+}
 func (r registry) Status(id.Host) (hosts.Status, error) {
 	if r.host.Info().Online {
 		return hosts.Status{Ready: true, Online: true}, nil
@@ -56,7 +61,7 @@ func testJoinWake(t *testing.T, powerErr error) {
 		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
 		return err
 	}))
-	r := registry{&linktest.Machine{}, make(chan struct{}, 8)}
+	r := registry{&linktest.Machine{}, make(chan struct{}, 8), make(chan struct{}, 8)}
 	r.host.SetOnline(false)
 	ms := machines.New(db, events.New(), r)
 	calls, finish := make(chan bool, 2), make(chan error, 1)
@@ -127,11 +132,20 @@ func testJoinWake(t *testing.T, powerErr error) {
 		t.Fatalf("waiting %d, started %d", st.Active, r.host.Starts())
 	}
 	want := 0
+	finish <- powerErr
 	if powerErr == nil {
+		// Boat is awake before the Host is listening. The four remaining
+		// requests should make a single reconnect attempt and share its wait.
+		select {
+		case <-r.reconnect:
+		case err := <-results:
+			t.Fatal("completed without Host", err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
 		r.host.SetOnline(true)
 		want = 2
 	}
-	finish <- powerErr
 	for range 4 {
 		err := <-results
 		if powerErr == nil {
@@ -140,7 +154,7 @@ func testJoinWake(t *testing.T, powerErr error) {
 			t.Fatal("wrong wake failure", err)
 		}
 	}
-	if r.host.Starts() != want || len(calls) != 0 {
+	if r.host.Starts() != want || len(calls) != 0 || len(r.reconnect) != 0 {
 		t.Fatalf("expected one wake and %d Bash launches", want)
 	}
 }
