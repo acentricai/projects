@@ -6,6 +6,7 @@ state=/var/lib
 backups=/var/backups/projects
 unitdir=/etc/systemd/system
 port=443
+token=/etc/projects-dns-token
 ctl=(systemctl)
 if (( EUID != 0 )); then
     export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/run/user/$EUID}
@@ -14,6 +15,7 @@ if (( EUID != 0 )); then
     backups=$root/backups
     unitdir=$(systemd-path user-configuration)/systemd/user
     port=8443
+    token=$HOME/.config/projects-dns-token
     ctl+=(--user)
 fi
 units=(projects-core.service projects-gateway.service)
@@ -170,7 +172,21 @@ done < "$stage/providers.sha256"
 if grep -q '^PROJECTS_ORIGIN=https:' "$stage/site.env"; then
     release+=.$(sha256sum "$stage/site.env" | cut -c1-12)
 fi
+# Choose the policy at install time, even on reinstalling the same commit.
+# Only systemd and Caddy read the token; no contents go into the release.
+if grep -q '^PROJECTS_PORT=.' "$stage/site.env" && [[ -e $token || -L $token ]]; then
+    [[ -f $token && ! -L $token && $(stat -c '%u:%a' "$token") = "$EUID:600" ]] ||
+        fail 'The DNS token must be a regular file owned by the installer user, mode 0600'
+    release+=.wildcard
+    mv "$stage/wildcard.caddy" "$stage/preview.caddy"
+    credential=/etc/projects-dns-token
+    if (( EUID != 0 )); then credential=%h/.config/projects-dns-token; fi
+    sed -i "/^\[Service\]/a LoadCredential=dns-token:$credential" "$stage/projects-caddy.service"
+fi
 if (( EUID != 0 )); then
+    # Hide the user's token and Caddy's private copy in these mount namespaces.
+    sed -i '/^\[Service\]/a InaccessiblePaths=-%h/.config/projects-dns-token -%t/credentials/projects-caddy.service' \
+        "$stage"/projects-{gateway,core}.service
     # Keep one unit definition per service. The user manager has no accounts,
     # low ports or multi-user.target; %h, %S and %t resolve in its own scope.
     sed -i -e '/^User=/d; /^SupplementaryGroups=/d; /^AmbientCapabilities=/d' \
