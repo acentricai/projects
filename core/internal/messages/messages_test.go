@@ -391,6 +391,7 @@ func TestUnreadsBatch(t *testing.T) {
 func TestReminder(t *testing.T) {
 	o := newOffice(t)
 	o.loop.ToldHuman = ToldHuman
+	o.loop.Background = func(*store.Tx, id.Agent) (time.Time, error) { return time.Time{}, nil }
 	o.run()
 	question := o.must(o.person, string(o.member.Member), "How far is it?")
 	x := receive(t, o.turns)

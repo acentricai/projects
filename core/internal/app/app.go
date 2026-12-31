@@ -107,7 +107,7 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
-	engine.ToldHuman = messages.ToldHuman
+	engine.ToldHuman, engine.Background = messages.ToldHuman, commands.Background
 	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Loop: engine, Messages: mail,
 		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
 	members := workflows.Members{Mail: post, Machines: ms}

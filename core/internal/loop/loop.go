@@ -71,6 +71,9 @@ type Service struct {
 	// ToldHuman says when an agent last sent the person a message, or zero. Without it,
 	// no agent is reminded of a reply. Set before Run.
 	ToldHuman func(*store.Tx, team.Subject) (time.Time, error)
+	// Background says when the latest background command began whose result the agent
+	// still gets, or zero. Set it together with ToldHuman.
+	Background func(*store.Tx, id.Agent) (time.Time, error)
 
 	db       *store.DB
 	log      *events.Log

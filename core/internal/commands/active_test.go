@@ -34,6 +34,13 @@ func TestActive(t *testing.T) {
 			if err != nil {
 				return err
 			}
+			since, err := Background(tx, "a")
+			if err != nil {
+				return err
+			}
+			if since.IsZero() == bg || bg && !since.Equal(live.SubmittedAt) {
+				t.Fatal(bg, since)
+			}
 			if len(jobs) != 1 || jobs[0].Key != "live" || jobs[0].Agent != "a" || jobs[0].Background != bg || !jobs[0].StartedAt.Equal(live.SubmittedAt) {
 				t.Fatal(jobs)
 			}
