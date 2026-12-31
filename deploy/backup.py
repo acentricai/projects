@@ -145,7 +145,7 @@ os.umask(0o077)
 backups.mkdir(parents=True, exist_ok=True)
 backups.chmod(0o700)
 if mode == 'prune':
-    releases = newest(release.parent, r'[a-f0-9]{40}(\.[a-f0-9]{12})?')
+    releases = newest(release.parent, r'[a-f0-9]{40}(\.[a-f0-9]{12}(\.wildcard)?)?')
     # Prefer the last working releases over failed candidates.
     releases.sort(key=lambda p: (p / '.accepted').is_file(), reverse=True)
     for old in [p for p in releases if p != release and (p / 'commit').is_file()][4:]:

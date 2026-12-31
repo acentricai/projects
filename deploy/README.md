@@ -2,7 +2,7 @@
 
 Target: a dedicated Ubuntu 24.04 x86-64 server with systemd. The server needs
 no repository access, build tools or provider credentials to start. The
-installer adds curl with apt if missing.
+installer adds curl and Python 3 (including SQLite) with apt if missing.
 
 1. On GitHub, run the **release** workflow on `main` and download its artifact.
    Tags starting with `v` run it too. Or run `./deploy/build.sh` in a clean
@@ -45,7 +45,8 @@ A loopback-only installation intentionally cannot issue them.
 
 ## Without root (development only)
 
-Use a regular login with curl and a working `systemctl --user`, including
+Use a regular login with curl, Python 3.11+ with SQLite and a working
+`systemctl --user`, including
 namespace support. Enable lingering to run while logged out. **All services
 share your account. This is not the security boundary of a system install.**
 
@@ -84,32 +85,68 @@ and systemd units back and checks them again. `/opt/projects/accepted` tracks
 the last successful release. After a hard interruption run the installer
 again: it recovers an unfinished switch before trying the new release.
 
-Gateway also serves the script files of earlier releases in
-`/opt/projects/releases`, because tabs that were open during an upgrade still
-ask for them. Once a release is deleted, such a tab offers a reload instead.
+The installer keeps the active release and up to four others in
+`/opt/projects/releases`, preferring previously accepted versions. Gateway
+serves their scripts to tabs that were open during an upgrade. Once a
+release is deleted, such a tab offers a reload instead.
 
 Rollback **does not rewind state**: that could repeat a command or a paid
 operation. Keep schema changes compatible with the previous release. Never
 edit a schema file already applied to a server you want to keep.
 
+### Daily and manual backups
+
+The installer enables `projects-backup.timer` for **03:30 server time** each
+day. A missed run catches up at boot. Backups stay on this server in
+`/var/backups/projects` (`~/.local/share/projects/backups` with `--user`).
+Treat the directory like credentials. Arrange a secure off-machine copy
+separately: these archives cannot survive loss of the disk.
+
 ```sh
-sudo bash /opt/projects/current/manage.sh backup
+systemctl list-timers projects-backup.timer
+sudo systemctl start projects-backup.service  # run the daily job now
+sudo journalctl -u projects-backup.service   # result and reasons for skips
+sudo bash /opt/projects/current/manage.sh backup  # stop both services briefly
 ```
 
-This also stops both services while copying. Keep the root-only archives in
-`/var/backups/projects` as private as credentials. Copy them off the machine
-securely. Monitor space: backups and `/opt/projects/releases` are not pruned.
+For a user installation omit `sudo`, use `systemctl --user` and
+`journalctl --user`, and replace `/opt/projects` with `~/.local/share/projects`.
 
-For disaster recovery only, on an isolated fresh server:
+- **Daily (`daily-*.tar.gz`):** keep seven changed snapshots. Core and Gateway
+  keep running. Each database is copied with SQLite's online backup API and
+  checked separately. No new archive is written if both database images and
+  the paths and change times of the other files match the last daily backup.
+  The archive contains both state directories and the release's `commit` file.
+- **Manual and pre-upgrade:** keep the five most recent cold backups together.
+  Unlike daily snapshots, they include the release and copy all state with
+  both services stopped. Use this when you need one consistent point in time.
 
-1. Install the matching `projects.run` to create the service users.
-2. Stop `projects-gateway` and `projects-core` and move their newly created
-   `/var/lib/projects-{core,gateway}` directories aside.
-3. Restore from a trusted archive with
+**A daily backup is not an atomic snapshot of the whole installation.**
+The two databases, Core's private key, attachments and provider profiles are
+copied at different times. An upload or deletion may not match the database;
+a profile file may change during copying and a provider may require a new
+sign-in. No backup includes the contents of remote Machines.
+
+Leave space for temporary SQLite copies and an additional archive. The job
+reserves 1 GiB of free space, checks again while writing, and reports a failure
+rather than publishing a partial copy or deleting a good backup to make room.
+An upgrade that cannot make its cold backup also fails. Installs and backups
+share a lock: a concurrent request fails rather than waiting.
+
+### Restore on an isolated fresh server
+
+1. Install the matching `projects.run` with its provider archives to create
+   the service users. Use the same public origin as the original server.
+2. Stop `projects-backup.timer`, `projects-gateway` and `projects-core`.
+   Move the newly created `/var/lib/projects-{core,gateway}` directories
+   aside. **Never unpack over an existing database or journal.**
+3. Restore from a trusted archive:
    `sudo tar -C / -xzf BACKUP.tar.gz var/lib/projects-core var/lib/projects-gateway`.
-4. Check owner names and permissions, then start the services. Reconcile any
-   external effects since the backup before reconnecting. Never run two copies
-   of the same state.
+   For `--user`, restore to the same home path as the original installation;
+   use the paths under `systemd-path user-state-private` without a leading `/`.
+4. Check owner names and permissions, then start the services and timer.
+   Reconcile external effects since the backup before reconnecting. Never
+   connect two copies of the same state.
 
 ## Testing
 
