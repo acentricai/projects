@@ -172,6 +172,9 @@ func (s *Session) MachineID() machines.MachineID { return s.end.machine }
 // IsServer reports whether this endpoint authenticated the peer as a client.
 func (s *Session) IsServer() bool { return s.end.server }
 
+// HostProtocol is what the Host of a client session speaks. See the constant.
+func (s *Session) HostProtocol() byte { return s.end.protocol }
+
 // LocalPeerID identifies the installation whose trust policy governs the session.
 func (s *Session) LocalPeerID() identity.PeerID { return s.end.local.Peer().ID }
 

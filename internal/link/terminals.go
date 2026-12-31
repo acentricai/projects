@@ -77,7 +77,9 @@ type TerminalInfo struct {
 }
 
 // Terminal is a live attachment. Read and Write carry raw terminal bytes.
-// Close detaches and unblocks pending I/O, leaving the session running.
+// Close detaches and unblocks pending I/O, leaving the session running. Write and
+// Resize keep their order. They may return before the machine has it, and then Read
+// and Wait say if it was lost.
 type Terminal interface {
 	io.ReadWriteCloser
 	Info() TerminalInfo
