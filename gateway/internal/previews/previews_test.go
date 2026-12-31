@@ -107,7 +107,7 @@ func newFixture(t *testing.T, address string, app http.HandlerFunc) *fixture {
 	u, err := url.Parse(address)
 	check(t, err)
 	f := &fixture{t: t, core: &fakeCore{machines: map[string]string{"pr-a": "m-1", "pr-b": "m-2"}, app: app, left: 5 * time.Second}}
-	f.Previews = New(st.DB, d, f.core, u)
+	f.Previews = New(st.DB, d, f.core, u, 0)
 	f.device = f.pair()
 	return f
 }
@@ -153,7 +153,7 @@ func (f *fixture) do(want int, method, target string, header ...string) *http.Re
 // open returns the origin of a preview and the cookie header that lets in.
 func (f *fixture) open(project string, port uint16) (at, cookie string) {
 	f.t.Helper()
-	ticket, err := f.Open(f.t.Context(), f.device.ID, project, port)
+	ticket, err := f.Open(f.t.Context(), f.device.ID, project, port, "")
 	check(f.t, err)
 	res := f.do(204, "POST", ticket.Origin+Exchange, "Origin", f.origin.String(), "body", ticket.Ticket)
 	c := res.Cookies()[0]
@@ -162,10 +162,10 @@ func (f *fixture) open(project string, port uint16) (at, cookie string) {
 
 func TestAccess(t *testing.T) {
 	f := newFixture(t, origin, func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "hello from ", r.RequestURI) })
-	if _, err := f.Open(t.Context(), f.device.ID, "pr-a", 1); err == nil {
+	if _, err := f.Open(t.Context(), f.device.ID, "pr-a", 1, ""); err == nil {
 		t.Fatal("nothing listens there")
 	}
-	ticket, err := f.Open(t.Context(), f.device.ID, "pr-a", 3000)
+	ticket, err := f.Open(t.Context(), f.device.ID, "pr-a", 3000, "")
 	check(t, err)
 	at, exchange := ticket.Origin, ticket.Origin+Exchange
 	if !strings.HasSuffix(at, ".preview.projects.example.test") || !strings.HasPrefix(at, "https://p-") {
@@ -389,7 +389,7 @@ func TestExpiry(t *testing.T) {
 			<-r.Context().Done()
 			close(ended)
 		})
-		late, err := f.Open(t.Context(), f.device.ID, "pr-a", 3000)
+		late, err := f.Open(t.Context(), f.device.ID, "pr-a", 3000, "")
 		check(t, err)
 		time.Sleep(ticketLife)
 		f.do(403, "POST", late.Origin+Exchange, "Origin", origin, "body", late.Ticket)
@@ -527,7 +527,7 @@ func TestProblems(t *testing.T) {
 	// Time that Core used up is not there for the ticket.
 	var refusal *Refusal
 	f.core.left = 0
-	if ticket, err := f.Open(t.Context(), f.device.ID, "pr-b", 3000); !errors.As(err, &refusal) || refusal.Code != api.CodeTimeout || ticket.Ticket != "" {
+	if ticket, err := f.Open(t.Context(), f.device.ID, "pr-b", 3000, ""); !errors.As(err, &refusal) || refusal.Code != api.CodeTimeout || ticket.Ticket != "" {
 		t.Error(ticket, err)
 	}
 	if ok, err := f.Allowed(t.Context(), label("pr-b", "m-2", 3000)+".preview.projects.example.test"); ok || err != nil {
@@ -536,7 +536,7 @@ func TestProblems(t *testing.T) {
 
 	for _, address := range []string{"http://127.0.0.1:8788", "http://localhost:8788", "https://192.0.2.1"} {
 		local := newFixture(t, address, nil)
-		if _, err := local.Open(t.Context(), local.device.ID, "pr-a", 3000); !errors.As(err, &refusal) || refusal.Code != api.CodeUnavailable {
+		if _, err := local.Open(t.Context(), local.device.ID, "pr-a", 3000, ""); !errors.As(err, &refusal) || refusal.Code != api.CodeUnavailable {
 			t.Error(address, err)
 		}
 	}

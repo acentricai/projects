@@ -136,7 +136,7 @@ test("phone: refuses unsafe input and loads the requested path only after a succ
   await page.getByText("Enter a localhost port or HTTPS address.").first().waitFor();
   await button(page, "Dismiss").click();
   await intercept(page, "POST", "**" + manager + "/previews", (route) => route.fulfill({
-    status: 503, json: { code: "unavailable" },
+    status: 503, json: { code: "unavailable", message: "previews are unavailable without HTTPS" },
   }));
   const path = "//other.example/path%2Fname?x=3#part";
   await visit(page, "8080" + path);
@@ -162,4 +162,21 @@ test("phone: refuses unsafe input and loads the requested path only after a succ
   assert.deepEqual(tickets, ["ticket-1", "ticket-2", "ticket-3", "ticket-4"]);
   assert.deepEqual(ports, Array(6).fill({ port: 8080 }));
   await shot(page, "pane-preview-phone");
+});
+
+test("waits on the main origin for a first certificate, then opens the preview once", async () => {
+  const { page, ports, tickets, pages } = await open();
+  await page.clock.install();
+  await intercept(page, "POST", "**" + manager + "/previews", (route) => route.fulfill({
+    status: 202, json: { preparing: "first" },
+  }));
+  await button(page, "localhost:5173 vite").click();
+  await page.getByText("Preparing a secure address…").waitFor();
+  assert.deepEqual(tickets, []);
+  assert.deepEqual(pages, []);
+  await page.clock.fastForward(92_000);
+  await page.locator("iframe:visible").contentFrame().getByText("Socket ready").waitFor();
+  assert.deepEqual(ports, [{ port: 5173 }, { port: 5173, preparing: "first" }]);
+  assert.deepEqual(tickets, ["ticket-1"]);
+  assert.deepEqual(pages, [origin + "/"]);
 });

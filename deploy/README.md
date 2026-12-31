@@ -112,3 +112,10 @@ For disaster recovery only, on an isolated fresh server:
 On a **disposable, clean** Ubuntu server, `sudo bash deploy/test.sh dist/projects.run`
 installs the real programs, exercises contention and recovery and leaves them
 running. The release workflow does this before publishing the artifact.
+
+With built-in HTTPS, opening a preview for the first time can take up to
+three minutes. Gateway waits for a verified TLS handshake on Caddy's local
+port before the browser visits the new address. Listing ports never requests
+certificates. For a timeout, check the `projects-caddy` journal for ACME
+errors such as rate limits: the TLS handshake does not report those details.
+`--no-tls` skips this check, including behind an external HTTPS proxy.
