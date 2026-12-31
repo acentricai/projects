@@ -274,6 +274,33 @@ func TestLimitWithoutTime(t *testing.T) {
 	w.settled(a)
 }
 
+// Claude can refuse a turn without saying when to come back. Its usage says it, and
+// then the agent goes on by itself after that time.
+func TestLimitTimeFromUsage(t *testing.T) {
+	for name, limit := range map[string]*provider.LimitError{
+		"window named":  {Kind: provider.UsageLimit, WindowID: "five_hour"},
+		"nothing named": {Kind: provider.RateLimit},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			a := w.member()
+			w.fail(limit)
+			w.start()
+			w.send(a, "one", team.Direct)
+			w.stopped(a, LimitReached)
+			w.expire(a, time.Now())
+			reset := soon(time.Hour)
+			receive(t, w.probes).limits <- limits(w.account, accounts.LimitWindow{ID: "seven_day"}, accounts.LimitWindow{ID: "five_hour", Exhausted: true, ResetsAt: reset})
+			w.wait(a, "waiting for the time", func(st Status) bool { return st.Until.Equal(reset) })
+			quiet(t, "started before the limit renews", w.turns)
+			w.expire(a, time.Now())
+			receive(t, w.probes).limits <- limits(w.account, accounts.LimitWindow{ID: "seven_day"}, accounts.LimitWindow{ID: "five_hour"})
+			receive(t, w.turns).Finish("done")
+			w.settled(a)
+		})
+	}
+}
+
 func TestAfterLimit(t *testing.T) {
 	yes, no := new(true), new(false)
 	now := time.Now()
