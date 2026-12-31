@@ -43,6 +43,30 @@ routes, preserving the public Host header. Keep 8787 and 8788 private.
 Core generates personal Machine links only with a configured HTTPS origin.
 A loopback-only installation intentionally cannot issue them.
 
+## Connect a Mac
+
+In **Account Settings → Personal machines → Connect machine**, copy the
+one-time command. Run it in Terminal as the logged-in user, **without sudo**.
+Only do this for a Core you trust: it gets shell and file access as that user.
+The installer downloads Host into `~/.projects-host` and starts a LaunchAgent.
+Look for `Machine connected.` and an online Machine. To update, run a fresh
+command. The Host runs while you are logged in, not as a system service.
+
+macOS may notify you of a new background item. The Host isn't signed with a
+Developer ID or notarized. The Terminal installer uses `curl`; a quarantined
+download or a managed Mac can behave differently. Don't disable Gatekeeper.
+
+To uninstall, finish running commands and **Disconnect** the unused Machine
+in Account Settings. That revokes access but leaves local files and the service.
+Stop it in Terminal:
+
+```sh
+launchctl bootout "gui/$(id -u)/projects-host-projects"
+```
+
+Then remove `~/Library/LaunchAgents/projects-host-projects.plist` and
+`~/.projects-host` (including its identity and command logs).
+
 ## Without root (development only)
 
 Use a regular login with curl and a working `systemctl --user`, including
@@ -139,6 +163,11 @@ For disaster recovery only, on an isolated fresh server:
    of the same state.
 
 ## Testing
+
+The release workflow also tests a real LaunchAgent on an Apple Silicon runner.
+Select **Test the macOS Host without building the Linux release** when running
+it manually to test just the Mac. It uses a temporary home and a local Core
+with a scripted provider; no account or external server is required.
 
 On a **disposable, clean** Ubuntu server, `sudo bash deploy/test.sh dist/projects.run`
 installs the real programs, exercises contention and recovery and leaves them
