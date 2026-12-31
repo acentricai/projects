@@ -46,7 +46,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	}
 	if r.token == "" {
 		if err := s.waitForHost(ctx, r.Host); err != nil {
-			return setupFailure(r.ID, "connect", err)
+			return setupFailure(r.ID, "probe", err)
 		}
 		if err := installer.Probe(ctx, r.Host); err != nil {
 			return setupFailure(r.ID, "probe", err)

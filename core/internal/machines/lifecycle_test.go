@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -263,5 +264,39 @@ func TestSetupObservationErrorIsNotAFailure(t *testing.T) {
 	check(t, err)
 	if st.Setup.Attempt != 1 || st.Setup.Command != "cmd-claimed" || st.Setup.State != "succeeded" {
 		t.Fatal(st.Setup)
+	}
+}
+
+type newRelease struct{ *sandbox }
+
+func (b newRelease) Release(v string) (string, error) {
+	if v == "v0.9.0" {
+		return "", os.ErrNotExist
+	}
+	return b.sandbox.Release(v)
+}
+func TestRetryInstallationAfterUpgrade(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	db := storetest.Open(t, events.Schema, hosts.Schema, Schema)
+	b := &sandbox{t: t}
+	s := New(db, events.New(), registry{&linktest.Machine{}})
+	s.boat = b
+	h := b.handlers()
+	h.Installer = newRelease{b}
+	check(t, s.Start(ctx, h))
+	defer s.Close()
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,token,state,problem,started,version,environment,script) VALUES('m','original','provisioning','installation',1,'v0.9.0','existing','saved')`)
+		if err != nil {
+			return err
+		}
+		return s.Provision(tx, "m")
+	}))
+	check(t, s.WaitReady(ctx, "m"))
+	r, err := s.read(ctx, "m")
+	check(t, err)
+	if r.Environment != "existing" || r.Version != "v1.0.0" || r.token != "original" || r.Setup.Attempt != 1 || b.token != "" {
+		t.Fatal("retry lost the allocation or release")
 	}
 }
