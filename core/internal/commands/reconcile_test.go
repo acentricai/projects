@@ -336,3 +336,92 @@ func TestRestartNotice(t *testing.T) {
 		})
 	}
 }
+
+type droppingHost struct {
+	*linktest.Machine
+	checked chan struct{}
+}
+
+func (h *droppingHost) Info() link.Info {
+	info := h.Machine.Info()
+	if !info.Online {
+		select {
+		case h.checked <- struct{}{}:
+		default:
+		}
+	}
+	return info
+}
+
+// The route disconnects after the receipt commits but before dispatch. No
+// request has reached the Host so we can wait for it without replaying work.
+func TestDisconnectBeforeSend(t *testing.T) {
+	t.Run("send", func(t *testing.T) { disconnectBeforeSend(t, false) })
+	t.Run("stop", func(t *testing.T) { disconnectBeforeSend(t, true) })
+}
+
+func disconnectBeforeSend(t *testing.T, stop bool) {
+	host := &droppingHost{&linktest.Machine{}, make(chan struct{}, 1)}
+	f := open(t, host, Handlers{})
+	reached, release := faulttest.Block(t, "commands/dispatch/before-send")
+	defer release()
+	q := Spec{Machine: f.m, Kind: Automation, Key: "cold", Agent: "a", Script: "true"}
+	started := make(chan Status, 1)
+	go func() { st, _ := f.s.Start(t.Context(), q, allow); started <- st }()
+	receive(t, reached)
+	host.SetOnline(false)
+	release()
+	select {
+	case st := <-started:
+		t.Fatalf("did not wait to send: %s (%s)", st.Command.State, st.Problem)
+	case <-host.checked:
+	case <-time.After(5 * time.Second):
+		t.Fatal("not waiting to reconnect")
+	}
+	if stop {
+		all, err := f.s.List(t.Context(), f.m)
+		check(t, err)
+		check(t, f.s.Stop(t.Context(), all[0].ID))
+	}
+	host.SetOnline(true)
+	st := receive(t, started)
+	if stop {
+		if host.Starts() != 0 || st.Command.State != link.Stopped {
+			t.Fatal(st, host.Starts())
+		}
+		return
+	}
+	if host.Starts() != 1 || st.Command.State != link.Running {
+		t.Fatal(st, host.Starts())
+	}
+	host.Finish(st.Command.ID, 0, "")
+	f.wait(t, st.ID)
+}
+
+type interruptedLaunch struct {
+	*linktest.Machine
+	calls atomic.Int32
+}
+
+func (h *interruptedLaunch) Bash(ctx context.Context, script string, opts link.RunOptions) (link.Command, error) {
+	if h.calls.Add(1) == 1 {
+		return link.Command{}, link.ErrNotSent
+	}
+	return h.Machine.Bash(ctx, script, opts)
+}
+
+func TestOnlyRetryUnsent(t *testing.T) {
+	host := &interruptedLaunch{Machine: &linktest.Machine{AfterStart: func(context.Context, link.CommandID) error { return link.ErrOffline }}}
+	f := open(t, host, Handlers{})
+	q := Spec{Machine: f.m, Kind: Automation, Key: "retry", Agent: "a", Script: "true"}
+	st, err := f.s.Start(t.Context(), q, allow)
+	check(t, err)
+	if host.Starts() != 1 {
+		t.Fatal("wrong start count", host.Starts())
+	}
+	host.Finish(st.Command.ID, 0, "once")
+	done := f.wait(t, st.ID)
+	if host.calls.Load() != 2 || done.Command.State != link.Exited || string(done.Command.Result.Tail) != "once" {
+		t.Fatal(done, host.calls.Load())
+	}
+}

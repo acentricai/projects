@@ -115,6 +115,7 @@ type Lease struct {
 	id                 id.Machine
 	service            *Service
 	token, environment string
+	hostname           string
 	host               id.Host
 	generation         int64
 }
@@ -124,6 +125,27 @@ type Lease struct {
 func (l Lease) Ready() bool {
 	_, ready := l.service.hosts.Ready(l.host)
 	return ready && l.Machine.Info().Online
+}
+
+// Reconnect waits for the same Host under the caller's existing hold.
+// A new Boat route retires the old Machine handle but not its network name.
+func (l *Lease) Reconnect(ctx context.Context) error {
+	if err := l.service.waitForHost(ctx, l.host); err != nil {
+		return err
+	}
+	return l.bind()
+}
+
+func (l *Lease) bind() error {
+	m, err := l.service.hosts.Machine(l.host)
+	if err != nil {
+		return err
+	}
+	if l.hostname != "" {
+		m = networkMachine{Machine: m, hostname: l.hostname}
+	}
+	l.Machine = m
+	return nil
 }
 
 // Acquire pins the binding through Release, not just for the life of ctx.
@@ -174,13 +196,12 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode le
 
 func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode leaseMode) (Lease, error) {
 	l := Lease{id: m, service: s}
-	var hostname string
 	var wake bool
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
 		var state State
 		var attempt string
 		var updating bool
-		err := tx.QueryRow(`SELECT coalesce(host,''),generation,coalesce(token,''),coalesce(environment,''),coalesce(hostname,''),state,coalesce(setup_key,''),updating FROM machines WHERE id=?`, m).Scan(&l.host, &l.generation, &l.token, &l.environment, &hostname, &state, &attempt, &updating)
+		err := tx.QueryRow(`SELECT coalesce(host,''),generation,coalesce(token,''),coalesce(environment,''),coalesce(hostname,''),state,coalesce(setup_key,''),updating FROM machines WHERE id=?`, m).Scan(&l.host, &l.generation, &l.token, &l.environment, &l.hostname, &state, &attempt, &updating)
 		if errors.Is(err, sql.ErrNoRows) || state == Removing {
 			return problem.NotFound.Errorf("no such Machine")
 		}
@@ -226,7 +247,7 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 		}
 	}
 	if err == nil {
-		l.Machine, err = s.hosts.Machine(l.host)
+		err = l.bind()
 	}
 	if err == nil && !l.Ready() {
 		err = link.ErrOffline
@@ -236,9 +257,6 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 			l.Release()
 		}
 		return Lease{}, err
-	}
-	if hostname != "" {
-		l.Machine = networkMachine{Machine: l.Machine, hostname: hostname}
 	}
 	return l, nil
 }

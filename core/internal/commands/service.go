@@ -128,7 +128,7 @@ func (q Spec) options(native link.CommandID) link.RunOptions {
 }
 
 type launch struct {
-	machine         link.Machine
+	lease           machines.Lease
 	status          Status
 	script, program string
 	args            []string
@@ -179,7 +179,9 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	if q.Kind == Setup {
 		lease, err = s.machines.AcquireSetup(ctx, q.Machine, q.Key)
 	} else if q.Kind == Automation {
-		ready, cancel := context.WithTimeout(ctx, 35*time.Second)
+		// Boat wake and Host connection have separate deadlines. Don't
+		// spend the entire reconnect budget on power and pin verification.
+		ready, cancel := context.WithTimeout(ctx, 2*time.Minute)
 		lease, err = s.machines.AcquireReady(ready, q.Machine)
 		cancel()
 	} else {
@@ -207,6 +209,12 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 	}
 	fault.Point("commands/start/before-claim")
 	ready := lease.Ready()
+	if !ready {
+		if err := lease.Reconnect(ctx); err != nil {
+			return Status{}, err
+		}
+		ready = lease.Ready()
+	}
 	err = s.db.Write(ctx, func(tx *store.Tx) error {
 		if err := lookup(tx); err != nil || found {
 			return err
@@ -256,7 +264,7 @@ func (s *Service) Start(ctx context.Context, q Spec, claim func(*store.Tx) error
 		q.Script = "exec /bin/bash /dev/fd/3 3<&0 </dev/null"
 	}
 	job := launch{
-		machine: lease.Machine, status: st, script: q.Script, program: q.Program,
+		lease: lease, status: st, script: q.Script, program: q.Program,
 		args: slices.Clone(q.Args), opts: opts, ack: make(chan struct{}),
 	}
 	select {

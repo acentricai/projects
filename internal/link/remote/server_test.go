@@ -138,3 +138,19 @@ func TestClientRejectsForeignInfo(t *testing.T) {
 	expect(t, await(t, done), m.ErrDenied)
 	await(t, client.Done())
 }
+
+func TestNotSentRequiresLocalProof(t *testing.T) {
+	h := host(t)
+	h.AfterStart = func(context.Context, m.CommandID) error { return m.ErrNotSent }
+	c := connect(t, h)
+	// Even a reply containing the same error must not grant retry rights.
+	_, err := c.Bash(t.Context(), "true", m.RunOptions{ID: "accepted"})
+	expect(t, err, m.ErrOffline)
+	if errors.Is(err, m.ErrNotSent) || h.Starts() != 1 {
+		t.Fatal(err, h.Starts())
+	}
+	check(t, c.Close())
+	_, err = c.Bash(t.Context(), "true", m.RunOptions{ID: "offline"})
+	expect(t, err, m.ErrNotSent)
+	expect(t, err, m.ErrOffline)
+}

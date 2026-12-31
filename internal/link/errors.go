@@ -7,7 +7,10 @@ import (
 
 // Implementations wrap these errors so callers can use errors.Is.
 var (
-	ErrOffline     = errors.New("machine offline")
+	ErrOffline = errors.New("machine offline")
+	// ErrNotSent is local proof that the connection failed before a request
+	// could be written. An ordinary ErrOffline may follow execution.
+	ErrNotSent     = fmt.Errorf("%w: request not sent", ErrOffline)
 	ErrNotFound    = errors.New("machine resource not found")
 	ErrConflict    = errors.New("machine resource conflict")
 	ErrUnavailable = errors.New("machine capability unavailable")
