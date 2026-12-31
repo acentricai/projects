@@ -3,11 +3,13 @@ package machines
 import (
 	"context"
 	"crypto/rand"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/machines/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -106,6 +108,7 @@ func (s *Service) runSetup(r record) {
 	}
 	if s.handlers.Commands == nil {
 		r.Setup.State, r.Setup.Reason = "failed", "dispatch"
+		setupFailure(r.ID, "dispatch", problem.Unavailable)
 		s.settle(r, "setup")
 		return
 	}
@@ -136,6 +139,18 @@ func (s *Service) runSetup(r record) {
 	}
 	if err != nil {
 		r.Setup.Reason = "dispatch"
+		setupFailure(r.ID, "dispatch", err)
+	} else {
+		attrs := []any{"machine", r.ID, "step", "script", "kind", cmd.State}
+		if r.Setup.ExitCode != nil {
+			attrs = append(attrs, "exit", *r.Setup.ExitCode)
+		}
+		if cmd.Result != nil {
+			if text := boat.Excerpt(string(cmd.Result.Tail)); text != "" {
+				attrs = append(attrs, "excerpt", text)
+			}
+		}
+		slog.Warn("Machine setup failed", attrs...)
 	}
 	s.settle(r, "setup")
 }
