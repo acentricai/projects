@@ -109,6 +109,7 @@ func (s *Service) restart(r record) {
 					s.mu.Lock()
 					defer s.mu.Unlock()
 					delete(s.powerProblems, r.ID)
+					delete(s.wakes, r.ID)
 					if s.leases[r.ID] > 0 && s.cycles[r.ID] == nil {
 						s.beginCycle(r.ID, r.token, r.Environment)
 					}

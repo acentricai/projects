@@ -42,6 +42,13 @@ type provider interface {
 	Maintain(context.Context, string, string, bool, int) error
 }
 
+// A timed-out connection can belong to a sleeping sandbox. A failed
+// wake is evidence of an outage only until the Host reconnects.
+type wakeAttempt struct {
+	generation int64
+	failed     bool
+}
+
 type Service struct {
 	keys  credentials
 	boat  provider
@@ -64,12 +71,13 @@ type Service struct {
 	mu       sync.RWMutex
 	leases   map[id.Machine]int
 	observed map[id.Machine]Health
+	wakes    map[id.Machine]wakeAttempt
 }
 
 func New(db *store.DB, log *events.Log, hosts Hosts) *Service {
 	return &Service{
 		db: db, log: log, hosts: hosts, boat: boat.New(""),
-		leases: make(map[id.Machine]int), cycles: make(map[id.Machine]*cycle),
+		wakes: make(map[id.Machine]wakeAttempt), leases: make(map[id.Machine]int), cycles: make(map[id.Machine]*cycle),
 		powerProblems: make(map[id.Machine]bool), renewAfter: 30 * time.Second, wake: make(chan struct{}, 1), templateWake: make(chan struct{}, 1),
 	}
 }
@@ -164,6 +172,7 @@ func (s *Service) acquire(ctx context.Context, m id.Machine, key string, mode le
 func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode leaseMode) (Lease, error) {
 	l := Lease{id: m, service: s}
 	var hostname string
+	var wake bool
 	err := s.db.Write(ctx, func(tx *store.Tx) error {
 		var state State
 		var attempt string
@@ -181,19 +190,22 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 		if updating {
 			return errUpdating
 		}
-		fault := s.fault(l.host)
+		st := s.hostStatus(l.host)
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// Archiving can freeze an idle sandbox without closing TCP. Its
 		// Host cannot reconnect until the first lease wakes Boat.
-		wake := fault == "host_timeout" && l.token != "" && s.leases[m] == 0
-		if fault != "" && !wake {
-			return problem.Unavailable.Errorf("Machine is not answering. %s", explain(fault))
+		wake = st.Problem == "host_timeout" && l.token != "" && s.leases[m] == 0
+		if explain(st.Problem) != "" && !wake {
+			return problem.Unavailable.Errorf("Machine is not answering. %s", explain(st.Problem))
 		}
 		if l.token != "" && (s.life == nil || s.life.Err() != nil) {
 			return link.ErrUnavailable
 		}
 		l.Release = s.holdLocked(m, l.token, l.environment)
+		if wake {
+			s.wakes[m] = wakeAttempt{generation: st.Generation}
+		}
 		return nil
 	})
 	if err == nil && l.token != "" {
@@ -210,6 +222,17 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 	}
 	if err == nil && !l.Ready() {
 		err = link.ErrOffline
+	}
+	if wake && l.Release != nil {
+		s.mu.Lock()
+		if err == nil || errors.Is(err, context.Canceled) {
+			delete(s.wakes, m)
+		} else {
+			a := s.wakes[m]
+			a.failed = true
+			s.wakes[m] = a
+		}
+		s.mu.Unlock()
 	}
 	if err != nil {
 		if l.Release != nil {
