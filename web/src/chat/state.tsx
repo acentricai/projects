@@ -4,7 +4,7 @@ import { useLive } from "../api/useLive.ts";
 import { projectList } from "../data/projects.ts";
 import { openMailbox, type Mailbox } from "./history.ts";
 
-/** What the person has not sent yet. A reload loses it. */
+/** What the person has not sent yet. A reload loses only the files. */
 export type Draft = {
   text?: string;
   files?: File[];
@@ -16,21 +16,58 @@ export type Draft = {
   attempt?: { key: string; attachments: string[] };
 };
 
-const empty: Draft = {};
+const prefix = "projects-draft/";
+
+/** Forgets the drafts that this tab has saved, except those of these projects. */
+export function forgetDrafts(except: string[] = []) {
+  try {
+    for (const key of Object.keys(sessionStorage))
+      if (key.startsWith(prefix) && !except.includes(key.slice(prefix.length).split("/")[0]!)) sessionStorage.removeItem(key);
+  } catch {
+    // Then nothing was saved either.
+  }
+}
+
+function readDraft(key: string): Draft {
+  try {
+    return JSON.parse(sessionStorage.getItem(prefix + key) ?? "{}") as Draft;
+  } catch {
+    return {};
+  }
+}
+
+function saveDraft(key: string, { text, files, choice, before, attempt }: Draft) {
+  try {
+    if (!text && !choice) return sessionStorage.removeItem(prefix + key);
+    // Without its files, an attempt would be a different message.
+    const rest: Draft = { text, choice, before, attempt: files?.length ? undefined : attempt };
+    sessionStorage.setItem(prefix + key, JSON.stringify(rest));
+  } catch {
+    // It still lasts until a reload.
+  }
+}
 
 /** Drafts and conversations of this tab, by project and member. "new" is the draft of a member that does not exist yet. */
 class ChatStore {
   #drafts = new Map<string, Draft>();
   #mailboxes = new Map<string, Mailbox>();
   #listeners = new Set<() => void>();
+  /** Off once the person has left, because an upload can end later. */
+  saving = true;
 
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
     return () => void this.#listeners.delete(listener);
   };
-  draft = (key: string) => this.#drafts.get(key) ?? empty;
+  draft = (key: string) => {
+    let draft = this.#drafts.get(key);
+    if (!draft) this.#drafts.set(key, (draft = readDraft(key)));
+    return draft;
+  };
   update(key: string, change: Draft) {
-    this.#drafts.set(key, { ...this.draft(key), ...change });
+    const draft = { ...this.draft(key), ...change };
+    this.#drafts.set(key, draft);
+    if (this.saving) saveDraft(key, draft);
     for (const listener of this.#listeners) listener();
   }
 
@@ -38,6 +75,7 @@ class ChatStore {
   keep(projects: string[]) {
     for (const map of [this.#drafts, this.#mailboxes])
       for (const key of map.keys()) if (!projects.includes(key.split("/")[0]!)) map.delete(key);
+    forgetDrafts(projects);
   }
 
   mailbox(project: string, member: string) {
@@ -57,6 +95,12 @@ export function ChatState({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (projects) store.keep(projects.map(({ id }) => id));
   }, [store, projects]);
+  useEffect(() => {
+    store.saving = true;
+    return () => {
+      store.saving = false;
+    };
+  }, [store]);
   return <Store.Provider value={store}>{children}</Store.Provider>;
 }
 

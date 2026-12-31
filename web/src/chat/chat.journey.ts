@@ -137,6 +137,36 @@ test("keeps a draft for each conversation, and creates a member with the first m
   assert.equal(await field(p).inputValue(), "");
 });
 
+test("keeps the text and the model over a reload, and sends a message once whose answer was lost", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await model(p, "GPT-6.3 Astra").click();
+  await option(p, "Claude Opus 5.6").click();
+  await field(p).fill("Only once");
+  await p.reload();
+  await model(p, "Claude Opus 5.6").waitFor();
+  assert.equal(await field(p).inputValue(), "Only once");
+
+  // The reload comes while the message is on its way.
+  await new Promise<void>((arrived) => {
+    void intercept(p, "POST", "**/messages", async (route) => {
+      await route.fetch();
+      arrived();
+    }).then(() => field(p).press("Enter"));
+  });
+  await p.reload();
+  await said(p, "You").getByText("Only once").waitFor();
+  assert.equal(await field(p).inputValue(), "Only once");
+  await field(p).press("Enter");
+  await p.waitForFunction(() => document.querySelector("textarea")!.value === "");
+  assert.equal(chat.sent.length, 2);
+  assert.deepEqual(chat.sent[0], chat.sent[1]);
+  assert.equal(await said(p, "You").count(), 1);
+  await p.reload();
+  await said(p, "You").getByText("Only once").waitFor();
+  assert.equal(await field(p).inputValue(), "");
+});
+
 test("forgets the drafts of a project that is deleted, also from elsewhere", async () => {
   const { fake } = await two();
   const p = await paired(fake);

@@ -4,7 +4,7 @@ import { Layers, ScrollText } from "lucide-react";
 import { call } from "../api/client.ts";
 import type { EditTemplate } from "../api/generated.ts";
 import { useScript } from "./useScript.ts";
-import { Button, useToast } from "../ui/index.ts";
+import { Button, ChunkBoundary, useToast } from "../ui/index.ts";
 
 const phases: Record<string, string> = {
   idle: "Boat default",
@@ -106,16 +106,18 @@ export function TemplateSettings({
       )}
       <div className="settings-card template-panel">
         {view && (
-          <Suspense fallback={<div className="script-editor" />}>
-            <Editor
-              label="Template build script"
-              placeholder="# Build on a fresh Boat VM"
-              value={draft}
-              readOnly={locked}
-              onChange={setDraft}
-              save={() => change("update")}
-            />
-          </Suspense>
+          <ChunkBoundary title="Couldn’t open the script">
+            <Suspense fallback={<div className="script-editor" />}>
+              <Editor
+                label="Template build script"
+                placeholder="# Build on a fresh Boat VM"
+                value={draft}
+                readOnly={locked}
+                onChange={setDraft}
+                save={() => change("update")}
+              />
+            </Suspense>
+          </ChunkBoundary>
         )}
         {!view && <div className="script-editor" />}
         {view && (

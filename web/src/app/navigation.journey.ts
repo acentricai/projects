@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
-import { button, heading, journeys, phone, shot } from "../../journeys/browser.ts";
+import { button, heading, intercept, journeys, phone, shot } from "../../journeys/browser.ts";
 import { fakeChat } from "../../journeys/chat.ts";
 import { fakeProject, type Fake } from "../../journeys/fake.ts";
 
@@ -258,4 +258,44 @@ test("keeps unsent chat drafts when a lazy chunk fails to load", async () => {
   await button(p, "Back").click();
   await composer.waitFor();
   assert.equal(await composer.inputValue(), "Keep this unsent draft");
+
+  // The terminal: only its tab is missing, and the rest stays.
+  await p.keyboard.press("Control+j");
+  await heading(p, "Couldn’t open the terminal");
+  assert.equal(await composer.inputValue(), "Keep this unsent draft");
+  await shot(p, "terminal-missing");
+  await button(p, "Close").click();
+  await p.getByRole("heading", { name: "Couldn’t open the terminal" }).waitFor({ state: "detached" });
+  await p.keyboard.press("Control+j");
+  await heading(p, "Couldn’t open the terminal");
+
+  // The new version still has the draft.
+  await p.unroute("**/assets/*.js");
+  await button(p, "Reload page").click();
+  await p.getByRole("heading", { name: "Couldn’t open the terminal" }).waitFor({ state: "detached" });
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(), "Keep this unsent draft");
+});
+
+test("offers a reload when everything fails, and keeps the draft until somebody signs out", async () => {
+  const fake = await two();
+  fakeChat(fake);
+  const p = await paired(fake);
+  const composer = p.getByRole("textbox", { name: "Message" });
+  await composer.fill("Keep this unsent draft");
+  // A mistake that no other boundary is there for.
+  await intercept(p, "GET", "**/v1/projects", (route) => route.fulfill({ json: [null] }));
+  await p.evaluate(() => dispatchEvent(new Event("focus")));
+  await heading(p, "Couldn’t show Projects");
+  await shot(p, "everything-failed");
+  await button(p, "Reload page").click();
+  await composer.waitFor();
+  assert.equal(await composer.inputValue(), "Keep this unsent draft");
+
+  const saved = () => p.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("projects-draft/")).length);
+  assert.equal(await saved(), 1);
+  await button(p, "Profile, Test User").click();
+  await p.getByRole("menuitem", { name: "Logout" }).click();
+  await p.waitForURL(fake.origin + "/pair");
+  await p.waitForFunction(() => !Object.keys(sessionStorage).some((key) => key.startsWith("projects-draft/")));
 });

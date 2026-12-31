@@ -84,6 +84,10 @@ and systemd units back and checks them again. `/opt/projects/accepted` tracks
 the last successful release. After a hard interruption run the installer
 again: it recovers an unfinished switch before trying the new release.
 
+Gateway also serves the script files of earlier releases in
+`/opt/projects/releases`, because tabs that were open during an upgrade still
+ask for them. Once a release is deleted, such a tab offers a reload instead.
+
 Rollback **does not rewind state**: that could repeat a command or a paid
 operation. Keep schema changes compatible with the previous release. Never
 edit a schema file already applied to a server you want to keep.

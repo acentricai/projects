@@ -13,7 +13,7 @@ StateDirectoryMode=0700
 WorkingDirectory=%S/projects-gateway
 UMask=0077
 EnvironmentFile=/opt/projects/current/site.env
-ExecStart=/opt/projects/current/gateway -listen 127.0.0.1:8788 -core %t/projects-core/client.sock -state %S/projects-gateway -web /opt/projects/current/web -origin ${PROJECTS_ORIGIN} -caddy-port=${PROJECTS_PORT}
+ExecStart=/opt/projects/current/gateway -listen 127.0.0.1:8788 -core %t/projects-core/client.sock -state %S/projects-gateway -web /opt/projects/current/web -releases /opt/projects/releases -origin ${PROJECTS_ORIGIN} -caddy-port=${PROJECTS_PORT}
 Restart=on-failure
 RestartSec=4
 NoNewPrivileges=yes

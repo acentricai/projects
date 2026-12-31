@@ -85,6 +85,18 @@ test("queue size behind a blur, roll it back on failure, keep unsaved setup unti
   await p.waitForFunction(() => document.querySelector<HTMLTextAreaElement>("[aria-label='Machine setup script']")?.value === "echo elsewhere");
 });
 
+test("stays usable when the script editor is gone", async () => {
+  const { server } = await settings();
+  const p = await paired(server);
+  await p.route("**/assets/ScriptEditor-*.js", (route) => route.fulfill({ status: 404, body: "not found" }));
+  await p.goto(server.origin + "/settings/machines");
+  const missing = p.getByRole("alert").filter({ hasText: "Couldn’t open the script" });
+  await missing.nth(1).waitFor();
+  assert.equal(await missing.count(), 2);
+  await button(p, "Machine size, Small").waitFor();
+  await shot(p, "machines-editor-missing");
+});
+
 test("only build a saved draft, show progress and logs, rebuild and confirm reset", async () => {
   const { server } = await settings();
   let view = { ...idle };
