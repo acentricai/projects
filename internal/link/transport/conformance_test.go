@@ -51,7 +51,7 @@ func TestConformanceAdmission(t *testing.T) {
 			var version [1]byte
 			_, err = io.ReadFull(conn, version[:])
 			check(t, err)
-			if version[0] != 1 {
+			if version[0] != HostProtocol {
 				t.Fatal("wrong version")
 			}
 			digest, err := hex.DecodeString("4ea140588150773ce3aace786aeef7f4049ce100fa649c94fbbddb960f1da942")

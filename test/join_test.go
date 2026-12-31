@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/internal/link/linktest"
 )
 
 // A lab has its own Core state, address and installation. Programs are built
@@ -22,7 +23,8 @@ import (
 type lab struct {
 	dir, address string
 	core, host   *exec.Cmd
-	shell        string // Of the Host. It sets HOME for a test that writes there.
+	shell        string        // Of the Host. It sets HOME for a test that writes there.
+	distance     time.Duration // One way between Core and the Host.
 	operator     *http.Client
 }
 
@@ -87,7 +89,11 @@ func (l *lab) install(t *testing.T) api.HostRegistered {
 		check(t, os.Symlink(binary, filepath.Join(l.dir, name)))
 	}
 	state := filepath.Join(l.dir, "host-state")
-	data, err := exec.Command(binary, "init", "-state", state, "-core-key", base64.StdEncoding.EncodeToString(key.PublicKey), "-mode", "reverse-ws", "-address", "ws://"+l.address+"/machine/connect").Output()
+	address := l.address
+	if l.distance > 0 {
+		address = linktest.Distance(t, address, l.distance)
+	}
+	data, err := exec.Command(binary, "init", "-state", state, "-core-key", base64.StdEncoding.EncodeToString(key.PublicKey), "-mode", "reverse-ws", "-address", "ws://"+address+"/machine/connect").Output()
 	check(t, err)
 	var host api.HostRegistered
 	check(t, l.request(t, "POST", "/hosts", "registration "+state, json.RawMessage(data), &host))

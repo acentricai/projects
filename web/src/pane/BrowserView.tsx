@@ -77,11 +77,25 @@ function PortList({ project, visit }: { project: string; visit: (text: string) =
 
 // Only Gateway chooses the origin. Exchange the single-use ticket there, never
 // in a URL or at a redirect destination, before sending the frame anywhere.
-async function preview(project: string, url: URL, signal: AbortSignal) {
-  const { origin, ticket } = await request<{ origin: string; ticket: string }>(
-    "POST", `/v1/projects/${encodeURIComponent(project)}/manager/previews`,
-    { body: { port: Number(url.port || 80) }, signal, timeout: 90_000 },
-  );
+async function preview(project: string, url: URL, signal: AbortSignal, preparing: () => void) {
+  type Reply = { origin: string; ticket: string } | { preparing: string };
+  const path = `/v1/projects/${encodeURIComponent(project)}/manager/previews`;
+  const port = Number(url.port || 80);
+  let reply = await request<Reply>("POST", path, { body: { port }, signal, timeout: 90_000 });
+  if ("preparing" in reply) {
+    preparing();
+    // Chrome gives up on long TLS handshakes. Wait on the main origin
+    // instead, without asking the Machine to check its port again.
+    const deadline = Date.now() + 180_000;
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      signal.throwIfAborted();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new CallError("timeout", "The preview certificate was not ready in time. Try again.");
+      reply = await request<Reply>("POST", path, { body: { port, preparing: reply.preparing }, signal, timeout: remaining });
+    } while ("preparing" in reply);
+  }
+  const { origin, ticket } = reply;
   // This is an origin from Gateway, not typed input. In particular it
   // may include an explicit default port, or be under preview.localhost.
   const target = new URL(origin);
@@ -129,6 +143,7 @@ export function BrowserView({
     src?: string;
     error?: string;
     loaded?: boolean;
+    preparing?: boolean;
   }>();
   // Never reuse a previous frame source while waiting for a new preview.
   const page = result?.navigation === history ? result : undefined;
@@ -152,7 +167,9 @@ export function BrowserView({
     }
     const controller = new AbortController();
     const { signal } = controller;
-    void preview(project, parsed, signal).then(
+    void preview(project, parsed, signal, () => {
+      if (!signal.aborted) setResult({ navigation: history, preparing: true });
+    }).then(
       (src) => {
         if (!signal.aborted) setResult({ navigation: history, src });
       },
@@ -160,7 +177,7 @@ export function BrowserView({
         if (!signal.aborted) setResult({
           navigation: history,
           error: err instanceof CallError
-            ? explain(err, { unavailable: "Previews are unavailable. Check the port and that Projects uses an HTTPS hostname." })
+            ? explain(err)
             : "Couldn’t connect to this preview.",
         });
       },
@@ -244,7 +261,7 @@ export function BrowserView({
       ) : !page?.src ? (
         <div className="pane-hint">
           <Globe />
-          <p>{page?.error ?? "Connecting…"}</p>
+          <p>{page?.error ?? (page?.preparing ? "Preparing a secure address…" : "Connecting…")}</p>
           {page?.error && <Button onClick={reload}>Try again</Button>}
         </div>
       ) : (
