@@ -13,6 +13,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/internal/link"
 )
 
 // Exercise the real gh helper, Git's HTTPS credential lookup, and a private
@@ -99,4 +100,34 @@ func TestUnassignedDuringRefresh(t *testing.T) {
 	if env, err := resolve(ctx, id.New[id.Machine]()); err != nil || len(env) != 0 || assigned {
 		t.Fatal("wrong environment after assignment change", err)
 	}
+}
+
+func TestCommandIdentity(t *testing.T) {
+	ctx := t.Context()
+	profile := `{"id":42,"login":"fixture","name":null,"email":"private"}`
+	g := service(t, func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, profile) })
+	resolve := g.CommandEnvironment(func(*store.Tx, id.Machine) (bool, error) { return true, nil })
+	machine := id.New[id.Machine]()
+	if env, err := resolve(ctx, machine); err != nil || len(env) != 0 {
+		t.Fatal("unexpected environment without a connection")
+	}
+	check := func(name, login string) {
+		t.Helper()
+		env, err := resolve(ctx, machine)
+		must(t, err)
+		if env[link.GitNameEnv] != name || env[link.GitEmailEnv] != "42+"+login+"@users.noreply.github.com" {
+			t.Fatal("wrong Git identity")
+		}
+	}
+	grant := grant{Scope: "repo", AccessToken: "fixture-only"}
+	account, err := g.save(ctx, grant, "")
+	must(t, err)
+	check("fixture", "fixture")
+	profile = `{"id":42,"login":"fixture","name":"Fixture\r\nName"}`
+	must(t, g.Check(ctx))
+	check("Fixture Name", "fixture")
+	profile = `{"id":42,"login":"renamed","name":"New Name"}`
+	_, err = g.save(ctx, grant, account)
+	must(t, err)
+	check("New Name", "renamed")
 }

@@ -32,7 +32,7 @@ var modules = map[string]module{
 	"resources":   {"store events team"},
 	"network":     {"store link machines commands"},
 	"automations": {"store events team messages commands"},
-	"github":      {"store events"},
+	"github":      {"store events link"},
 
 	"workflows": {"store events accounts hosts machines commands commands/bash team loop messages resources network automations"},
 	"tools":     {"* commands/bash link"},

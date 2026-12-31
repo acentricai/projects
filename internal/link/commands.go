@@ -29,6 +29,13 @@ const (
 	MaxCommandFiles = 1000
 )
 
+// Optional defaults for the command's Git config, below any settings on the
+// Machine. Older Hosts pass these variables through without using them.
+const (
+	GitNameEnv  = "PROJECT_GIT_NAME"
+	GitEmailEnv = "PROJECT_GIT_EMAIL"
+)
+
 // Commands runs non-interactive processes. An accepted command runs independently
 // of its caller and survives connection loss and client or daemon restarts. A canceled
 // request stops waiting. Use StopCommand to request termination.
