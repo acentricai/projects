@@ -1,11 +1,13 @@
 package hosts
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -66,5 +68,50 @@ func TestBoatRoutePin(t *testing.T) {
 	check(t, err)
 	if current[id].endpoint != next || current[id].epoch == records[id].epoch {
 		t.Fatal("did not persist the verified change")
+	}
+}
+
+// A saved generation can hang instead of returning an error. The pin check
+// must interrupt that request, not spend its own setup window behind it.
+func TestBoatPinInterruptsHungDial(t *testing.T) {
+	s := service(t, storetest.Dir(t), Endpoints{Tools: idle})
+	key, err := identity.Open(t.TempDir())
+	check(t, err)
+	check(t, key.TrustClient(t.Context(), s.key.Peer(), "core"))
+	started, stopped := make(chan struct{}, 1), make(chan struct{}, 1)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("_generation") == "1" {
+			started <- struct{}{}
+			select {
+			case <-r.Context().Done():
+				stopped <- struct{}{}
+			case <-ctx.Done():
+			}
+			return
+		}
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		session, err := transport.Server(ctx, websocket.NetConn(ctx, ws, websocket.MessageBinary), key, key.Peer().MachineID())
+		if err == nil {
+			session.Close()
+		}
+	}))
+	defer srv.Close()
+	defer cancel()
+	base := "ws" + strings.TrimPrefix(srv.URL, "http") + "/sandbox?_generation="
+	h := register(t, s, key.Peer().PublicKey, base+"1")
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("saved-route dial didn't start")
+	}
+	check(t, s.RefreshBoat(ctx, h, base+"2"))
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatal("saved-route dial not canceled")
 	}
 }

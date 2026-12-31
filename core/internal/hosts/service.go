@@ -38,10 +38,12 @@ type Service struct {
 	reconcile sync.Mutex // serializes registry snapshots; never taken by readers
 	mu        sync.RWMutex
 	live      map[id.Host]*binding
+	pace      dialPace
 }
 
 type binding struct {
 	machine        *remote.ManagedMachine
+	dials          *boatDials
 	epoch          string
 	reverse        bool
 	cancel         context.CancelFunc
@@ -55,7 +57,10 @@ func New(db *store.DB, dir string) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, key: key, changed: make(chan struct{}, 1), pending: make(chan struct{}, 32), live: make(map[id.Host]*binding)}, nil
+	return &Service{
+		db: db, key: key, pace: dialPace{turn: make(chan struct{}, 1)},
+		changed: make(chan struct{}, 1), pending: make(chan struct{}, 32), live: make(map[id.Host]*binding),
+	}, nil
 }
 func (s *Service) PublicKey() link.PublicKey { return s.key.Peer().PublicKey }
 
@@ -130,15 +135,17 @@ func (s *Service) sync() error {
 	for host, r := range records {
 		ctx, cancel := context.WithCancel(s.ctx)
 		var dial remote.Dialer
+		var dials *boatDials
 		if r.endpoint != "" {
-			dial = websocketDialer(r.endpoint)
+			dials = s.pace.forHost(host)
+			dial = func(ctx context.Context) (net.Conn, error) { return dials.connect(ctx, r.endpoint) }
 		}
 		m, err := remote.Track(ctx, s.scope(r), r.peer, r.state, s.persist(r), dial)
 		if err != nil {
 			cancel()
 			return err
 		}
-		b := &binding{machine: m, epoch: r.epoch, cancel: cancel, reverse: dial == nil}
+		b := &binding{machine: m, dials: dials, epoch: r.epoch, cancel: cancel, reverse: dial == nil}
 		s.mu.Lock()
 		s.live[host] = b
 		s.mu.Unlock()
