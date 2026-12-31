@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
@@ -292,5 +293,97 @@ func TestColdRouteOutlastsFirstPinAttempt(t *testing.T) {
 	defer l.Release()
 	if !l.Ready() || r.attempts != 2 {
 		t.Fatal("wrong route or premature lease", r.attempts)
+	}
+}
+
+// A provider cooldown can delay either the pin check on a changed route
+// or the normal reconnect on the same route. Only the new URL works after
+// a change, so waiting longer on the old one cannot help.
+type delayedRoute struct {
+	*coldRoute
+	verifyFor time.Duration
+	connect   bool
+	problem   string
+}
+
+func (r *delayedRoute) Status(h id.Host) (hosts.Status, error) {
+	st, err := r.coldRoute.Status(h)
+	if !st.Online {
+		st.Problem = r.problem
+	}
+	return st, err
+}
+
+func (r *delayedRoute) RefreshBoat(ctx context.Context, _ id.Host, _ string) error {
+	if r.verifyFor == 0 {
+		return nil // The saved route is still current.
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(r.verifyFor):
+		if r.connect {
+			r.host.SetOnline(true)
+		}
+		return nil
+	}
+}
+
+func TestColdWakeThroughCooldown(t *testing.T) {
+	for _, tc := range []struct {
+		name, problem    string
+		changed, connect bool
+	}{
+		{"frozen/new", "host_timeout", true, true},
+		{"frozen/same", "host_timeout", false, true},
+		{"offline/new", "connection", true, true},
+		{"offline/same", "connection", false, true},
+		{"no previous connection", "", true, true},
+		{"verified but never online", "host_timeout", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				db := storetest.Open(t, events.Schema, Schema)
+				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+				defer cancel()
+				host := &linktest.Machine{}
+				host.SetOnline(false)
+				r := &delayedRoute{
+					coldRoute: &coldRoute{
+						controlledPower:  &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)},
+						sleepingRegistry: sleepingRegistry{registry{host}}, host: host,
+					},
+					problem: tc.problem,
+					connect: tc.connect,
+				}
+				s := New(db, events.New(), r)
+				s.boat = r
+				check(t, db.Write(ctx, func(tx *store.Tx) error {
+					_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
+					return err
+				}))
+				check(t, s.Start(ctx, Handlers{}))
+				defer s.Close()
+				start := time.Now()
+				if tc.changed {
+					r.verifyFor = time.Minute
+				} else {
+					time.AfterFunc(time.Minute, func() { host.SetOnline(true) })
+				}
+				r.finish <- nil
+				l, err := s.AcquireReady(ctx, "m")
+				if !tc.connect {
+					if !errors.Is(err, problem.Unavailable) || time.Since(start) != 80*time.Second {
+						t.Fatalf("expected one bounded reconnect, got %v after %v", err, time.Since(start))
+					}
+					return
+				}
+				check(t, err)
+				defer l.Release()
+				if !l.Ready() || time.Since(start) < time.Minute {
+					t.Fatal("admitted work before cooldown ended")
+				}
+			})
+		})
 	}
 }
