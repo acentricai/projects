@@ -24,7 +24,12 @@ func TestRemoveProjectSandbox(t *testing.T) {
 		 ('sandbox','a','token','box','project','one',1), ('computer','b',NULL,NULL,'project','two',0)`)
 		return err
 	}))
-	check(t, s.Start(ctx, Handlers{Interrupt: s.ReleaseCommand}))
+	check(t, s.Start(ctx, Handlers{Interrupt: func(tx *store.Tx, m id.Machine, next State) error {
+		if next != Removing {
+			t.Error("command retired as a restart during deletion")
+		}
+		return s.ReleaseCommand(tx, m)
+	}}))
 	defer s.Close()
 	for _, tc := range [][2]string{{"computer", "project"}, {"sandbox", "another"}} {
 		if err := db.Write(ctx, func(tx *store.Tx) error { return s.RemoveSandbox(tx, id.Machine(tc[0]), id.Project(tc[1])) }); !errors.Is(err, problem.Conflict) {

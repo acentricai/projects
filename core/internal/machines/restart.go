@@ -37,7 +37,7 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 		if s.handlers.Interrupt == nil {
 			return problem.Unavailable
 		}
-		if err := s.handlers.Interrupt(tx, m); err != nil {
+		if err := s.handlers.Interrupt(tx, m, Restarting); err != nil {
 			return err
 		}
 	}
