@@ -20,6 +20,10 @@ const (
 	limitDelay   = 30 * time.Second // After the first refusal that does not say when to come back.
 	maxDelay     = 15 * time.Minute
 
+	// If nobody can say whether a limit is over, a turn finds out after this many
+	// waits, which is about half an hour. If it is refused, it costs nothing.
+	limitTries = 6
+
 	// A refused login can be revoked, or its server is down for a moment. Core tries
 	// again this often before somebody has to sign in: after about two minutes.
 	loginTries = 6
@@ -96,6 +100,8 @@ func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, fa
 	if last.reason == w.reason && last.login == w.login {
 		w.attempts = last.attempts
 	}
+	// The same refusal as before the last try is no news.
+	repeated := w.reason == Limit && w.reset == 0 && last.reason == Limit && last.account == w.account && last.model == w.model && last.kind == w.kind && last.window == w.window
 	if w.due = w.reset; w.due == 0 {
 		w.due = now.Add(backoff(first, w.attempts)).UnixMilli()
 	}
@@ -104,7 +110,7 @@ func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, fa
 	if err != nil {
 		return err
 	}
-	if limit != nil && who.Role != team.Subagent {
+	if limit != nil && !repeated && who.Role != team.Subagent {
 		if err := s.log.LimitReached(tx, who.Project, who.Member, w.account, w.model, string(w.kind), moment(w.reset)); err != nil {
 			return err
 		}
@@ -149,7 +155,7 @@ func (s *Service) check(ctx context.Context, a id.Agent, slot *slot) error {
 		case errors.Is(err, accounts.ErrBusy):
 			next.due = time.Now().Add(busyDelay).UnixMilli()
 		case !permanent(err):
-			next = w.again(time.Now()) // Not knowing does not mean that the limit is over.
+			next = w.unknown(time.Now())
 		} // Otherwise the next turn meets the same problem, and reports it.
 	}
 	return s.save(ctx, func(tx *store.Tx) error {
@@ -207,6 +213,18 @@ func (w wait) again(now time.Time) wait {
 	return w
 }
 
+// unknown is a limit that the provider says nothing useful about. That does not mean
+// that it is over, so the agent asks again, but not forever: once the known time has
+// passed, or after some tries without one, the next turn finds out. If that is
+// refused, there is one turn for each further check.
+func (w wait) unknown(now time.Time) wait {
+	if w.reset > 0 && !moment(w.reset).After(now) || w.attempts >= limitTries {
+		w.due, w.attempts = 0, max(w.attempts, limitTries)
+		return w
+	}
+	return w.again(now)
+}
+
 // until is the same limit with a new time.
 func (w wait) until(reset, now time.Time) wait {
 	if !reset.After(now) {
@@ -220,17 +238,18 @@ func (w wait) until(reset, now time.Time) wait {
 // after is what the current limits of the account mean for a wait that is due. Only
 // what was refused counts: another window or model says nothing about this one.
 func (w wait) after(l accounts.Limits, now time.Time) wait {
-	if l.Account != w.account || l.CheckedAt.IsZero() || l.CheckedAt.Before(moment(w.reset)) {
-		return w.again(now)
+	if l.Account != w.account || l.CheckedAt.IsZero() {
+		return w.unknown(now)
 	}
-	if w.reset == 0 && l.Unavailable != "" && w.kind != provider.RateLimit {
-		return w.again(now)
+	if l.CheckedAt.Before(moment(w.reset)) {
+		return w.again(now) // The next answer is newer.
 	}
+	unknown := l.Unavailable != "" && w.kind != provider.RateLimit
 	for _, x := range l.Windows {
 		switch {
 		case w.window != "" && x.ID != w.window || len(x.Models) > 0 && !slices.Contains(x.Models, w.model):
 		case x.NeedsRefresh:
-			return w.again(now)
+			unknown = true // These numbers are from before it renewed.
 		case x.Exhausted:
 			return w.until(x.ResetsAt, now)
 		}
@@ -248,6 +267,9 @@ func (w wait) after(l accounts.Limits, now time.Time) wait {
 	}
 	if l.OrdinaryUsageAllowed != nil && !*l.OrdinaryUsageAllowed && (l.ExtraUsageEnabled == nil || !*l.ExtraUsageEnabled) {
 		return w.again(now)
+	}
+	if unknown {
+		return w.unknown(now)
 	}
 	// Nothing measurable is in the way. A rate limit, for example, has no window. The
 	// next turn finds out.
