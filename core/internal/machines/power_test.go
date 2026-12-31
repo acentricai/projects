@@ -210,11 +210,10 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 		return h
 	}
 	done := make(chan error, 1)
+	var lease Lease
 	wake := func() {
-		l, err := s.Acquire(ctx, "m")
-		if err == nil {
-			l.Release()
-		}
+		var err error
+		lease, err = s.Acquire(ctx, "m")
 		done <- err
 	}
 	go wake()
@@ -223,7 +222,7 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 		t.Fatal("timeout persisted while waking", v)
 	}
 	p.finish <- rm.ErrUnavailable
-	if err := <-done; !errors.Is(err, rm.ErrUnavailable) {
+	if err := <-done; !errors.Is(err, problem.Unavailable) {
 		t.Fatal(err)
 	}
 	if v := health(); v.Idle || v.State != "not_answering" || !v.Restartable {
@@ -231,12 +230,19 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 	}
 	go wake()
 	p.expect(t, true)
-	// The first acquire can wake Boat, but must not admit another launch
-	// while the Host is still unresponsive and power is already held.
+	host.SetOnline(true)
+	p.finish <- nil
+	check(t, <-done)
+	defer lease.Release()
+	// Once there is a real user, a fresh timeout is not a sleeping Machine.
+	host.SetOnline(false)
 	if _, err := s.Acquire(ctx, "m"); !errors.Is(err, problem.Unavailable) {
 		t.Fatal(err)
 	}
-	p.finish <- nil
-	host.SetOnline(true)
-	check(t, <-done)
+}
+
+// Give the external test real command handling without exposing Boat setup
+// outside this test binary.
+func (s *Service) SetTestPower(calls chan bool, finish chan error) {
+	s.boat = &controlledPower{calls: calls, finish: finish}
 }

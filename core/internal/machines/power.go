@@ -7,6 +7,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
 )
@@ -42,6 +43,7 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 		default:
 		}
 		active, ready, draining := s.leases[id] > 0, c.ready, c.draining
+		wake := s.wakes[id]
 		s.mu.RUnlock()
 		var err error
 		attempted := active || protected
@@ -54,6 +56,17 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 			cancel()
 			if err == nil {
 				protected = active
+			}
+		}
+		// Keep the first power gate closed through the Host reconnect. The
+		// shared deadline belongs to the wake, not to whichever caller led it.
+		waking := active && wake.host != "" && !wake.failed
+		powerFailed := err != nil
+		if waking && !draining {
+			if powerFailed {
+				err = problem.Unavailable.Errorf("Could not wake the Machine. Try again.")
+			} else if err = s.waitForHost(wake.ctx, wake.host); err == context.DeadlineExceeded {
+				err = problem.Unavailable.Errorf("The Machine did not reconnect after waking. Try again.")
 			}
 		}
 		s.mu.Lock()
@@ -71,7 +84,7 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 			continue
 		}
 		if attempted {
-			if err != nil {
+			if powerFailed {
 				s.powerProblems[id] = true
 			} else {
 				delete(s.powerProblems, id)
@@ -82,7 +95,20 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 			s.mu.Unlock()
 			return
 		}
-		c.err = err
+		if waking {
+			wake.cancel()
+			if err == nil || err == errUpdating {
+				delete(s.wakes, id)
+			} else {
+				wake.failed = true
+				s.wakes[id] = wake
+			}
+		}
+		// A renewal cannot change a failed wake's answer while callers
+		// are still collecting it. The next first lease starts afresh.
+		if !wake.failed || !c.settled {
+			c.err = err
+		}
 		if !c.settled {
 			c.settled = true
 			close(ready)
@@ -111,6 +137,9 @@ func (s *Service) beginCycle(id id.Machine, token, environment string) {
 func (s *Service) holdLocked(id id.Machine, token, environment string) func() {
 	s.leases[id]++
 	if token != "" && s.leases[id] == 1 {
+		if s.wakes[id].failed {
+			delete(s.wakes, id)
+		}
 		if c := s.cycles[id]; c != nil {
 			c.ready, c.settled, c.err = make(chan struct{}), false, nil
 			c.notify()
@@ -127,6 +156,10 @@ func (s *Service) release(id id.Machine) {
 	s.leases[id]--
 	if s.leases[id] == 0 {
 		delete(s.leases, id)
+		if wake, ok := s.wakes[id]; ok && !wake.failed {
+			wake.cancel()
+			delete(s.wakes, id)
+		}
 		if c := s.cycles[id]; c != nil {
 			c.notify()
 		}
@@ -161,6 +194,9 @@ func (s *Service) drainPower(m id.Machine) <-chan struct{} {
 	defer s.mu.Unlock()
 	if c := s.cycles[m]; c != nil {
 		c.draining = true
+		if wake, ok := s.wakes[m]; ok {
+			wake.cancel()
+		}
 		c.notify()
 		return c.done
 	}
