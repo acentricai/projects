@@ -164,6 +164,7 @@ func (l *lab) addProject(t *testing.T, m api.AttachedMachine) (project string) {
 func TestManagerMachine(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
+	l.shell = "/bin/sh" // This terminal needs a real shell, not the lab's /bin/false.
 	l.boot(t, "core")
 	m := l.attach(t, l.install(t))
 	app := httptest.NewServer(http.NotFoundHandler())
@@ -177,7 +178,7 @@ func TestManagerMachine(t *testing.T) {
 	var ports []api.Port
 	check(t, l.request(t, "GET", path+"ports", "", nil, &ports))
 	if !slices.ContainsFunc(ports, func(p api.Port) bool { return int(p.Port) == port }) {
-		t.Fatal(ports)
+		t.Fatalf("the Manager cannot see its listener on port %d", port)
 	}
 	var preview api.Preview
 	check(t, l.request(t, "POST", path+"previews", "", api.CheckPreview{Port: uint16(port)}, &preview))
