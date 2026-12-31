@@ -3,6 +3,7 @@ package test
 import (
 	"archive/tar"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -113,6 +114,34 @@ func TestForgottenReply(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// With a command in the background there is nothing to report at first. The reminder
+// comes after the result.
+func TestForgottenResult(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.script(t, fmt.Sprintf(`[{"when":"without sending the human a message","steps":[{"calls":[{"id":"r","name":"send_message","arguments":{"to":"human","content":"42 km"}}]},{"finish":"Sent"}]},
+ {"when":"measured","steps":[{"finish":"42 km"}]},
+ {"when":"How far","steps":[{"calls":[{"id":"c","name":"bash","arguments":{"cwd":%q,"command":"until test -f open; do sleep .02; done; echo measured","wait":0,"timeout":60}}]},{"finish":"Waiting"}]}]`, l.dir))
+	path := l.create(t, l.attach(t, l.install(t)))
+	check(t, l.request(t, "POST", path+"/messages", "k", api.SendMessage{Content: "How far is it?"}, nil))
+	l.waitFor(t, path, "committed", "Waiting")
+	if _, reminders := l.turns(t, path); len(reminders) != 0 {
+		t.Fatal("a reminder before the result")
+	}
+	check(t, os.WriteFile(filepath.Join(l.dir, "open"), nil, 0600))
+	eventually(t, func() error {
+		var c api.Conversation
+		check(t, l.request(t, "GET", path+"/messages", "", nil, &c))
+		if len(c.Messages) != 2 || c.Messages[1].Content != "42 km" {
+			return io.ErrNoProgress
+		}
+		return nil
+	})
+	if _, reminders := l.turns(t, path); len(reminders) != 1 {
+		t.Fatal("reminders:", reminders)
+	}
 }
 
 // home starts the Host of the lab again with a home directory of its own.

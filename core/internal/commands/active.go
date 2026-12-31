@@ -42,3 +42,15 @@ func Active(tx *store.Tx, agents []id.Agent) ([]Activity, error) {
 	}
 	return out, rows.Err()
 }
+
+// Background returns when the latest background command of an agent began that has not
+// delivered its result yet, or zero.
+func Background(tx *store.Tx, a id.Agent) (time.Time, error) {
+	var ms int64
+	err := tx.QueryRow(`SELECT coalesce(max(submitted), 0) FROM commands
+ WHERE agent=? AND kind='bash' AND delivery NOT IN ('','inline') AND acked=0`, a).Scan(&ms)
+	if err != nil || ms == 0 {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(ms).UTC(), nil
+}

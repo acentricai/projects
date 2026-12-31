@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,7 +25,8 @@ import (
 // The provider survives a crash, as the files of a real one do. Everything in process
 // belongs to the running Core.
 type world struct {
-	sentAt atomic.Int64 // When an agent last sent the person a message.
+	sentAt  atomic.Int64 // When an agent last sent the person a message.
+	command sync.Map     // By agent, when its background command began that is still running.
 
 	t      *testing.T
 	dir    string
@@ -147,6 +149,12 @@ func (w *world) open() {
 	p.loop, err = New(w.t.Context(), db, log, p)
 	check(w.t, err)
 	p.loop.ToldHuman = func(*store.Tx, team.Subject) (time.Time, error) { return time.UnixMilli(w.sentAt.Load()), nil }
+	p.loop.Background = func(_ *store.Tx, a id.Agent) (at time.Time, _ error) {
+		if v, ok := w.command.Load(a); ok {
+			at = v.(time.Time)
+		}
+		return at, nil
+	}
 	a, err := p.accounts.Register(w.t.Context(), "scripted", "Test", w.first)
 	check(w.t, err)
 	b, err := p.accounts.Register(w.t.Context(), "scripted", "Second", w.home)

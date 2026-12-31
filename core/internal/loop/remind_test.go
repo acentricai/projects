@@ -7,6 +7,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/provider"
+	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 )
@@ -177,4 +178,190 @@ func TestReminderPaused(t *testing.T) {
 	y := receive(t, w.turns)
 	contains(t, "the reminder", y.Request.Input, true, "since m1 reached you")
 	w.finish(a, y, "done")
+}
+
+// background starts a command that goes on after the turn. The function lets it end,
+// with a result for the agent.
+func (w *world) background(a team.Subject, ref string) (end func()) {
+	time.Sleep(3 * time.Millisecond)
+	w.command.Store(a.Agent, time.Now())
+	time.Sleep(3 * time.Millisecond)
+	return func() {
+		w.t.Helper()
+		w.command.Delete(a.Agent)
+		w.write(func(tx *store.Tx) error {
+			return w.loop.Enqueue(tx, a.Agent, Input{Key: "result-" + ref, Kind: KindBash, Delivery: team.Notice, Text: "42", Bash: &Bash{Ref: ref, Exit: "0", Duration: "45s"}})
+		})
+	}
+}
+
+// A command that the agent started after the message brings another turn, so there is
+// nothing to report before that one ends.
+func TestReminderCommand(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	server := w.background(a, "b1")
+	w.message(a, "m1", "human", team.Direct)
+	receive(t, w.turns).Finish("42")
+	y := receive(t, w.turns)
+	contains(t, "the reminder despite an old command", y.Request.Input, true, "since m1 reached you")
+	w.finish(a, y, "done")
+	server()
+	w.finish(a, receive(t, w.turns), "done")
+
+	for ref, answered := range map[string]bool{"m2": false, "m3": true} {
+		w.message(a, ref, "human", team.Direct)
+		x := receive(t, w.turns)
+		end := w.background(a, "for-"+ref)
+		w.finish(a, x, "Waiting")
+		w.message(a, "from-manager-"+ref, "manager", team.Direct)
+		w.finish(a, receive(t, w.turns), "Still waiting")
+		quiet(t, "a reminder while the command runs", w.turns)
+		w.restart()
+		end()
+		x = receive(t, w.turns)
+		contains(t, "the result", x.Request.Input, true, "42")
+		contains(t, "the result", x.Request.Input, false, "without sending the human")
+		if answered {
+			w.tell()
+			w.finish(a, x, "Sent")
+			continue
+		}
+		x.Finish("42")
+		x = receive(t, w.turns)
+		contains(t, "the reminder", x.Request.Input, true, "since m2 reached you")
+		w.finish(a, x, "done")
+	}
+	quiet(t, "another reminder", w.turns)
+	if all := w.reminders(a); len(all) != 2 {
+		t.Fatal(all)
+	}
+}
+
+// The result can come just before the turn ends. The model gets it with the next one.
+func TestReminderResultWaits(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.message(a, "m1", "human", team.Direct)
+	x := receive(t, w.turns)
+	end := w.background(a, "b1")
+	reached, release := faulttest.Block(t, "loop/run/returned")
+	x.Finish("Waiting")
+	receive(t, reached)
+	end()
+	release()
+	x = receive(t, w.turns)
+	contains(t, "the result", x.Request.Input, false, "without sending the human")
+	x.Finish("42")
+	x = receive(t, w.turns)
+	contains(t, "the reminder", x.Request.Input, true, "since m1 reached you")
+	w.finish(a, x, "done")
+}
+
+// A question that has nothing to do with the running command gets its reminder at once.
+// The one before still waits for the command.
+func TestReminderWhileOlderWaits(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	w.start()
+	w.message(a, "m1", "human", team.Direct)
+	x := receive(t, w.turns)
+	end := w.background(a, "b1")
+	w.finish(a, x, "Waiting")
+	w.message(a, "m2", "human", team.Direct)
+	receive(t, w.turns).Finish("42")
+	x = receive(t, w.turns)
+	contains(t, "the reminder", x.Request.Input, true, "since m2 reached you")
+	w.finish(a, x, "done")
+	archived := a
+	archived.Archived = true // A turn can settle after that.
+	w.write(func(tx *store.Tx) error { return w.loop.remind(tx, archived) })
+	end()
+	receive(t, w.turns).Finish("42")
+	x = receive(t, w.turns)
+	contains(t, "the reminder", x.Request.Input, true, "since m1 reached you")
+	w.finish(a, x, "done")
+
+	// The clock can go back.
+	w.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE inputs SET at=0 WHERE key LIKE 'reminder:%'`)
+		return err
+	})
+	w.message(a, "m3", "human", team.Direct)
+	receive(t, w.turns).Finish("42")
+	x = receive(t, w.turns)
+	contains(t, "the reminder", x.Request.Input, true, "since m3 reached you")
+	w.finish(a, x, "done")
+	quiet(t, "another reminder", w.turns)
+}
+
+// A subagent counts from what its parent last wrote to it. It can end without a report.
+// Nothing else would wake the parent then.
+func TestReminderSubagent(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	b := w.helper(a)
+	w.start()
+	delegate := func(ref string) (x *scripted.Turn) {
+		w.message(b, "task-"+ref, "parent", team.Direct)
+		x = receive(t, w.turns)
+		contains(t, "the task", x.Request.Input, true, "What about task-"+ref)
+		time.Sleep(3 * time.Millisecond)
+		return x
+	}
+	reminded := func(ref string) {
+		t.Helper()
+		x := receive(t, w.turns)
+		contains(t, "the reminder", x.Request.Input, true, "since "+ref+" reached you")
+		w.finish(a, x, "done")
+	}
+
+	old := delegate("old")
+	w.message(a, "m1", "human", team.Direct)
+	receive(t, w.turns).Finish("42")
+	reminded("m1")
+	w.finish(b, old, "done")
+	quiet(t, "another reminder", w.turns)
+
+	// It goes on after its own command, and then ends without a report.
+	w.message(a, "m2", "human", team.Direct)
+	x := receive(t, w.turns)
+	y := delegate("two")
+	w.finish(a, x, "Waiting")
+	end := w.background(b, "b1")
+	w.finish(b, y, "Waiting")
+	quiet(t, "a reminder while the subagent waits", w.turns)
+	end()
+	y = receive(t, w.turns)
+	quiet(t, "a reminder while the subagent works", w.turns)
+	y.Finish("done")
+	reminded("m2")
+
+	// It reports.
+	w.message(a, "m3", "human", team.Direct)
+	x = receive(t, w.turns)
+	y = delegate("three")
+	w.finish(a, x, "Waiting")
+	w.message(a, "report", string(b.Agent), team.Direct)
+	x = receive(t, w.turns)
+	contains(t, "the report", x.Request.Input, false, "without sending the human")
+	w.finish(b, y, "done")
+	if all := w.reminders(a); len(all) != 2 {
+		t.Fatal("reminded during a turn", all)
+	}
+	x.Finish("42")
+	reminded("m3")
+
+	// Nobody knows when a paused one goes on.
+	w.message(a, "m4", "human", team.Direct)
+	x = receive(t, w.turns)
+	delegate("four")
+	w.pause(b)
+	x.Finish("Waiting")
+	reminded("m4")
+	if all := w.reminders(a); len(all) != 4 {
+		t.Fatal(all)
+	}
 }

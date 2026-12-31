@@ -154,6 +154,8 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 
 Nobody sees the final response of a turn, but some models put their answer there. If a committed turn took in a direct message from the owner and the agent has not sent the owner anything since the model got it, Core gives the agent one more turn with a reminder. It is stored together with the commit, so there is at most one for each message, also after a crash. Core never sends the final response itself, because it is often only "Waiting for results".
 
+**The reminder waits for work that began after the message:** a background command, or a subagent that the agent wrote to. Core looks again at the end of the turn that receives the result, and when a subagent finishes a turn, because it may not report. Older work does not count, because a development server can run for days.
+
 ### When a provider fails
 
 - **An account is refused while a turn runs:** Core still settles the turn, so the agent can go on with another account. Only if that fails is the turn offered as stuck.
