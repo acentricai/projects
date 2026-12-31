@@ -250,6 +250,12 @@ func TestTemplateRecovery(t *testing.T) {
 			runs, saves := b.runs, b.saves
 			check(t, s.runTemplate(t.Context(), sampleProject))
 			v = readDraft(t, s)
+			if point == "save/before-request" {
+				if saves != 0 {
+					t.Fatal("request was sent before the interruption")
+				}
+				saves = 1 // recover by publishing the same builder, never rerunning the script
+			}
 			if v.Busy || v.Active != (saves == 1) || b.runs != runs || b.saves != saves || len(b.notices) != 1 || b.deleted < 1 {
 				t.Fatalf("repeated or lost build: %+v", v)
 			}
