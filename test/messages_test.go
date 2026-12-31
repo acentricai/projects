@@ -97,6 +97,24 @@ func TestOwnerMessages(t *testing.T) {
 	}
 }
 
+// The model writes its answer only into the final response. After a reminder it sends it.
+func TestForgottenReply(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.script(t, `[{"when":"How far","steps":[{"finish":"42 km"}]},
+ {"when":"without sending the human a message","steps":[{"calls":[{"id":"r","name":"send_message","arguments":{"to":"human","content":"42 km"}}]},{"finish":"Sent"}]}]`)
+	path := l.create(t, l.attach(t, l.install(t)))
+	check(t, l.request(t, "POST", path+"/messages", "k", api.SendMessage{Content: "How far is it?"}, nil))
+	eventually(t, func() error {
+		var c api.Conversation
+		check(t, l.request(t, "GET", path+"/messages", "", nil, &c))
+		if len(c.Messages) != 2 || c.Messages[1].Content != "42 km" {
+			return io.ErrNoProgress
+		}
+		return nil
+	})
+}
+
 // home starts the Host of the lab again with a home directory of its own.
 func (l *lab) home(t *testing.T) string {
 	t.Helper()

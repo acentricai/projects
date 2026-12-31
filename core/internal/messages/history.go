@@ -10,6 +10,7 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
 )
 
 // A page has at most this many messages, and fewer if they are long. It always has
@@ -128,6 +129,16 @@ func Unread(tx *store.Tx, member id.Member) (number int64, err error) {
 func LastAt(tx *store.Tx, member id.Member) (time.Time, error) {
 	var at int64
 	err := tx.QueryRow(`SELECT at FROM messages WHERE member=? ORDER BY number DESC LIMIT 1`, member).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(at).UTC(), err
+}
+
+// ToldHuman returns when an agent last sent the owner a message, or zero.
+func ToldHuman(tx *store.Tx, who team.Subject) (time.Time, error) {
+	var at int64
+	err := tx.QueryRow(`SELECT at FROM messages WHERE member=? AND recipient='human' AND sender=? ORDER BY number DESC LIMIT 1`, who.Member, who.Address()).Scan(&at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, nil
 	}

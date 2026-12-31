@@ -66,7 +66,10 @@ func TestInvalidInputInHandoff(t *testing.T) {
 	}
 	contains(t, "notice", next.Request.Input, true, "m7", "Tell the human", "images")
 	contains(t, "notice", next.Request.Input, false, bad.Text)
-	w.finish(a, next, "done")
+	next.Finish("done")
+	reminder := receive(t, w.turns) // The human still has to hear of it.
+	contains(t, "reminder", reminder.Request.Input, true, "since m7 reached you")
+	w.finish(a, reminder, "done")
 }
 
 func TestRefusalSurvivesRestart(t *testing.T) {
