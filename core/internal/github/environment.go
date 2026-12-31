@@ -87,8 +87,14 @@ func (g *Service) environment(ctx context.Context, forHost bool) (map[string]str
 	}
 	if forHost {
 		// Git identities fit on one line. Never use the account's email.
-		name = strings.Join(strings.Fields(strings.ReplaceAll(name, "\x00", " ")), " ")
-		if name == "" {
+		name = strings.Map(func(r rune) rune {
+			if r < ' ' {
+				return ' '
+			}
+			return r
+		}, name)
+		// Git rejects names made up entirely of these characters.
+		if strings.Trim(strings.TrimSpace(name), ` ,:;<>"'\`) == "" {
 			name = login
 		}
 		env[link.GitNameEnv] = name

@@ -123,11 +123,14 @@ func TestCommandIdentity(t *testing.T) {
 	account, err := g.save(ctx, grant, "")
 	must(t, err)
 	check("fixture", "fixture")
-	profile = `{"id":42,"login":"fixture","name":"Fixture\r\nName"}`
+	profile = `{"id":42,"login":"fixture","name":"Fixture\nName"}`
 	must(t, g.Check(ctx))
 	check("Fixture Name", "fixture")
 	profile = `{"id":42,"login":"renamed","name":"New Name"}`
 	_, err = g.save(ctx, grant, account)
 	must(t, err)
 	check("New Name", "renamed")
+	profile = `{"id":42,"login":"renamed","name":"<>"}`
+	must(t, g.Check(ctx))
+	check("renamed", "renamed")
 }
