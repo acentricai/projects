@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
+	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -363,5 +364,34 @@ func TestReminderSubagent(t *testing.T) {
 	reminded("m4")
 	if all := w.reminders(a); len(all) != 4 {
 		t.Fatal(all)
+	}
+}
+
+// At a limit a subagent goes on by itself. With another choice it no longer does.
+func TestReminderSubagentReady(t *testing.T) {
+	w := newWorld(t, nil)
+	a := w.member()
+	b := w.helper(a)
+	w.start()
+	w.message(a, "m1", "human", team.Direct)
+	x := receive(t, w.turns)
+	time.Sleep(3 * time.Millisecond)
+	w.message(b, "task", "parent", team.Direct)
+	y := receive(t, w.turns)
+	var limit error = &provider.LimitError{Kind: provider.UsageLimit, ResetsAt: soon(time.Hour)}
+	w.reason.Store(&limit)
+	y.Lose(provider.NativeRunInterrupted, "")
+	w.wait(b, "limited", func(st Status) bool { return st.Phase == "" && st.Waiting == Limit && st.Inputs == 1 })
+	w.finish(a, x, "Waiting")
+	quiet(t, "a reminder while the subagent waits for the reset", w.turns)
+
+	w.write(func(tx *store.Tx) error { return w.loop.ChoiceChanged(tx, []id.Agent{b.Agent}) })
+	w.message(a, "m2", "manager", team.Direct)
+	receive(t, w.turns).Finish("done")
+	x = receive(t, w.turns)
+	contains(t, "the reminder", x.Request.Input, true, "since m1 reached you")
+	w.finish(a, x, "done")
+	if st := w.status(b); st.Waiting != Ready || st.Inputs != 1 {
+		t.Fatal(st)
 	}
 }

@@ -89,7 +89,8 @@ func (s *Service) remind(tx *store.Tx, who team.Subject) error {
 // underway is when the latest work began that still brings the agent another turn: a
 // background command, or what it last wrote to a subagent that is busy. The end of a
 // turn is too early to remind it of a message that is older than that. Work from before
-// the message does not count, because a development server can run for days.
+// the message does not count, because a development server can run for days. Nor does a
+// subagent that only a person or a direct message can continue.
 func (s *Service) underway(tx *store.Tx, who team.Subject) (since int64, err error) {
 	started, err := s.Background(tx, who.Agent)
 	if err != nil {
@@ -111,7 +112,8 @@ func (s *Service) underway(tx *store.Tx, who team.Subject) (since int64, err err
 		var busy bool
 		err := tx.QueryRow(`SELECT coalesce((SELECT max(at) FROM inputs WHERE agent=?1 AND json_extract(body, '$.from')='parent'), 0),
  EXISTS(SELECT 1 FROM turns WHERE agent=?1 AND state IN ('active', 'uncertain')) OR EXISTS(SELECT 1 FROM inputs WHERE agent=?1 AND run IS NULL)
- WHERE NOT EXISTS (SELECT 1 FROM loops WHERE agent=?1 AND (paused OR problem<>''))`, a).Scan(&at, &busy)
+ WHERE NOT EXISTS (SELECT 1 FROM loops WHERE agent=?1 AND (paused OR problem<>''))
+ AND NOT EXISTS (SELECT 1 FROM waits WHERE agent=?1 AND due<0)`, a).Scan(&at, &busy)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
