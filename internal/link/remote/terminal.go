@@ -13,6 +13,9 @@ import (
 	"github.com/acentricai/projects/internal/link/transport"
 )
 
+// closeLimit is how long a Host may take to accept the last input.
+const closeLimit = 2 * time.Second
+
 // A terminal ID survives reattachment. A handle belongs to exactly one
 // attachment on this session. Late input can't reach a replacement.
 type attachment struct {
@@ -21,6 +24,11 @@ type attachment struct {
 }
 
 func (s *server) attach(ctx context.Context, st transport.Stream, q request) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	opened := make(chan m.Terminal, 1)
+	defer close(opened)
+	go func() { takeInput(st, opened); cancel() }()
 	var term m.Terminal
 	var err error
 	if q.Op == "openTerminal" {
@@ -43,6 +51,7 @@ func (s *server) attach(ctx context.Context, st transport.Stream, q request) err
 	}()
 	stop := context.AfterFunc(ctx, func() { term.Close() })
 	defer stop()
+	opened <- term
 	if err := writeValue(st, attachment{handle, term.Info()}); err != nil {
 		return err
 	}
@@ -51,6 +60,37 @@ func (s *server) attach(ctx context.Context, st transport.Stream, q request) err
 	}
 	code, err := term.Wait(ctx)
 	return respond(st, code, err)
+}
+
+// takeInput takes input and sizes in the order in which they come, without an answer,
+// so that typing does not wait for the network. It returns when the client has left. A
+// Core that knows only version 1 of the protocol sends nothing here, but uses control.
+func takeInput(st transport.Stream, opened <-chan m.Terminal) {
+	var term m.Terminal
+	var reader frameReader
+	for {
+		kind, data, err := reader.read(st)
+		if err != nil {
+			return
+		}
+		if term == nil {
+			if term = <-opened; term == nil {
+				return
+			}
+		}
+		// If the terminal takes no more, its output says why, such as with an exit code.
+		switch kind {
+		case dataFrame:
+			_, _ = term.Write(data)
+		case valueFrame:
+			var size m.TerminalSize
+			if decode(data, &size) == nil {
+				_ = term.Resize(context.Background(), size)
+			}
+		default:
+			return
+		}
+	}
 }
 
 func (s *server) control(ctx context.Context, st transport.Stream, q request) error {
@@ -104,7 +144,8 @@ func (c *machineAPI) attach(ctx context.Context, q request) (m.Terminal, error) 
 		op.Reset()
 		return nil, invalid("invalid terminal attachment")
 	}
-	t := &terminal{client: op.client, stream: op.Stream, handle: a.Handle, info: a.Info, done: make(chan struct{})}
+	t := &terminal{client: op.client, stream: op.Stream, handle: a.Handle, info: a.Info, done: make(chan struct{}), left: make(chan struct{})}
+	t.direct = op.client.session.HostProtocol() >= 2
 	t.ready = sync.NewCond(&t.mu)
 	go t.receive()
 	return t, nil
@@ -116,7 +157,9 @@ type terminal struct {
 	client  *Client
 	stream  transport.Stream
 	handle  string
-	done    chan struct{}
+	direct  bool          // The Host takes input on the stream. See takeInput.
+	done    chan struct{} // Closed with ended.
+	left    chan struct{} // Closed when the Host sends nothing more.
 	writeMu sync.Mutex
 	mu      sync.Mutex
 	ready   *sync.Cond
@@ -145,6 +188,7 @@ func (t *terminal) finish(code int, err error) bool {
 }
 
 func (t *terminal) receive() {
+	defer close(t.left)
 	defer t.stream.Close()
 	var reader frameReader
 	for {
@@ -161,9 +205,9 @@ func (t *terminal) receive() {
 		switch kind {
 		case dataFrame:
 			t.mu.Lock()
-			if t.ended {
+			if t.ended { // Closed here. The Host may still take input.
 				t.mu.Unlock()
-				return
+				continue
 			}
 			if t.pending.Len()+len(data) > 4<<20 {
 				t.mu.Unlock()
@@ -234,6 +278,14 @@ func (t *terminal) Write(p []byte) (int, error) {
 			return written, err
 		}
 		chunk := p[:min(len(p), chunkSize)]
+		if t.direct {
+			if err := writeFrame(t.stream, dataFrame, chunk); err != nil {
+				return written, t.lost(err)
+			}
+			written += len(chunk)
+			p = p[len(chunk):]
+			continue
+		}
 		n, err := call[int](context.Background(), &t.client.machineAPI, request{Op: "input", Handle: t.handle, Input: chunk})
 		if err != nil {
 			return written, err
@@ -247,14 +299,37 @@ func (t *terminal) Write(p []byte) (int, error) {
 	return written, nil
 }
 
+// lost says why the stream takes no more.
+func (t *terminal) lost(err error) error {
+	if ended := t.writable(); ended != nil {
+		return ended
+	}
+	select {
+	case <-t.client.Done():
+		return m.ErrOffline
+	default:
+		return err
+	}
+}
+
 func (t *terminal) Resize(ctx context.Context, size m.TerminalSize) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := t.writable(); err != nil {
 		return err
 	}
 	if err := size.Validate(); err != nil {
 		return err
 	}
-	if err := t.client.action(ctx, request{Op: "resize", Handle: t.handle, Size: size}); err != nil {
+	if t.direct {
+		t.writeMu.Lock()
+		err := writeValue(t.stream, size)
+		t.writeMu.Unlock()
+		if err != nil {
+			return t.lost(err)
+		}
+	} else if err := t.client.action(ctx, request{Op: "resize", Handle: t.handle, Size: size}); err != nil {
 		return err
 	}
 	t.mu.Lock()
@@ -266,6 +341,18 @@ func (t *terminal) Resize(ctx context.Context, size m.TerminalSize) error {
 func (t *terminal) Close() error {
 	if !t.finish(0, m.ErrDetached) {
 		return nil
+	}
+	// What was written before still arrives, unless a program there does not read it.
+	if t.direct && t.writeMu.TryLock() {
+		err := t.stream.CloseWrite()
+		t.writeMu.Unlock()
+		if err == nil {
+			select {
+			case <-t.left:
+				return nil
+			case <-time.After(closeLimit):
+			}
+		}
 	}
 	t.stream.Reset()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

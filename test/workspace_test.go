@@ -3,9 +3,11 @@ package test
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -75,6 +77,67 @@ func TestTerminalOutlivesCore(t *testing.T) {
 	if len(list) != 0 {
 		t.Fatal(list)
 	}
+}
+
+// Typing on a Machine far away waits for the distance once, not once for every key.
+func TestTypingFarAway(t *testing.T) {
+	t.Parallel()
+	l := newLab(t)
+	l.shell, l.distance = "/bin/sh", 100*time.Millisecond
+	l.boot(t, "core")
+	m := l.attach(t, l.install(t))
+	l.crash(t)
+	path := "/projects/" + l.addProject(t, m) + "/manager/terminal"
+	l.boot(t, "core")
+	l.waitForHost(t)
+	conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: onSocket(l.dir + "/client.sock")})
+	check(t, err)
+	defer conn.CloseNow()
+	check(t, conn.Write(t.Context(), websocket.MessageText, []byte(`{"cols":80,"rows":24}`)))
+	send := func(text string) {
+		t.Helper()
+		check(t, conn.Write(t.Context(), websocket.MessageBinary, []byte(text)))
+	}
+	until := func(text string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		for seen := ""; !strings.Contains(seen, text); {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				t.Fatalf("waiting for %q: %v after %q", text, err, seen)
+			}
+			seen += string(data)
+		}
+	}
+	until(`"ready"`)
+	send(`PS1=ne""xt` + "\n")
+	until("next")
+
+	line := strings.Repeat("0123456789", 5)
+	begin := time.Now()
+	for _, key := range line {
+		send(string(key))
+	}
+	until(line)
+	if took := time.Since(begin); took < 200*time.Millisecond || took > 3*time.Second { // 50 keys, one after the other, take 10 seconds.
+		t.Error(took)
+	}
+	send("\x03") // Drops the line.
+	until("next")
+	// The last command arrives although its sender leaves.
+	check(t, conn.Write(t.Context(), websocket.MessageText, []byte(`{"type":"resize","cols":77,"rows":11}`)))
+	for _, key := range "stty size > " + l.dir + "/size\n" {
+		send(string(key))
+	}
+	check(t, conn.Close(websocket.StatusNormalClosure, ""))
+	eventually(t, func() error {
+		data, err := os.ReadFile(filepath.Join(l.dir, "size"))
+		if err == nil && string(data) != "11 77\n" {
+			err = fmt.Errorf("got %q", data)
+		}
+		return err
+	})
 }
 
 // addProject gives a Machine to the Manager of a new project. Core must be stopped.
