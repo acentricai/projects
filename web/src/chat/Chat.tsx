@@ -15,7 +15,7 @@ import type { Mailbox, Thread } from "./history.ts";
 import { MachineNotice } from "./MachineNotice.tsx";
 import { memberList } from "./members.ts";
 import { ModelPicker } from "./ModelPicker.tsx";
-import { allows, sameChoice, useModels } from "./models.ts";
+import { sameChoice, useModels } from "./models.ts";
 import type { ChatRoute } from "./Sidebar.tsx";
 import { useDraft, useMailbox } from "./state.tsx";
 import { StuckNotice } from "./StuckNotice.tsx";
@@ -308,7 +308,7 @@ function RoomFooter({
   async function send(content: string) {
     if (disabled) return;
     if (signedOut) return notify(signedOut + " Sign in, or choose another model.", true);
-    if (!selected || !choice || !allows(selected.model, choice)) {
+    if (!choice || !models.usable(choice)) {
       showPicker(true);
       notify("Choose an available model to send a message.", true);
       return;
