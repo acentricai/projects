@@ -99,6 +99,46 @@ exec curl -qfsS --unix-socket "$HOME/control.sock" "http://local/$action"
 	return shutdown
 }
 
+// Only the disposable macOS runner can opt in to a real login service.
+// Keep even its plist under a private HOME and never stop a preexisting job.
+func launchAgent(t *testing.T, home string) func() {
+	t.Helper()
+	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" || os.Getenv("RUNNER_ENVIRONMENT") != "github-hosted" {
+		t.Fatal("expected a GitHub-hosted Apple Silicon runner")
+	}
+	const label = "projects-host-projects"
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	target := domain + "/" + label
+	check(t, exec.Command("/bin/launchctl", "print", domain).Run())
+	loaded := func() bool { return exec.Command("/bin/launchctl", "print", target).Run() == nil }
+	if loaded() {
+		t.Fatal("a personal Host is already installed")
+	}
+	// Use launchd, not personalSupervisor's shim, for every installation.
+	stop := func() {
+		t.Helper()
+		check(t, exec.Command("/bin/launchctl", "bootout", target).Run())
+		eventually(t, func() error {
+			if loaded() {
+				return errors.New("LaunchAgent still loaded")
+			}
+			return nil
+		})
+	}
+	t.Cleanup(func() {
+		if loaded() {
+			stop()
+		} else if !t.Failed() {
+			t.Error("reinstalled LaunchAgent is missing")
+		}
+		if !t.Failed() {
+			check(t, os.Remove(filepath.Join(home, "Library/LaunchAgents", label+".plist")))
+			check(t, os.RemoveAll(filepath.Join(home, ".projects-host")))
+		}
+	})
+	return stop
+}
+
 func TestPersonalMachine(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("personal installation requires a non-root test account")
@@ -114,12 +154,21 @@ func TestPersonalMachine(t *testing.T) {
 		check(t, cmd.Run())
 	}
 	build("v1.2.3")
-	l.boot(t, "core", "-host-releases", versions, "-machine-origin", "http://"+l.address)
+	l.script(t, `[{"when":"probe","steps":[{"calls":[{"id":"probe","name":"bash","arguments":{"command":"tools ping && exit 23"}}]}]}]`,
+		"-host-releases", versions, "-machine-origin", "http://"+l.address)
 	verifySignout(t, l)
 	home, err := os.MkdirTemp("/tmp", "personal-") // short Unix socket on macOS
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(home) })
-	stop := personalSupervisor(t, home)
+	path := home
+	var stop func()
+	if os.Getenv("TEST_LAUNCH_AGENT") == "1" {
+		t.Log("install and update a real macOS LaunchAgent")
+		path = "/usr/bin:/bin:/usr/sbin:/sbin"
+		stop = launchAgent(t, home)
+	} else {
+		stop = personalSupervisor(t, home)
+	}
 	issue := func(key string) api.MachineLink {
 		t.Helper()
 		r, err := http.NewRequestWithContext(t.Context(), "POST", "http://core/v1/machine-links", nil)
@@ -146,7 +195,7 @@ func TestPersonalMachine(t *testing.T) {
 		// Neither the command nor its output should appear in diagnostics.
 		cmd := exec.CommandContext(ctx, "/bin/sh")
 		cmd.Dir = home
-		cmd.Env = []string{"HOME=" + home, "PATH=" + home, "TMPDIR=" + home}
+		cmd.Env = []string{"HOME=" + home, "PATH=" + path, "TMPDIR=" + home}
 		cmd.Stdin = strings.NewReader(link.Command + "\n")
 		out, err := cmd.Output()
 		check(t, err)
@@ -249,6 +298,12 @@ echo $$`}
 	check(t, l.request(t, "GET", "/personal-machines", "", nil, &list))
 	if host("v1.2.4").ID != before.ID || len(list) != 1 || list[0].ID != again.ID || list[0].ID == first.ID {
 		t.Fatal("reinstall did not bind the same Host to the fresh Machine")
+	}
+	manager := l.create(t, api.AttachedMachine{ID: again.ID})
+	l.send(t, manager, "probe", "probe")
+	all := l.waitFor(t, manager, "committed", "Exit code 23")
+	if len(all) < 3 || !strings.Contains(string(all[2].Event), "pong") {
+		t.Fatal("missing tools response in the Manager's Bash result")
 	}
 }
 

@@ -25,7 +25,7 @@ jobs:
       - run: go test -count=1 ./host/... ./deploy/host
       - name: Core, Gateway and Host on Apple Silicon
         run: go test -v -count=1 ./test -run '^Test(PersonalMachine|Smoke|NativeToolsRestart|TerminalOutlivesCore|Preview)$'
-        env: { SYSTEM_TESTS: 1 }
+        env: { SYSTEM_TESTS: 1, TEST_LAUNCH_AGENT: 1 }
   build:
     if: ${{ !inputs.macos_only }}
     runs-on: ubuntu-24.04
