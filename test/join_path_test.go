@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -38,11 +39,29 @@ func (l *lab) send(t *testing.T, path, key, text string) api.Message {
 	return m
 }
 
+// transcript leaves out the turns in which the agent is only reminded to reply. Most
+// scripts here don't, see TestForgottenReply.
 func (l *lab) transcript(t *testing.T, path string) []api.Entry {
 	t.Helper()
-	var all []api.Entry
+	all, reminders := l.turns(t, path)
+	return slices.DeleteFunc(all, func(e api.Entry) bool { return reminders[string(e.Run)] != "" })
+}
+
+// turns also returns the outcome of each turn that only has a reminder.
+func (l *lab) turns(t *testing.T, path string) (all []api.Entry, reminders map[string]string) {
+	t.Helper()
 	check(t, l.request(t, "GET", path+"/transcript", "", nil, &all))
-	return all
+	reminders = map[string]string{}
+	for _, e := range all {
+		if !strings.Contains(string(e.Event), "without sending the human a message since") {
+			continue
+		}
+		var origins []json.RawMessage
+		if check(t, json.Unmarshal(e.Origins, &origins)); len(origins) == 1 {
+			reminders[string(e.Run)] = e.Outcome
+		}
+	}
+	return all, reminders
 }
 
 // Read conversation snapshots only in response to a change on the stream.
