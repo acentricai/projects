@@ -146,11 +146,13 @@ test("shows a message that arrives just as the time of the last one is up", asyn
     let timeUp: () => void;
     const { setTimeout } = window;
     window.setTimeout = ((run: () => void, ms?: number) => {
-      if (ms === 3400) timeUp = run;
-      return setTimeout(run, ms);
+      if (ms !== 3400) return setTimeout(run, ms);
+      timeUp = run; // Only this test ends the time, however slow the computer is.
+      return 0;
     }) as typeof setTimeout;
     const write = navigator.clipboard.writeText.bind(navigator.clipboard);
     navigator.clipboard.writeText = async (text) => {
+      const first = timeUp; // The second message can already be on screen, with a time of its own.
       await write(text);
       if (!text.includes("/pair#")) return;
       const { postMessage } = MessagePort.prototype; // React draws when it gets one.
@@ -159,7 +161,7 @@ test("shows a message that arrives just as the time of the last one is up", asyn
         held.push(() => Reflect.apply(postMessage, this, message));
       };
       setTimeout(() => {
-        timeUp();
+        first();
         MessagePort.prototype.postMessage = postMessage;
         for (const send of held) send();
       });
