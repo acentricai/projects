@@ -16,6 +16,7 @@ from pathlib import Path
 
 mode, *args = sys.argv[1:]
 state, backups, release = map(Path, args)
+daily_pattern = r'daily-\d{8}T\d{6}Z\.[a-f0-9]{64}\.tar\.gz'
 services = ('core', 'gateway')
 dirs = [state / ('projects-' + service) for service in services]
 
@@ -30,9 +31,11 @@ def snapshot(source, dest):
     # restarting the copy, and the read transaction ends before compression.
     with closing(sqlite3.connect(source.as_uri() + '?mode=ro', uri=True)) as db:
         db.execute('BEGIN')
-        db.execute('SELECT count(*) FROM sqlite_schema').fetchone()
+        pages = db.execute('PRAGMA page_count').fetchone()[0]
+        size = db.execute('PRAGMA page_size').fetchone()[0]
+        space(pages * size)
         with closing(sqlite3.connect(dest)) as out:
-            db.backup(out, pages=1024, progress=lambda *_: space())
+            db.backup(out, pages=1024, progress=lambda *_: space(1024 * size))
             if out.execute('PRAGMA quick_check').fetchone() != ('ok',):
                 sys.exit('Backup failed: invalid SQLite snapshot')
     owner = source.parent.stat()
@@ -95,7 +98,7 @@ class Output:
 
     def write(self, data):
         if self.file.tell() >= self.next:
-            space()
+            space(4 << 20)
             self.next = self.file.tell() + (4 << 20)
         return self.file.write(data)
 
@@ -110,6 +113,7 @@ def archive(temp):
     items = list(entries(daily, temp))
     if daily:
         digest = fingerprint(items)
+        days = newest(backups, daily_pattern)
         if days and days[0].name.endswith('.' + digest + '.tar.gz'):
             print('Backup skipped: state unchanged')
             return
@@ -140,9 +144,10 @@ def newest(folder, pattern):
 os.umask(0o077)
 backups.mkdir(parents=True, exist_ok=True)
 backups.chmod(0o700)
-days = newest(backups, r'daily-\d{8}T\d{6}Z\.[a-f0-9]{64}\.tar\.gz')
 if mode == 'prune':
     releases = newest(release.parent, r'[a-f0-9]{40}(\.[a-f0-9]{12})?')
+    # Prefer the last working releases over failed candidates.
+    releases.sort(key=lambda p: (p / '.accepted').is_file(), reverse=True)
     for old in [p for p in releases if p != release and (p / 'commit').is_file()][4:]:
         shutil.rmtree(old)
 else:
@@ -153,5 +158,5 @@ else:
     with tempfile.TemporaryDirectory(dir=backups, prefix='.partial-') as folder:
         archive(Path(folder))
     history = newest(backups, r'\d{8}T\d{6}Z\.[a-zA-Z0-9_]{8}\.tar\.gz')
-    for old in newest(backups, r'daily-\d{8}T\d{6}Z\.[a-f0-9]{64}\.tar\.gz')[7:] + history[5:]:
+    for old in newest(backups, daily_pattern)[7:] + history[5:]:
         old.unlink()

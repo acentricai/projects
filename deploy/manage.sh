@@ -84,6 +84,11 @@ select_release() {
     elif [[ -L $unitdir/projects-caddy.service ]]; then
         "${ctl[@]}" disable --now projects-caddy.service
     fi
+    if [[ ! -f $1/projects-backup.timer && -L $unitdir/projects-backup.timer ]]; then
+        # Rolling back to a release from before there was a timer.
+        "${ctl[@]}" disable --now projects-backup.timer
+        rm -f "$unitdir"/projects-backup.{service,timer}
+    fi
     if [[ $(readlink "$root/current" || :) != "$1" ]]; then
         ln -sfn "$1" "$root/next"
         mv -Tf "$root/next" "$root/current"
@@ -92,6 +97,11 @@ select_release() {
     for unit in "${units[@]}"; do
         ln -sfn "$root/current/$unit" "$unitdir/$unit"
     done
+    if [[ -f $1/projects-backup.timer ]]; then
+        for unit in projects-backup.{service,timer}; do
+            ln -sfn "$root/current/$unit" "$unitdir/$unit"
+        done
+    fi
     "${ctl[@]}" daemon-reload
     # A sequence of deliberate restarts (install, rollback, restore) can hit
     # systemd's start limit even for a healthy service. Fresh units may not be
@@ -100,6 +110,9 @@ select_release() {
     "${ctl[@]}" restart "${units[@]}"
     bash "$root/current/manage.sh" healthy
     "${ctl[@]}" enable "${units[@]}"
+    if [[ -f $1/projects-backup.timer ]]; then
+        "${ctl[@]}" enable --now --force projects-backup.timer
+    fi
 }
 
 recover() {
@@ -107,6 +120,7 @@ recover() {
         echo "Restoring $previous" >&2
         select_release "$previous"
     else
+        "${ctl[@]}" disable --now projects-backup.timer || :
         "${ctl[@]}" disable --now "${units[@]}" || :
         rm -f "$root/current"
     fi
@@ -189,6 +203,7 @@ fi
 trap recover EXIT
 trap 'exit 1' HUP TERM INT
 if [[ -n $previous && $release != "$previous" ]]; then
+    touch "$previous/.accepted"
     "${ctl[@]}" stop projects-core projects-gateway
     backup
 fi
@@ -196,12 +211,7 @@ select_release "$release"
 ln -sfn "$release" "$root/next"
 mv -Tf "$root/next" "$root/accepted"
 trap - EXIT
-for unit in projects-backup.{service,timer}; do
-    ln -sfn "$root/current/$unit" "$unitdir/$unit"
-done
-"${ctl[@]}" daemon-reload
-"${ctl[@]}" enable --now --force projects-backup.timer
-backup prune "$release"
+backup prune "$release" || echo 'Could not prune old releases' >&2
 echo "Running $rev"
 # Do not issue a credential into CI output or a redirected install log.
 if [[ -z $previous && -t 1 ]]; then

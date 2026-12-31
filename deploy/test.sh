@@ -91,6 +91,14 @@ systemctl start projects-backup.service
 daily=(/var/backups/projects/daily-*.tar.gz)
 [[ ${#daily[@]} = 1 && $(stat -c %a "${daily[0]}") = 600 ]]
 
+# A sparse file larger than the disk should be refused before compression.
+large=/var/lib/projects-core/attachments/oversized
+truncate -s "$(df -B1 --output=size /var/backups/projects | tail -1 | tr -d ' ')" "$large"
+if bash "$release/manage.sh" daily >"$work/output" 2>&1; then fail 'No space check'; fi
+grep -q 'not enough space' "$work/output"
+rm "$large"
+[[ $(pids) = "$before" ]]
+
 # Restore just the archive into empty state paths. No old DB, WAL or key.
 systemctl stop projects-gateway projects-core
 mv /var/lib/projects-{core,gateway} "$work/"
