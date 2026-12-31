@@ -58,6 +58,49 @@ ln -sfn "$root/releases/$(printf '%040d' 1)" "$root/current"
 bash "$release/manage.sh" backup
 assert_running
 
+# Seed local-only project data without signing in or renting a Machine.
+systemctl stop projects-gateway projects-core
+runuser -u projects-core -- python3 -I - <<'PY'
+import sqlite3
+from pathlib import Path
+root = Path('/var/lib/projects-core')
+profile = root / 'accounts' / ('a-' + 'a' * 26)
+profile.mkdir(mode=0o700)
+(profile / 'fixture').write_text('profile')
+(root / 'attachments' / 'fixture').write_text('attachment')
+with sqlite3.connect(root / 'core.db') as db:
+    db.execute("INSERT INTO accounts(id,provider,name,created) VALUES(?,'codex','fixture',1)", (profile.name,))
+    db.execute("INSERT INTO projects(id,name,timezone,created) VALUES('pr-test','Restore me','UTC',1)")
+    db.execute("INSERT INTO machines(id,host,state) VALUES('m-test','h-test','attached')")
+    db.execute("INSERT INTO members(id,project,role,name,creator,machine,account,created) VALUES('mb-test','pr-test','manager','Manager','human','m-test',?,1)", (profile.name,))
+    db.execute("INSERT INTO agents(id,member,model,reasoning,persistent,instructions,cwd,created) VALUES('ag-test','mb-test','fixture','',0,'','',1)")
+PY
+systemctl start projects-core projects-gateway
+assert_running
+api() { curl -qfsS --unix-socket /var/lib/projects-core/operator.sock "http://localhost/v1/$1"; }
+projects=$(api projects)
+[[ $projects == *'Restore me'* ]]
+identity=$(api hosts/key)
+pids() { systemctl show -p MainPID --value projects-core projects-gateway; }
+before=$(pids)
+systemctl is-enabled --quiet projects-backup.timer
+systemctl is-active --quiet projects-backup.timer
+systemctl start projects-backup.service
+systemctl start projects-backup.service
+[[ $(pids) = "$before" ]]
+daily=(/var/backups/projects/daily-*.tar.gz)
+[[ ${#daily[@]} = 1 && $(stat -c %a "${daily[0]}") = 600 ]]
+
+# Restore just the archive into empty state paths. No old DB, WAL or key.
+systemctl stop projects-gateway projects-core
+mv /var/lib/projects-{core,gateway} "$work/"
+tar -C / -xzf "${daily[0]}" var/lib/projects-core var/lib/projects-gateway
+systemctl start projects-core projects-gateway
+assert_running
+[[ $(api projects) = "$projects" && $(api hosts/key) = "$identity" ]]
+cmp "$work/projects-core/attachments/fixture" /var/lib/projects-core/attachments/fixture
+cmp "$work"/projects-core/accounts/*/fixture /var/lib/projects-core/accounts/*/fixture
+
 # Serve the public origin through the actual proxy. Never request a public
 # certificate or install a trust root on the runner.
 stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")

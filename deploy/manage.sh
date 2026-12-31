@@ -73,7 +73,7 @@ healthy() {
 }
 
 backup() {
-    python3 -I "$(dirname "$(realpath "$0")")/backup.py" "${1:-backup}" "$state" "$backups" "${2:-$previous}"
+    python3 -I "${release:-$previous}/backup.py" "${1:-backup}" "$state" "$backups" "${2:-$previous}"
 }
 
 select_release() {
