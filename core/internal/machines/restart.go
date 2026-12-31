@@ -187,6 +187,7 @@ func (s *Service) restartStep(ctx context.Context, r record) (next, stop, issue 
 			issue = r.restartIssue
 		}
 		if st.State == "awake" {
+			s.refreshRoute(ctx, r.ID, r.Environment, r.token)
 			return "", "", issue
 		}
 		if st.State == "asleep" && time.Now().UnixMilli() >= r.resumeAfter {

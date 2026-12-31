@@ -231,3 +231,53 @@ func TestIncompatibleHostWithSavedCommand(t *testing.T) {
 		t.Fatal("durable command must still be held, never repeated")
 	}
 }
+
+type wakingHosts struct{ upgradeHosts }
+
+func (h wakingHosts) RefreshBoat(_ context.Context, host id.Host, endpoint string) error {
+	if host != "pinned" || endpoint != "wss://private" || h.u.starts.Load() == 0 {
+		return link.ErrInvalid
+	}
+	h.u.current.Store(hosts.Status{Online: true, Ready: true, Version: "v1.0.0"})
+	return nil
+}
+
+func TestWakeRefreshesDisconnectedRoute(t *testing.T) {
+	s, u := updateFixture(t)
+	s.hosts = wakingHosts{upgradeHosts{u}}
+	u.current.Store(hosts.Status{Problem: "connection"})
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	l, err := s.Acquire(ctx, "m")
+	check(t, err)
+	l.Release()
+	s.workers.Wait()
+	if u.installed.Load() != 0 || u.starts.Load() != 1 {
+		t.Fatal("expected one wake without any installation")
+	}
+}
+
+func TestNewReleaseRepairsExhaustedUpdate(t *testing.T) {
+	s, u := updateFixture(t)
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE machines SET update_issue='installation',update_target='v1.0.1',update_attempts=?,update_after=?`, maxUpdates, time.Now().Add(time.Hour).UnixMilli())
+		return err
+	}))
+	check(t, s.Start(t.Context(), Handlers{Installer: u}))
+	defer s.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	for {
+		changed := s.log.Next()
+		r, err := s.read(ctx, "m")
+		check(t, err)
+		if !r.updating && r.Version == "v1.1.0" && r.updateAttempts == 0 && r.updateIssue == "" {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("did not repair automatically")
+		case <-changed:
+		}
+	}
+}
