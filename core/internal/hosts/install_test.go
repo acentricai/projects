@@ -54,6 +54,7 @@ func TestInstallBound(t *testing.T) {
 		{"ambiguous", false, protocol.Pong, 2, "commit commit", true},
 		{"bad ping", false, "wrong", 0, "rollback", true},
 		{"existing", true, "wrong", 0, "rollback", true},
+		{"cold start", true, protocol.Pong, 0, "commit", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -82,7 +83,12 @@ func TestInstallBound(t *testing.T) {
 			spec := Spec{Target: "test", Root: "/tmp/mock", Scope: "user", Name: "example", Mode: "websocket", Address: "127.0.0.1:1000", Endpoint: "ws" + strings.TrimPrefix(server.URL, "http")}
 			reg := Registration{ID: id.Host(host.Info().ID), PublicKey: key.Peer().PublicKey, Mode: spec.Mode, Address: spec.Address}
 			if tc.existing {
-				register(t, svc, reg.PublicKey, spec.Endpoint)
+				before := spec.Endpoint
+				if tc.name == "cold start" {
+					before += "/?_generation=1&port=1"
+					spec.Endpoint += "/?_generation=2&port=1"
+				}
+				register(t, svc, reg.PublicKey, before)
 			}
 			d := Deployer{Dir: t.TempDir(), Core: svc}
 			const installer = "verified script"

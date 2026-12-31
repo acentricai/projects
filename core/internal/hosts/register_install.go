@@ -2,13 +2,14 @@ package hosts
 
 import (
 	"context"
+	"errors"
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )
 
-// RegisterInstall permits a retry only for the same key and route. The
+// RegisterInstall permits a retry only for the same pin and sandbox. The
 // installer must never revoke a pre-existing Host if verification fails.
 func (s *Service) RegisterInstall(ctx context.Context, reg Registration) (created bool, err error) {
 	if !(reg.Mode == "reverse-ws" && reg.Endpoint == "" || reg.Mode == "websocket" && reg.Endpoint != "") {
@@ -28,6 +29,9 @@ func (s *Service) RegisterInstall(ctx context.Context, reg Registration) (create
 		}
 		return nil
 	})
+	if known && reg.Mode == "websocket" && errors.Is(err, problem.Conflict) {
+		return false, s.refreshBoat(ctx, reg.ID, reg.PublicKey, reg.Endpoint)
+	}
 	if err != nil {
 		return false, err
 	}

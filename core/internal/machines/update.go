@@ -131,13 +131,13 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 		// A detached PTY holds no lease, but still belongs to the owner.
 		machine, err := s.hosts.Machine(r.Host)
 		if err != nil {
-			return "inspect"
+			return machineFailure(r.ID, "Machine Host update failed", "inspect", err)
 		}
 		check, stop := context.WithTimeout(ctx, 5*time.Second)
 		sessions, err := machine.ListTerminals(check)
 		stop()
 		if err != nil {
-			return "inspect"
+			return machineFailure(r.ID, "Machine Host update failed", "inspect", err)
 		}
 		if len(sessions) != 0 {
 			return "skip"
@@ -147,14 +147,14 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 	}
 	power, err := s.boat.Inspect(ctx, r.Environment, r.token)
 	if err != nil {
-		return "power"
+		return machineFailure(r.ID, "Machine Host update failed", "power", err)
 	}
 	if power.State != "awake" {
 		return "skip"
 	}
 	endpoint, run, err := s.boat.Installer(ctx, r.Environment, r.token)
 	if err != nil {
-		return "channel"
+		return machineFailure(r.ID, "Machine Host update failed", "channel", err)
 	}
 	// Mark the first operation that can stop the service. Only from here
 	// may recovery repeat the installer with no Host connection. A crash
@@ -163,10 +163,10 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 		_, err := tx.Exec(`UPDATE machines SET update_issue='installation' WHERE id=? AND updating`, r.ID)
 		return err
 	}); err != nil {
-		return "checkpoint"
+		return machineFailure(r.ID, "Machine Host update failed", "checkpoint", err)
 	}
-	// The same port request preserves Boat's URL and token. InstallBound
-	// verifies both the existing pin and route, probes the new running tools
+	// On a cold start only the Boat generation may change. InstallBound
+	// verifies the pin at that route, probes the new running tools
 	// and rolls back on failure. A retry recovers an interrupted journal.
 	fault.Point("machines/update/before-install")
 	spec := sandboxHost(r, endpoint, r.updateTarget)
@@ -177,7 +177,7 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 		return ctx.Err()
 	})
 	if err != nil {
-		return "installation"
+		return machineFailure(r.ID, "Machine Host update failed", "installation", err)
 	}
 	return ""
 }
