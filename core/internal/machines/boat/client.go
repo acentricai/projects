@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"io"
@@ -120,7 +119,7 @@ func (b *Client) request(ctx context.Context, base, method, path string, body, r
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return link.ErrUnavailable
+		return &Failure{cause: link.ErrUnavailable, Kind: "transport"}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -128,25 +127,28 @@ func (b *Client) request(ctx context.Context, base, method, path string, body, r
 		OK   bool
 		Code string
 	}
+	failed := func(kind string, cause error) error {
+		return &Failure{cause: cause, Kind: kind, HTTP: resp.StatusCode, Excerpt: Excerpt(string(data))}
+	}
 	if err != nil || json.Unmarshal(data, &envelope) != nil {
-		return link.ErrUnavailable
+		return failed("response", link.ErrUnavailable)
 	}
 	if !envelope.OK || resp.StatusCode/100 != 2 {
 		switch resp.StatusCode {
 		case 401, 403:
-			return link.ErrDenied
+			return failed("http", link.ErrDenied)
 		case 404:
-			return link.ErrNotFound
+			return failed("http", link.ErrNotFound)
 		case 409:
 			if envelope.Code == "idempotency_in_progress" {
 				return errCreating
 			}
-			return link.ErrConflict
+			return failed("http", link.ErrConflict)
 		}
-		return link.ErrUnavailable
+		return failed("http", link.ErrUnavailable)
 	}
 	if reply != nil && json.Unmarshal(data, reply) != nil {
-		return link.ErrUnavailable
+		return failed("response", link.ErrUnavailable)
 	}
 	return nil
 }
@@ -241,25 +243,7 @@ func (b *Client) Installer(ctx context.Context, id, token string) (string, func(
 	}
 	endpoint.Scheme = "wss"
 	run := func(ctx context.Context, script string, stdin []byte) ([]byte, error) {
-		if err := b.owned(ctx, id, token); err != nil {
-			return nil, err
-		}
-		body := map[string]any{"command": script, "timeoutSeconds": 90}
-		if len(stdin) > 0 {
-			body["command"] = "base64 -d | /bin/sh -c '" + strings.ReplaceAll(script, "'", "'\\''") + "'"
-			body["stdin"] = base64.StdEncoding.EncodeToString(stdin)
-		}
-		var result struct {
-			ExitCode *int
-			Stdout   string
-		}
-		if err := b.call(ctx, "POST", "/"+id+"/commands", body, &result); err != nil {
-			return nil, err
-		}
-		if result.ExitCode == nil || *result.ExitCode != 0 {
-			return nil, link.ErrUnavailable
-		}
-		return []byte(result.Stdout), nil
+		return b.installCommand(ctx, id, token, script, stdin)
 	}
 	return endpoint.String(), run, nil
 }
