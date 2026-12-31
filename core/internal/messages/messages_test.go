@@ -386,3 +386,34 @@ func TestUnreadsBatch(t *testing.T) {
 		return nil
 	}))
 }
+
+// Only what the agent itself sent to the owner answers the owner.
+func TestReminder(t *testing.T) {
+	o := newOffice(t)
+	o.loop.ToldHuman = ToldHuman
+	o.run()
+	question := o.must(o.person, string(o.member.Member), "How far is it?")
+	x := receive(t, o.turns)
+	time.Sleep(3 * time.Millisecond) // An answer never comes in the same moment.
+	o.must(o.member, "manager", "42 km")
+	o.must(o.stranger, "human", "Hello")
+	manager := receive(t, o.turns)
+	x.Finish("42 km")
+	y := receive(t, o.turns)
+	if !strings.Contains(y.Request.Input, "since "+question.Ref()+" reached you") {
+		t.Fatal(y.Request.Input)
+	}
+	o.must(o.member, "human", "42 km")
+	y.Finish("Sent")
+	manager.Finish("Noted")
+
+	o.must(o.person, string(o.member.Member), "And back?")
+	x = receive(t, o.turns)
+	time.Sleep(3 * time.Millisecond)
+	o.must(o.member, "human", "The same")
+	x.Finish("Sent")
+	o.must(o.person, string(o.member.Member), "Thanks")
+	if x = receive(t, o.turns); strings.Contains(x.Request.Input, "<system") {
+		t.Fatal(x.Request.Input)
+	}
+}
