@@ -19,21 +19,22 @@ import (
 
 // A cold start changes Boat's generation, not the sandbox, port or token.
 // Compare the rest of the address, including any future query parameters.
-func boatRoute(endpoint string) (string, bool) {
+func boatRoute(endpoint string) (string, string, bool) {
 	u, err := url.Parse(endpoint)
 	if err != nil || endpoint == "" || !validEndpoint(endpoint) {
-		return "", false
+		return "", "", false
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	if err != nil || len(q["_generation"]) != 1 {
-		return "", false
+		return "", "", false
 	}
-	if _, err := strconv.ParseUint(q.Get("_generation"), 10, 64); err != nil {
-		return "", false
+	generation := q.Get("_generation")
+	if _, err := strconv.ParseUint(generation, 10, 64); err != nil {
+		return "", "", false
 	}
 	q.Del("_generation")
 	u.RawQuery = q.Encode()
-	return u.String(), true
+	return u.String(), generation, true
 }
 
 // RefreshBoat is called after a wake or a replacement, with an address from
@@ -62,8 +63,8 @@ func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.Publ
 	if endpoint == r.endpoint {
 		return nil
 	}
-	a, ok := boatRoute(r.endpoint)
-	b, valid := boatRoute(endpoint)
+	a, _, ok := boatRoute(r.endpoint)
+	b, generation, valid := boatRoute(endpoint)
 	if !ok || !valid || a != b {
 		return problem.Conflict
 	}
@@ -77,16 +78,16 @@ func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.Publ
 		return problem.Conflict
 	}
 	d := binding.dials
-	if err := d.acquire(ctx); err != nil {
+	if err := d.acquire(ctx, nil); err != nil {
 		return err
 	}
 	defer d.release()
 	if s.binding(h) != binding {
 		return problem.Conflict
 	}
-	conn, err := d.open(ctx, endpoint)
+	conn, err := d.open(ctx, endpoint, generation)
 	for err != nil && ctx.Err() == nil {
-		conn, err = d.open(ctx, endpoint)
+		conn, err = d.open(ctx, endpoint, generation)
 	}
 	if err != nil {
 		return err

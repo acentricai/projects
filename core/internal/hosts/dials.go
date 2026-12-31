@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/id"
@@ -26,7 +27,7 @@ type dialPace struct {
 }
 
 func (p *dialPace) forHost(h id.Host) *boatDials {
-	return &boatDials{host: h, pace: p, turn: make(chan struct{}, 1)}
+	return &boatDials{host: h, pace: p}
 }
 
 func (p *dialPace) wait(ctx context.Context) error {
@@ -55,33 +56,60 @@ func waitUntil(ctx context.Context, at time.Time) error {
 }
 
 // The saved-route reconnect and the new-generation pin check take turns
-// on the same Host. Neither gets to ignore the other's Retry-After. A
-// response from one unverified endpoint cannot lock out other Hosts.
+// on the same Host. Only a pin check can interrupt a saved-route dial.
 type boatDials struct {
-	host   id.Host
-	pace   *dialPace
-	turn   chan struct{}
-	retry  time.Time
-	status int
+	host id.Host
+	pace *dialPace
+
+	mu        sync.Mutex
+	done      chan struct{}
+	interrupt context.CancelFunc
+
+	// Accessed only by the caller holding the turn.
+	generation string
+	retry      time.Time
+	status     int
 }
 
-func (d *boatDials) acquire(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case d.turn <- struct{}{}:
-		return nil
+// A pin check passes nil. Wait for the interrupted dial to unwind so there
+// is still only one request in flight. Never hold mu over network I/O.
+func (d *boatDials) acquire(ctx context.Context, interrupt context.CancelFunc) error {
+	for ctx.Err() == nil {
+		d.mu.Lock()
+		done := d.done
+		if done == nil {
+			d.done, d.interrupt = make(chan struct{}), interrupt
+			d.mu.Unlock()
+			return nil
+		}
+		if interrupt == nil && d.interrupt != nil {
+			d.interrupt()
+		}
+		d.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-done:
+		}
 	}
+	return ctx.Err()
 }
 
-func (d *boatDials) release() { <-d.turn }
+func (d *boatDials) release() {
+	d.mu.Lock()
+	close(d.done)
+	d.done, d.interrupt = nil, nil
+	d.mu.Unlock()
+}
 
 func (d *boatDials) connect(ctx context.Context, endpoint string) (net.Conn, error) {
-	if err := d.acquire(ctx); err != nil {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if err := d.acquire(ctx, cancel); err != nil {
 		return nil, err
 	}
 	defer d.release()
-	return d.open(ctx, endpoint)
+	return d.open(ctx, endpoint, "")
 }
 
 // Keep only the status. The provider URL, body and raw WebSocket error can
@@ -92,15 +120,28 @@ func (s handshakeStatus) Error() string { return fmt.Sprintf("Host WebSocket: HT
 func (s handshakeStatus) Unwrap() error { return link.ErrOffline }
 
 func retryAt(now time.Time, value string) time.Time {
-	if seconds, err := strconv.ParseUint(value, 10, 31); err == nil {
-		return now.Add(time.Duration(seconds) * time.Second)
+	// This advice comes from an unverified endpoint. Never let it lock a
+	// Host out indefinitely, even on overflow or a bad server clock.
+	const limit = 2 * time.Minute
+	seconds, err := strconv.ParseUint(value, 10, 64)
+	if err == nil || errors.Is(err, strconv.ErrRange) {
+		return now.Add(time.Duration(min(seconds, uint64(limit/time.Second))) * time.Second)
 	}
 	at, _ := http.ParseTime(value)
+	if at.After(now.Add(limit)) {
+		return now.Add(limit)
+	}
 	return at
 }
 
 // Caller owns the Host turn, never a service or database lock.
-func (d *boatDials) open(ctx context.Context, endpoint string) (net.Conn, error) {
+func (d *boatDials) open(ctx context.Context, endpoint, generation string) (net.Conn, error) {
+	// Only a pin check supplies a new generation. An old unavailable
+	// service doesn't delay its replacement, but an explicit rate limit
+	// (429) can cover both routes. A retry of the same check still waits.
+	if generation != "" && generation != d.generation && d.status != http.StatusTooManyRequests {
+		d.retry, d.status = time.Time{}, 0
+	}
 	err := waitUntil(ctx, d.retry)
 	if err == nil {
 		err = d.pace.wait(ctx)
@@ -115,6 +156,10 @@ func (d *boatDials) open(ctx context.Context, endpoint string) (net.Conn, error)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	ws, resp, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client})
 	if err != nil {
+		if ctx.Err() != nil && resp == nil {
+			return nil, ctx.Err()
+		}
+		d.generation = generation
 		now := time.Now()
 		d.retry = now.Add(time.Second)
 		if resp == nil {
