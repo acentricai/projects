@@ -117,7 +117,7 @@ func (j job) written() (time.Time, error) {
 // leaves a directory that holds no record, since a launch may be about to
 // claim it. The directory moves aside first, so its ID is free at once and a
 // failure leaves nothing half removed under that ID.
-func (j job) forget(cutoff time.Time) error {
+func (d *Daemon) forget(j job, cutoff time.Time) error {
 	lock, err := j.tryLock()
 	if err != nil {
 		return err
@@ -127,6 +127,9 @@ func (j job) forget(cutoff time.Time) error {
 	}
 	defer lock.Close()
 	r, readErr := j.read()
+	if _, live := d.supervisors.Load(j); live && readErr == nil && !r.Command.State.Done() {
+		return fmt.Errorf("%w: command is running", machines.ErrConflict)
+	}
 	if cutoff.IsZero() {
 		if errors.Is(readErr, machines.ErrNotFound) {
 			return readErr
@@ -164,12 +167,16 @@ func removeTree(path string) error {
 	return os.RemoveAll(path)
 }
 
-// An unfinished record with no lock owner has lost its supervisor. Re-read
-// under the lock in case the process finished between the read and the lock.
-func (j job) snapshot() (record, error) {
+// A supervisor we launched can still be writing even if its file lock
+// appears free after a cold resume. After a daemon restart the inherited
+// lock alone protects the command. Re-read under it before declaring loss.
+func (d *Daemon) snapshot(j job) (record, error) {
 	r, err := j.read()
 	if err != nil || r.Command.State.Done() {
 		return r, err
+	}
+	if _, live := d.supervisors.Load(j); live {
+		return r, nil
 	}
 	lock, err := j.tryLock()
 	if err != nil || lock == nil {

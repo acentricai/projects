@@ -80,12 +80,16 @@ func (api *machineAPI) begin(ctx context.Context, q request) (*operation, error)
 	}
 	c := api.resolve()
 	if c == nil {
-		return nil, m.ErrOffline
+		return nil, m.ErrNotSent
 	}
 	st, err := c.session.OpenStream(ctx)
+	if err == m.ErrOffline {
+		return nil, m.ErrNotSent
+	}
 	if err != nil {
 		return nil, err
 	}
+	// From the first write onward even a disconnect is ambiguous.
 	op := &operation{Stream: st, ctx: ctx, client: c, stop: context.AfterFunc(ctx, func() { st.Reset() })}
 	if err := writeValue(st, q); err != nil {
 		op.stop()

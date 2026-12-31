@@ -152,12 +152,13 @@ func (d *Daemon) OpenOutput(ctx context.Context, id machines.CommandID, opts mac
 		src = io.LimitReader(f, max(0, file.Size()-opts.Offset))
 	}
 	return &logReader{
-		ctx: ctx, job: j, file: f, src: src, closed: make(chan struct{}),
+		daemon: d, ctx: ctx, job: j, file: f, src: src, closed: make(chan struct{}),
 		follow: opts.Follow && !cmd.State.Done(),
 	}, nil
 }
 
 type logReader struct {
+	daemon *Daemon
 	ctx    context.Context
 	job    job
 	file   *os.File
@@ -180,7 +181,7 @@ func (r *logReader) Read(p []byte) (int, error) {
 		if !r.follow || n > 0 || !errors.Is(err, io.EOF) {
 			return n, err
 		}
-		state, err := r.job.snapshot()
+		state, err := r.daemon.snapshot(r.job)
 		if err != nil {
 			return 0, err
 		}

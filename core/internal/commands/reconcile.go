@@ -90,7 +90,8 @@ func (s *Service) Run(ctx context.Context, h Handlers) error {
 }
 
 // Only this path executes anything, and only for a newly created record.
-// Offline or ambiguous replies fall through to lookup by the saved Host ID.
+// Only definitive pre-write disconnects may retry. Any ambiguous reply
+// falls through to lookup by the saved Host ID.
 func (s *Service) dispatch(job launch) {
 	c, native := job.status.ID, job.opts.ID
 	// Register before the read so a restart can never miss an in-flight
@@ -100,30 +101,43 @@ func (s *Service) dispatch(job launch) {
 	s.sending[c] = cancel
 	s.mu.Unlock()
 	defer func() { cancel(); s.mu.Lock(); delete(s.sending, c); s.mu.Unlock() }()
-	st, err := s.read(s.ctx, c)
-	if err != nil {
-		return
-	}
-	if st.Done() {
-		return
-	}
-	if st.StopRequested {
-		s.publish(c, link.Command{ID: native, State: link.Stopped, Result: &link.CommandResult{StoppedBy: link.StopRequested}}, "")
-		return
-	}
 	var cmd link.Command
-	fault.Point("commands/dispatch/before-send")
-	if ctx.Err() != nil {
-		return
-	}
-	if !job.machine.Info().Online {
-		s.publish(c, link.Command{ID: native, State: Failed}, "not_sent")
-		return
-	}
-	if job.script != "" {
-		cmd, err = job.machine.Bash(ctx, job.script, job.opts)
-	} else {
-		cmd, err = job.machine.Exec(ctx, job.program, job.args, job.opts)
+	var st Status
+	var err error
+	for {
+		st, err = s.read(s.ctx, c)
+		if err != nil || st.Done() {
+			return
+		}
+		if st.StopRequested {
+			s.publish(c, link.Command{ID: native, State: link.Stopped, Result: &link.CommandResult{StoppedBy: link.StopRequested}}, "")
+			return
+		}
+		fault.Point("commands/dispatch/before-send")
+		if ctx.Err() != nil {
+			s.publish(c, link.Command{ID: native, State: Failed}, "not_sent")
+			return
+		}
+		if job.lease.Ready() {
+			if job.script != "" {
+				cmd, err = job.lease.Machine.Bash(ctx, job.script, job.opts)
+			} else {
+				cmd, err = job.lease.Machine.Exec(ctx, job.program, job.args, job.opts)
+			}
+			if !errors.Is(err, link.ErrNotSent) {
+				break
+			}
+		}
+		// Keep the original deadline, command ID and hold. Check stop and
+		// restart again after waiting; neither should launch delayed work.
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+		if ctx.Err() != nil || job.lease.Reconnect(ctx) != nil {
+			s.publish(c, link.Command{ID: native, State: Failed}, "not_sent")
+			return
+		}
 	}
 	fault.Point("commands/dispatch/after-send")
 	if err == nil && cmd.ID == native && cmd.Validate() == nil {

@@ -28,10 +28,11 @@ type Daemon struct {
 	ports     portAccess
 	endpoints endpointSet
 
-	keep     atomic.Int64 // Command retention in nanoseconds. Zero keeps every record.
-	stop     chan struct{}
-	stopOnce sync.Once
-	swept    chan struct{}
+	supervisors sync.Map     // job -> done channel, until the child is reaped
+	keep        atomic.Int64 // Command retention in nanoseconds. Zero keeps every record.
+	stop        chan struct{}
+	stopOnce    sync.Once
+	swept       chan struct{}
 }
 
 var _ machines.Machine = (*Daemon)(nil)

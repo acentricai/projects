@@ -136,7 +136,7 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 
 | Action | What Core does after a crash |
 |---|---|
-| Command | No record: it never started. Recorded as sent: ask the Host by ID and never send again. "Lost" only once the Host is online and does not know the ID. So a crash just before sending can lose a command, and the agent is told. |
+| Command | No record: it never started. Only the original dispatcher may retry, and only if it knows no request was written. After a crash or an ambiguous send, ask the Host by ID and never send again. "Lost" means the online Host cannot find the ID or account for its supervisor. A crash just before sending can still lose a command, and the agent is told. |
 | Model turn | Mark it uncertain and inspect the provider's session without running a model. Finish it if the evidence is complete. Otherwise roll it back if the provider allows, and tell the agent what may already have happened. If neither works, stop and offer to continue without the turn. Core never decides that by itself, because an answer may be lost. |
 | Steering | Settled with the turn it was tied to |
 | Boat sandbox | Same request key and same body, including the template. After 23 hours only search by private label, and never create again. |

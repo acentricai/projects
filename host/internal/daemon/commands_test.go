@@ -448,3 +448,51 @@ func TestOutputWriteFailure(t *testing.T) {
 		t.Fatal("capture failure did not request termination")
 	}
 }
+
+func TestSupervisorOutlivesLock(t *testing.T) {
+	dir := t.TempDir()
+	d := testDaemon(t, dir)
+	j := d.job("wake")
+	check(t, os.Mkdir(string(j), 0700))
+	lock, err := j.tryLock()
+	check(t, err)
+	defer lock.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	done, err := d.launch(ctx, j, lock, invocation{ID: "wake", Program: "/bin/bash", Args: []string{"-c", restartScript}, Cwd: dir, Timeout: 10 * time.Second})
+	check(t, err)
+	// Force the cold-resume observation: lock available, supervisor alive.
+	check(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
+	before, err := d.WaitCommand(ctx, "wake", 0)
+	check(t, err)
+	if err := d.ForgetCommand(ctx, "wake"); !errors.Is(err, m.ErrConflict) {
+		t.Fatal("forgot a live supervisor", err)
+	}
+	check(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0600))
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	after := ended(t, d, "wake")
+	if before.State != m.Running || after.State != m.Exited || string(after.Result.Tail) != "started\nfinished\n" {
+		t.Fatalf("before: %s, after: %s (%q)", before.State, after.State, after.Result.Tail)
+	}
+}
+
+func TestReapedSupervisorIsLost(t *testing.T) {
+	dir := t.TempDir()
+	d := testDaemon(t, dir)
+	// The child kills only its own supervisor, after startup was acknowledged.
+	c, err := d.Bash(t.Context(), `while [ ! -f release ]; do sleep .02; done; kill -KILL "$PPID"`, m.RunOptions{ID: "crash", Cwd: dir, Timeout: 10 * time.Second})
+	check(t, err)
+	if c.State != m.Running {
+		t.Fatal(c.State)
+	}
+	check(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0600))
+	c, err = d.WaitCommand(t.Context(), c.ID, 5*time.Second)
+	check(t, err)
+	if c.State != m.Lost {
+		t.Fatal(c.State)
+	}
+}

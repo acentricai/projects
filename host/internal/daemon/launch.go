@@ -77,7 +77,7 @@ func (d *Daemon) startOnce(ctx context.Context, j job, req invocation, wait time
 			if err != nil {
 				return machines.Command{}, err
 			}
-			return j.wait(ctx, wait, done)
+			return d.wait(ctx, j, wait, done)
 		}
 		if lock != nil {
 			lock.Close()
@@ -95,7 +95,7 @@ func (d *Daemon) startOnce(ctx context.Context, j job, req invocation, wait time
 				return r.Command, nil
 			}
 			if lock != nil || r.Command.State != machines.Starting {
-				return j.wait(ctx, wait, nil)
+				return d.wait(ctx, j, wait, nil)
 			}
 		} else if !errors.Is(err, machines.ErrNotFound) {
 			return machines.Command{}, err
@@ -133,8 +133,11 @@ func (d *Daemon) launch(ctx context.Context, j job, lock *os.File, req invocatio
 		return nil, fmt.Errorf("%w: start supervisor: %w", machines.ErrUnavailable, err)
 	}
 	done := make(chan struct{})
+	d.supervisors.Store(j, done)
 	go func() {
 		_ = cmd.Wait()
+		// An ID can be reused after Forget. Never remove a later worker.
+		d.supervisors.CompareAndDelete(j, done)
 		close(done)
 	}()
 	// Canceling the caller closes only the handshake, never the process.

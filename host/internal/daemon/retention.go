@@ -58,7 +58,7 @@ func (d *Daemon) expireCommands(cutoff time.Time) {
 			continue
 		}
 		// A record whose supervisor died becomes lost now and expires later.
-		_, _ = j.snapshot()
-		_ = j.forget(cutoff)
+		_, _ = d.snapshot(j)
+		_ = d.forget(j, cutoff)
 	}
 }

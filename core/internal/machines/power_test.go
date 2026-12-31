@@ -246,3 +246,51 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 func (s *Service) SetTestPower(calls chan bool, finish chan error) {
 	s.boat = &controlledPower{calls: calls, finish: finish}
 }
+
+type coldRoute struct {
+	*controlledPower
+	sleepingRegistry
+	host     *linktest.Machine
+	attempts int
+}
+
+func (r *coldRoute) Installer(context.Context, string, string) (string, func(context.Context, string, []byte) ([]byte, error), error) {
+	return "new generation", nil, nil
+}
+
+func (r *coldRoute) RefreshBoat(context.Context, id.Host, string) error {
+	r.attempts++
+	if r.attempts == 1 {
+		// The provider reports awake, but the service isn't listening yet.
+		return context.DeadlineExceeded
+	}
+	r.host.SetOnline(true)
+	return nil
+}
+
+func TestColdRouteOutlastsFirstPinAttempt(t *testing.T) {
+	db := storetest.Open(t, events.Schema, Schema)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	host := &linktest.Machine{}
+	host.SetOnline(false)
+	r := &coldRoute{
+		controlledPower:  &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)},
+		sleepingRegistry: sleepingRegistry{registry{host}}, host: host,
+	}
+	s := New(db, events.New(), r)
+	s.boat = r
+	check(t, db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
+		return err
+	}))
+	check(t, s.Start(ctx, Handlers{}))
+	defer s.Close()
+	r.finish <- nil
+	l, err := s.AcquireReady(ctx, "m")
+	check(t, err)
+	defer l.Release()
+	if !l.Ready() || r.attempts != 2 {
+		t.Fatal("wrong route or premature lease", r.attempts)
+	}
+}

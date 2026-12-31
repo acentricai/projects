@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -218,13 +219,25 @@ func (s *Service) refreshRoute(ctx context.Context, m id.Machine, environment, t
 	if err != nil || s.hostStatus(h).Online {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	endpoint, _, err := s.boat.Installer(ctx, environment, token)
-	if err == nil && !s.hostStatus(h).Online {
-		err = registry.RefreshBoat(ctx, h, endpoint)
+	if err == nil {
+		// A changed generation makes the saved URL useless. The first
+		// 10-second pin check can expire before the Host starts listening.
+		// Retry that check, not the command, and never bypass a rejected pin.
+		for ctx.Err() == nil && !s.hostStatus(h).Online {
+			err = registry.RefreshBoat(ctx, h, endpoint)
+			if err == nil || errors.Is(err, problem.Conflict) || errors.Is(err, link.ErrDenied) || errors.Is(err, link.ErrInvalid) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+			}
+		}
 	}
-	if err != nil {
+	if err != nil && !s.hostStatus(h).Online {
 		machineFailure(m, "Machine Host reconnect failed", "route", err)
 	}
 }
