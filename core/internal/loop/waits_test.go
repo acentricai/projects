@@ -305,7 +305,7 @@ func TestAfterLimit(t *testing.T) {
 	yes, no := new(true), new(false)
 	now := time.Now()
 	reset := now.Add(time.Hour)
-	const over, retry = "over", "retry"
+	const over, try, retry = "over", "try", "retry"
 	window := func(x accounts.LimitWindow) func(*accounts.Limits) {
 		return func(l *accounts.Limits) { l.Windows = append(l.Windows, x) }
 	}
@@ -336,10 +336,10 @@ func TestAfterLimit(t *testing.T) {
 		{"looked at before the reset", past, func(l *accounts.Limits) { l.CheckedAt = now.Add(-time.Hour) }, retry},
 		{"never looked at", usage, func(l *accounts.Limits) { l.CheckedAt = time.Time{} }, retry},
 		{"unknown", usage, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, retry},
-		{"unknown after the reset", past, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, over},
-		{"unknown for long", long, func(l *accounts.Limits) { l.Unavailable = provider.LimitsNotReported }, over},
+		{"unknown after the reset", past, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, try},
+		{"unknown for long", long, func(l *accounts.Limits) { l.Unavailable = provider.LimitsNotReported }, try},
 		{"unknown for long, but nothing is allowed", long, func(l *accounts.Limits) { l.Unavailable, l.OrdinaryUsageAllowed = provider.LimitsNotReported, no }, retry},
-		{"numbers from before a known reset", past, window(accounts.LimitWindow{ID: "week", NeedsRefresh: true}), over},
+		{"numbers from before a known reset", past, window(accounts.LimitWindow{ID: "week", NeedsRefresh: true}), try},
 		{"old numbers, and another window is used up", rate, func(l *accounts.Limits) {
 			l.Windows = []accounts.LimitWindow{{ID: "day", NeedsRefresh: true}, {ID: "week", Exhausted: true, ResetsAt: reset}}
 		}, "until"},
@@ -360,6 +360,8 @@ func TestAfterLimit(t *testing.T) {
 		switch x.want {
 		case over:
 			expected.due = 0
+		case try:
+			expected.due, expected.attempts = 0, limitTries
 		case retry:
 			expected.due, expected.attempts = now.Add(backoff(limitDelay, x.w.attempts)).UnixMilli(), x.w.attempts+1
 		default:
@@ -415,23 +417,17 @@ func TestLimitUnknown(t *testing.T) {
 				t.Fatal("waited", waited)
 			}
 			w.wait(a, "refused again", func(Status) bool { return w.failure.Load() == nil && next() > 0 })
-			if d := next(); d > maxDelay {
-				t.Fatal("the next look is in", d)
+			if d := next(); d > maxDelay || w.waiting(a).attempts <= limitTries {
+				t.Fatal("the next look is in", d, w.waiting(a).attempts)
 			}
-			// Later there is one try for each look.
-			for w.waiting(a).attempts < limitTries {
-				n := w.waiting(a).attempts
-				w.expire(a, time.Now())
-				x.answer(receive(t, w.probes))
-				w.wait(a, "waiting again", func(Status) bool { return w.waiting(a).attempts == n+1 })
-			}
+			// From now on, there is a turn for each check.
 			for range 3 {
 				n := w.waiting(a).attempts
 				w.fail(&provider.LimitError{Kind: provider.UsageLimit, WindowID: "week"})
 				w.expire(a, time.Now())
 				x.answer(receive(t, w.probes))
-				w.wait(a, "refused again", func(Status) bool { return w.waiting(a).attempts == n+1 })
-				if d := next(); w.failure.Load() != nil || d > maxDelay || d < maxDelay-5*time.Second {
+				w.wait(a, "refused again", func(Status) bool { return w.waiting(a).attempts == n+1 && w.failure.Load() == nil })
+				if d := next(); d > maxDelay || d < maxDelay-5*time.Second {
 					t.Fatal("the next look is in", d)
 				}
 			}

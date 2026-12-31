@@ -216,10 +216,10 @@ func (w wait) again(now time.Time) wait {
 // unknown is a limit that the provider says nothing useful about. That does not mean
 // that it is over, so the agent asks again, but not forever: once the known time has
 // passed, or after some tries without one, the next turn finds out. If that is
-// refused, the wait goes on and does not start from the beginning.
+// refused, there is one turn for each further check.
 func (w wait) unknown(now time.Time) wait {
 	if w.reset > 0 && !moment(w.reset).After(now) || w.attempts >= limitTries {
-		w.due = 0
+		w.due, w.attempts = 0, max(w.attempts, limitTries)
 		return w
 	}
 	return w.again(now)
