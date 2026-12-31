@@ -61,14 +61,16 @@ type boatDials struct {
 	host id.Host
 	pace *dialPace
 
-	mu        sync.Mutex
-	done      chan struct{}
-	interrupt context.CancelFunc
+	mu          sync.Mutex
+	done        chan struct{}
+	interrupt   context.CancelFunc
+	neededUntil time.Time
 
 	// Accessed only by the caller holding the turn.
-	generation string
-	retry      time.Time
-	status     int
+	generation   string
+	retry        time.Time
+	status       int
+	passiveAfter time.Time
 }
 
 // A pin check passes nil. Wait for the interrupted dial to unwind so there
@@ -102,6 +104,15 @@ func (d *boatDials) release() {
 	d.mu.Unlock()
 }
 
+// A wake, lease renewal or install needs the saved route even if it was
+// redirecting while idle. Keep ordinary retries available through the wake
+// window. This never overrides Retry-After or the shared dial budget.
+func (d *boatDials) demand() {
+	d.mu.Lock()
+	d.neededUntil = time.Now().Add(90 * time.Second)
+	d.mu.Unlock()
+}
+
 func (d *boatDials) connect(ctx context.Context, endpoint string) (net.Conn, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -109,6 +120,16 @@ func (d *boatDials) connect(ctx context.Context, endpoint string) (net.Conn, err
 		return nil, err
 	}
 	defer d.release()
+	// Boat redirects sleeping sandboxes. Don't spend the fleet's request
+	// allowance on the same redirect every time the link worker retries.
+	if d.status == http.StatusFound && time.Now().Before(d.passiveAfter) {
+		d.mu.Lock()
+		needed := time.Now().Before(d.neededUntil)
+		d.mu.Unlock()
+		if !needed {
+			return nil, handshakeStatus(http.StatusFound)
+		}
+	}
 	return d.open(ctx, endpoint, "")
 }
 
@@ -168,6 +189,9 @@ func (d *boatDials) open(ctx context.Context, endpoint, generation string) (net.
 		}
 		if at := retryAt(now, resp.Header.Get("Retry-After")); at.After(d.retry) {
 			d.retry = at
+		}
+		if resp.StatusCode == http.StatusFound && generation == "" {
+			d.passiveAfter = now.Add(5 * time.Minute)
 		}
 		// One log per status change, not one per retry on a sleeping sandbox.
 		if d.status != resp.StatusCode {

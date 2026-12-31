@@ -44,6 +44,9 @@ func (s *Service) Refresh(host id.Host) error {
 	if b == nil {
 		return problem.NotFound.Errorf("no such Host")
 	}
+	if b.dials != nil {
+		b.dials.demand()
+	}
 	b.machine.Refresh()
 	return nil
 }

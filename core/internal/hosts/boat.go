@@ -61,6 +61,10 @@ func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.Publ
 		return problem.Conflict
 	}
 	if endpoint == r.endpoint {
+		// Restored command holds also renew power without a foreground waiter.
+		if b := s.binding(h); b != nil && b.epoch == r.epoch && b.dials != nil {
+			b.dials.demand()
+		}
 		return nil
 	}
 	a, _, ok := boatRoute(r.endpoint)
