@@ -23,7 +23,7 @@ chmod -R a+rX,go-w "$stage"
 if ! command -v curl >/dev/null || ! python3 -I -c 'import sqlite3, tarfile'; then
     [[ $EUID = 0 ]] || { echo 'Install curl and Python 3 first' >&2; exit 1; }
     apt-get update
-    apt-get install -y --no-install-recommends curl
+    apt-get install -y --no-install-recommends curl python3
 fi
 cd "$(dirname "$0")" # providers/ is next to projects.run
 bash "$stage/manage.sh" install "$@"
