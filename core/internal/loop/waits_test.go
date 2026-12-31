@@ -314,6 +314,7 @@ func TestAfterLimit(t *testing.T) {
 	}
 	usage := wait{reason: Limit, account: "a", model: "m", kind: provider.UsageLimit, window: "week", attempts: 2}
 	with := func(change func(*wait)) wait { w := usage; change(&w); return w }
+	long := with(func(w *wait) { w.attempts = limitTries })
 	past := with(func(w *wait) { w.reset = now.Add(-time.Minute).UnixMilli() })
 	rate := with(func(w *wait) { w.kind, w.window = provider.RateLimit, "" })
 	spend := with(func(w *wait) { w.kind, w.window = provider.SpendLimitReached, "" })
@@ -336,6 +337,13 @@ func TestAfterLimit(t *testing.T) {
 		{"never looked at", usage, func(l *accounts.Limits) { l.CheckedAt = time.Time{} }, retry},
 		{"unknown", usage, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, retry},
 		{"unknown after the reset", past, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, over},
+		{"unknown for long", long, func(l *accounts.Limits) { l.Unavailable = provider.LimitsNotReported }, over},
+		{"unknown for long, but nothing is allowed", long, func(l *accounts.Limits) { l.Unavailable, l.OrdinaryUsageAllowed = provider.LimitsNotReported, no }, retry},
+		{"numbers from before a known reset", past, window(accounts.LimitWindow{ID: "week", NeedsRefresh: true}), over},
+		{"old numbers, and another window is used up", rate, func(l *accounts.Limits) {
+			l.Windows = []accounts.LimitWindow{{ID: "day", NeedsRefresh: true}, {ID: "week", Exhausted: true, ResetsAt: reset}}
+		}, "until"},
+		{"used up for long without a time", long, window(accounts.LimitWindow{ID: "week", Exhausted: true}), retry},
 		{"unknown rate limit", rate, func(l *accounts.Limits) { l.Unavailable = provider.LimitsUnsupported }, over},
 		{"no money left", spend, pool(accounts.LimitPool{ID: "p", SpendControlReached: yes, IndividualLimit: &provider.SpendLimit{ResetsAt: reset}}), "until"},
 		{"no money left without a time", spend, pool(accounts.LimitPool{ID: "p", SpendControlReached: yes}), retry},
@@ -353,13 +361,92 @@ func TestAfterLimit(t *testing.T) {
 		case over:
 			expected.due = 0
 		case retry:
-			expected.due, expected.attempts = now.Add(2*time.Minute).UnixMilli(), 3
+			expected.due, expected.attempts = now.Add(backoff(limitDelay, x.w.attempts)).UnixMilli(), x.w.attempts+1
 		default:
 			expected.due, expected.reset, expected.attempts = reset.UnixMilli(), reset.UnixMilli(), 3
 		}
 		if got != expected {
 			t.Errorf("%s: got %+v, want %+v", x.name, got, expected)
 		}
+	}
+}
+
+// If the provider never says whether a limit is over, a turn finds out: at once after
+// a known time, otherwise after about half an hour, and then at most 15 minutes after
+// each refusal. That is one limit, so it is reported once.
+func TestLimitUnknown(t *testing.T) {
+	failure := func(p probe) { p.err <- provider.ErrLimitsUnavailable }
+	nothing := func(p probe) {
+		p.limits <- accounts.Limits{Account: p.account, CheckedAt: time.Now(), Unavailable: provider.LimitsNotReported}
+	}
+	for _, x := range []struct {
+		name   string
+		known  bool
+		answer func(probe)
+		checks int
+	}{
+		{"no answer after a known time", true, failure, 1},
+		{"nothing reported after a known time", true, nothing, 1},
+		{"no answer", false, failure, limitTries},
+		{"nothing reported", false, nothing, limitTries},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			w := newWorld(t, nil)
+			reset := time.Time{}
+			if x.known {
+				reset = soon(time.Hour)
+			}
+			a := limited(w, reset)
+			next := func() time.Duration { return time.Until(moment(w.waiting(a).due)) }
+			var waited time.Duration
+			for i := range x.checks {
+				if i > 0 {
+					w.wait(a, "waiting again", func(Status) bool { return w.waiting(a).attempts == i+1 })
+				}
+				if !x.known {
+					waited += next()
+				}
+				quiet(t, "a turn too early", w.turns)
+				w.fail(&provider.LimitError{Kind: provider.UsageLimit, WindowID: "week"}) // Of the next turn.
+				w.expire(a, time.Now())
+				x.answer(receive(t, w.probes))
+			}
+			if !x.known && (waited < 25*time.Minute || waited > 35*time.Minute) {
+				t.Fatal("waited", waited)
+			}
+			w.wait(a, "refused again", func(Status) bool { return w.failure.Load() == nil && next() > 0 })
+			if d := next(); d > maxDelay {
+				t.Fatal("the next look is in", d)
+			}
+			// Later there is one try for each look.
+			for w.waiting(a).attempts < limitTries {
+				n := w.waiting(a).attempts
+				w.expire(a, time.Now())
+				x.answer(receive(t, w.probes))
+				w.wait(a, "waiting again", func(Status) bool { return w.waiting(a).attempts == n+1 })
+			}
+			for range 3 {
+				n := w.waiting(a).attempts
+				w.fail(&provider.LimitError{Kind: provider.UsageLimit, WindowID: "week"})
+				w.expire(a, time.Now())
+				x.answer(receive(t, w.probes))
+				w.wait(a, "refused again", func(Status) bool { return w.waiting(a).attempts == n+1 })
+				if d := next(); w.failure.Load() != nil || d > maxDelay || d < maxDelay-5*time.Second {
+					t.Fatal("the next look is in", d)
+				}
+			}
+			w.expire(a, time.Now())
+			x.answer(receive(t, w.probes))
+			turn := receive(t, w.turns)
+			if !strings.Contains(turn.Request.Input, "input one") {
+				t.Fatal("lost the input", turn.Request.Input)
+			}
+			turn.Finish("done")
+			w.settled(a)
+			if log := w.journal(events.MemberLimitReached); len(log) != 1 {
+				t.Fatal(log)
+			}
+		})
 	}
 }
 
