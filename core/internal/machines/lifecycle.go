@@ -17,7 +17,7 @@ import (
 // and Installer which perform the external work between checkpoints.
 type Handlers struct {
 	Templates       TemplateHandlers
-	Interrupt       func(*store.Tx, id.Machine) error
+	Interrupt       func(*store.Tx, id.Machine, State) error
 	Finished        func(*store.Tx, id.Machine) error
 	Failed          func(*store.Tx, id.Machine, string) error
 	Setup           func(*store.Tx, id.Machine) (string, error)
@@ -305,7 +305,7 @@ func (s *Service) remove(tx *store.Tx, m id.Machine, project id.Project) error {
 			if s.handlers.Interrupt == nil {
 				return problem.Unavailable
 			}
-			if err := s.handlers.Interrupt(tx, m); err != nil {
+			if err := s.handlers.Interrupt(tx, m, Removing); err != nil {
 				return err
 			}
 			var holds int

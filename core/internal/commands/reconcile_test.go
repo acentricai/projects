@@ -293,7 +293,7 @@ func TestRestartRetiresClaims(t *testing.T) {
 	pending := make(chan Status, 1)
 	go func() { st, _ := f.s.Start(ctx, q, nil); pending <- st }()
 	receive(t, reached)
-	check(t, f.db.Write(ctx, func(tx *store.Tx) error { return f.s.InterruptMachine(tx, f.m) }))
+	check(t, f.db.Write(ctx, func(tx *store.Tx) error { return f.s.InterruptMachine(tx, f.m, machines.Restarting) }))
 	release()
 	second := receive(t, pending)
 	host.Finish(first.Command.ID, 0, "late")
@@ -307,5 +307,32 @@ func TestRestartRetiresClaims(t *testing.T) {
 	check(t, err)
 	if replay.ID != second.ID || host.Starts() != 1 {
 		t.Fatal(replay)
+	}
+}
+
+func TestRestartNotice(t *testing.T) {
+	for _, next := range []machines.State{machines.Restarting, machines.Removing} {
+		t.Run(string(next), func(t *testing.T) {
+			ctx := t.Context()
+			delivered := make(chan Notice, 1)
+			h := Handlers{Deliver: func(tx *store.Tx, _ Status, n Notice) error {
+				tx.AfterCommit(func() { delivered <- n })
+				return nil
+			}}
+			f := open(t, &linktest.Machine{}, h)
+			st, err := f.s.Start(ctx, Spec{Key: "tool", Kind: AgentBash, Machine: f.m, Agent: "a", Script: "sleep"}, allow)
+			check(t, err)
+			check(t, f.db.Write(ctx, func(tx *store.Tx) error { return f.s.InterruptMachine(tx, f.m, next) }))
+			// Recover the now-finished command as a background notice after Core restarts.
+			f.stop()
+			f.start(t, h)
+			notice := receive(t, delivered)
+			inline := f.s.Finished(ctx, f.wait(t, st.ID)).Result.Text
+			for _, msg := range []string{notice.Status, inline} {
+				if !strings.Contains(msg, "Outcome unknown") || strings.Contains(msg, "owner requested a restart") != (next == machines.Restarting) {
+					t.Fatal(msg)
+				}
+			}
+		})
 	}
 }
