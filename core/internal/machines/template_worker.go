@@ -189,39 +189,28 @@ func (s *Service) buildTemplate(ctx context.Context, p id.Project, t *templateRe
 		return errors.New("Build failed.")
 	}
 	fault.Point("templates/build/ran")
-	// Never replace a name that was taken over outside this project.
-	current, err := b.Snapshot(ctx, templateName(p))
-	if err != nil && !errors.Is(err, link.ErrNotFound) {
-		return errors.New("Could not check the Boat snapshot.")
-	}
-	if err == nil && (current.SnapshotID != t.SnapshotID || current.Status == "saving" || (t.SnapshotID == "" && current.Status != "failed")) {
-		return errors.New("The Boat snapshot changed outside this project.")
-	}
 	t.State, t.SavingAt = "saving", time.Now().UTC()
 	if err := s.checkpointTemplate(ctx, p, t); err != nil {
 		t.State = "building"
 		return errors.New("Could not record the save request.")
 	}
-	fault.Point("templates/save/before-request")
-	// A lost response can be reconciled by source ID, never by retrying save.
-	err = b.SaveSnapshot(ctx, templateName(p), t.Builder, t.Token)
-	fault.Point("templates/save/after-request")
-	if err != nil {
-		t.Error = "Could not save the Boat snapshot."
-		if errors.Is(err, link.ErrDenied) || errors.Is(err, link.ErrConflict) {
-			t.State = "building"
-		}
-	}
 	return nil
 }
 
+// A stop after checkpointing "saving" may precede the POST or lose its
+// reply. Boat makes the name unique, reports the source builder even while
+// saving, and rejects concurrent saves under that name. Reconcile first on
+// both paths. Never allocate a second builder or repeat the script.
 func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *templateRecord) error {
+	name := templateName(p)
+	requested := false
 	for {
-		snap, err := s.boat.Snapshot(ctx, templateName(p))
+		snap, err := s.boat.Snapshot(ctx, name)
 		if err != nil && !errors.Is(err, link.ErrNotFound) {
 			return err
 		}
 		if err == nil && snap.SourceSandboxID == t.Builder {
+			requested = true
 			switch snap.Status {
 			case "ready":
 				if snap.SnapshotID == "" {
@@ -234,6 +223,31 @@ func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *template
 				t.Error = "Boat failed to save the snapshot."
 				return nil
 			}
+		}
+		if !requested {
+			// Only the project's prior artifact or a vacant name may be used.
+			if err == nil && (snap.SnapshotID != t.SnapshotID || snap.Status == "saving" || (t.SnapshotID == "" && snap.Status != "failed")) {
+				t.Error = "The Boat snapshot changed outside this project."
+				return nil
+			}
+			requested = true
+			t.SavingAt = time.Now().UTC()
+			fault.Point("templates/save/before-request")
+			// SaveSnapshot verifies that this exact builder is still ours.
+			err = s.boat.SaveSnapshot(ctx, name, t.Builder, t.Token)
+			fault.Point("templates/save/after-request")
+			if errors.Is(err, link.ErrNotFound) {
+				t.Error = "The template builder is no longer available. Build again."
+				return nil
+			}
+			if err != nil {
+				t.Error = "Could not save the Boat snapshot."
+				if errors.Is(err, link.ErrDenied) {
+					return nil
+				}
+				// A lost response or save_in_progress conflict may still settle.
+			}
+			continue
 		}
 		if snap.Status != "saving" && time.Since(t.SavingAt) > 30*time.Second {
 			if t.Error == "" {

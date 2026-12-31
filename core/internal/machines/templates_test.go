@@ -250,6 +250,12 @@ func TestTemplateRecovery(t *testing.T) {
 			runs, saves := b.runs, b.saves
 			check(t, s.runTemplate(t.Context(), sampleProject))
 			v = readDraft(t, s)
+			if point == "save/before-request" {
+				if saves != 0 {
+					t.Fatal("request was sent before the interruption")
+				}
+				saves = 1 // recover by publishing the same builder, never rerunning the script
+			}
 			if v.Busy || v.Active != (saves == 1) || b.runs != runs || b.saves != saves || len(b.notices) != 1 || b.deleted < 1 {
 				t.Fatalf("repeated or lost build: %+v", v)
 			}
@@ -330,5 +336,30 @@ func TestAllocationWaitsForClear(t *testing.T) {
 		}
 	default:
 		t.Fatal("allocation did not resume")
+	}
+}
+
+func TestTemplateSavingOverPriorSnapshot(t *testing.T) {
+	for _, tc := range []struct {
+		name, artifact, source, status string
+		saves                          int
+		ready                          bool
+	}{
+		{"previous", "old", "previous", "ready", 1, true},
+		{"foreign", "external", "another", "ready", 0, false},
+		{"failed", "", "builder", "failed", 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			b := &templateProvider{snap: boat.SavedSnapshot{Name: templateName(sampleProject), SnapshotID: tc.artifact, SourceSandboxID: tc.source, Status: tc.status}}
+			s := templateService(storetest.Open(t, events.Schema, Schema), b)
+			rec := templateRecord{Template: Template{State: "saving", Revision: 3, Busy: true, Script: "true"}, Builder: "builder", Token: "owned", SnapshotID: "old", SavingAt: time.Now().Add(-time.Minute)}
+			check(t, s.checkpointTemplate(ctx, sampleProject, &rec))
+			check(t, s.runTemplate(ctx, sampleProject))
+			v := readDraft(t, s)
+			if !v.Active || v.Busy || (v.State == "ready") != tc.ready || b.runs != 0 || b.saves != tc.saves || b.deleted != 1 {
+				t.Fatalf("unexpected save recovery: %+v saves=%d", v, b.saves)
+			}
+		})
 	}
 }
