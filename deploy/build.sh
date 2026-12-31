@@ -34,7 +34,7 @@ go run -mod=readonly ./deploy/host -version "$version" -out "$out/hosts"
 )
 cp -R web/dist "$out/web"
 bash deploy/providers.sh "$work"
-cp deploy/{projects-*.service,Caddyfile,manage.sh} "$out/"
+cp deploy/{projects-*.service,Caddyfile,*.caddy,manage.sh} "$out/"
 
 # Keep Caddy and its DNS plugin pinned separately from the product's Go modules.
 (
@@ -51,6 +51,8 @@ cp deploy/{projects-*.service,Caddyfile,manage.sh} "$out/"
     printf '\n--- github.com/libdns/cloudflare ---\n\n' >> "$license"
     cat "$(go list -mod=readonly -m -f '{{.Dir}}/LICENSE' github.com/libdns/cloudflare)" >> "$license"
 )
+
+bash deploy/test-caddy.sh "$out"
 
 tar -C "$out" -czf "$work/payload" .
 # The installer checks the compressed payload before it changes any services.
