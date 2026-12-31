@@ -15,9 +15,9 @@ git rev-parse HEAD > "$out/commit"
 
 export GOWORK=off CGO_ENABLED=0
 build() {
-    go build -mod=readonly -buildvcs=true -trimpath -ldflags='-s -w' "$@"
+    go build -mod=readonly -trimpath -ldflags='-s -w' "$@"
 }
-GOOS=linux GOARCH=amd64 build -o "$out/" ./core/cmd/core ./gateway/cmd/gateway
+GOOS=linux GOARCH=amd64 build -buildvcs=true -o "$out/" ./core/cmd/core ./gateway/cmd/gateway
 # Host archives belong to this release, never to a separately checked-out
 # version. Untagged development releases sort by commit time (days, seconds).
 version=$(git describe --exact-match --tags --match 'v[0-9]*' HEAD 2>/dev/null || :)
@@ -36,11 +36,21 @@ cp -R web/dist "$out/web"
 bash deploy/providers.sh "$work"
 cp deploy/{projects-*.service,Caddyfile,manage.sh} "$out/"
 
-# Caddy is also used on development servers without root or a package manager.
-curl -fsSL --retry 3 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz -o "$work/caddy.tgz"
-echo "5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb  $work/caddy.tgz" | sha256sum --check --quiet
-tar -C "$out" -xzf "$work/caddy.tgz" caddy LICENSE
-mv "$out/LICENSE" "$out/Caddy-LICENSE"
+# Keep Caddy and its DNS plugin pinned separately from the product's Go modules.
+(
+    release=$PWD/$out
+    cd deploy/caddy
+    GOOS=linux GOARCH=amd64 build -buildvcs=false -o "$release/caddy" .
+    go mod verify
+    "$release/caddy" version | grep -E '^v2\.11\.9 '
+    "$release/caddy" list-modules --versions | grep -Fx 'dns.providers.cloudflare v0.2.4'
+
+    # Caddy and caddy-dns/cloudflare use Apache-2.0; libdns/cloudflare uses MIT.
+    license=$release/Caddy-LICENSE
+    cat "$(go list -mod=readonly -m -f '{{.Dir}}/LICENSE' github.com/caddyserver/caddy/v2)" > "$license"
+    printf '\n--- github.com/libdns/cloudflare ---\n\n' >> "$license"
+    cat "$(go list -mod=readonly -m -f '{{.Dir}}/LICENSE' github.com/libdns/cloudflare)" >> "$license"
+)
 
 tar -C "$out" -czf "$work/payload" .
 # The installer checks the compressed payload before it changes any services.
