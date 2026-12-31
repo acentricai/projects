@@ -431,6 +431,31 @@ test("does not repeat a read mark whose answer was lost", async () => {
   assert.equal(chat.reads.length, 1);
 });
 
+test("sends with the chosen model before the list of models is there", async () => {
+  const { fake, chat } = await two();
+  const p = await paired(fake);
+  await p.getByText("Start your work in Default").waitFor();
+  for (const address of ["**/accounts", "**/accounts/*/models"]) {
+    const held: (() => void)[] = [];
+    await p.route(address, async (route) => {
+      await new Promise<void>((go) => held.push(go));
+      await route.fallback();
+    });
+    await p.reload();
+    await p.getByRole("button", { name: "Model, Loading models…", exact: true }).waitFor();
+    const before = chat.sent.length;
+    await field(p).fill("With " + address);
+    await field(p).press("Enter");
+    await said(p, "You").getByText("With " + address, { exact: true }).waitFor();
+    assert.equal(chat.sent.length, before + 1);
+    assert.equal(await p.getByRole("dialog", { name: "Choose model" }).count(), 0);
+    await p.getByRole("button", { name: "Model, Loading models…", exact: true }).waitFor();
+    for (const go of held) go();
+    await model(p, "GPT-6.3 Astra, High").waitFor();
+    await p.unroute(address);
+  }
+});
+
 test("offers the level that is still allowed, on the same model", async () => {
   const { fake, chat } = await two();
   chat.accounts.length = 1;

@@ -130,6 +130,19 @@ func (s *Service) finishSample(sample *events.MachineSample, h id.Host, target s
 		} else if st.Problem == hosts.Outdated {
 			sample.UpdateReason = "This sandbox needs a newer Host to connect."
 		}
+		// A frozen connection is expected when Boat archives an unused
+		// sandbox. Keep that stale timeout quiet through the first wake.
+		if !sample.Existing && st.Problem == "host_timeout" && !online {
+			s.mu.RLock()
+			attempt, seen := s.wakes[sample.Machine]
+			s.mu.RUnlock()
+			if seen && attempt.generation == st.Generation {
+				held = attempt.failed
+			}
+			if !held && !powerProblem {
+				st.Problem = ""
+			}
+		}
 		if !sample.Ready && sample.Problem == "" && (explain(st.Problem) != "" || st.Problem == hosts.Outdated) {
 			sample.Problem = st.Problem
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
 )
 
@@ -47,6 +48,9 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 		if attempted && !draining {
 			ctx, cancel := context.WithTimeout(s.life, 80*time.Second)
 			err = s.boat.Maintain(ctx, environment, token, active, boat.IdleSeconds)
+			if err == nil && active {
+				s.refreshRoute(ctx, id, environment, token)
+			}
 			cancel()
 			if err == nil {
 				protected = active
@@ -161,4 +165,30 @@ func (s *Service) drainPower(m id.Machine) <-chan struct{} {
 		return c.done
 	}
 	return nil
+}
+
+// A cold resume can invalidate the saved URL. Ask Boat only after a wake or
+// renewal for real work, never to check an idle sandbox. A failure here is
+// not a failed power lease: the original route may still connect.
+func (s *Service) refreshRoute(ctx context.Context, m id.Machine, environment, token string) {
+	registry, ok := s.hosts.(interface {
+		RefreshBoat(context.Context, id.Host, string) error
+	})
+	if !ok {
+		return
+	}
+	var h id.Host
+	err := s.db.Read(ctx, func(tx *store.Tx) error { var err error; h, err = s.Host(tx, m); return err })
+	if err != nil || s.hostStatus(h).Online {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	endpoint, _, err := s.boat.Installer(ctx, environment, token)
+	if err == nil && !s.hostStatus(h).Online {
+		err = registry.RefreshBoat(ctx, h, endpoint)
+	}
+	if err != nil {
+		machineFailure(m, "Machine Host reconnect failed", "route", err)
+	}
 }
