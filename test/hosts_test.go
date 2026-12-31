@@ -132,6 +132,9 @@ func launchAgent(t *testing.T, home string) func() {
 			t.Error("reinstalled LaunchAgent is missing")
 		}
 		if !t.Failed() {
+			attrs, err := exec.Command("/usr/bin/xattr", filepath.Join(home, ".projects-host/libexec/host")).Output()
+			check(t, err)
+			t.Logf("installed Host has com.apple.quarantine: %t", bytes.Contains(attrs, []byte("com.apple.quarantine")))
 			check(t, os.Remove(filepath.Join(home, "Library/LaunchAgents", label+".plist")))
 			check(t, os.RemoveAll(filepath.Join(home, ".projects-host")))
 		}
@@ -154,7 +157,10 @@ func TestPersonalMachine(t *testing.T) {
 		check(t, cmd.Run())
 	}
 	build("v1.2.3")
-	l.script(t, `[{"when":"probe","steps":[{"calls":[{"id":"probe","name":"bash","arguments":{"command":"tools ping && exit 23"}}]}]}]`,
+	digest := l.putImage(t)
+	l.script(t, fmt.Sprintf(`[{"when":"probe","steps":[{"calls":[
+ {"id":"probe","name":"bash","arguments":{"cwd":%q,"command":"tools ping && show test.webp && exit 23"}}
+ ]}]}]`, l.dir),
 		"-host-releases", versions, "-machine-origin", "http://"+l.address)
 	verifySignout(t, l)
 	home, err := os.MkdirTemp("/tmp", "personal-") // short Unix socket on macOS
@@ -302,8 +308,8 @@ echo $$`}
 	manager := l.create(t, api.AttachedMachine{ID: again.ID})
 	l.send(t, manager, "probe", "probe")
 	all := l.waitFor(t, manager, "committed", "Exit code 23")
-	if len(all) < 3 || !strings.Contains(string(all[2].Event), "pong") {
-		t.Fatal("missing tools response in the Manager's Bash result")
+	if len(all) < 3 || !bytes.Contains(all[2].Event, []byte("pong")) || !bytes.Contains(all[2].Event, []byte(digest)) {
+		t.Fatal("missing tools response or shown image in the Manager's Bash result")
 	}
 }
 

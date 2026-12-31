@@ -28,16 +28,22 @@ func (l *lab) stopped(t *testing.T) {
 	}
 }
 
+// putImage writes the WebP fixture and returns its expected tool-result digest.
+func (l *lab) putImage(t *testing.T) string {
+	t.Helper()
+	image, err := base64.StdEncoding.DecodeString("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
+	check(t, err)
+	check(t, os.WriteFile(filepath.Join(l.dir, "test.webp"), image, 0600))
+	return "2ac20b93428e4103b88f12c4b4761fb11ee21e5cb3418122dee47bf309f46b9e"
+}
+
 // The first two calls cannot finish unless they run concurrently. The
 // third finishes on the Host with Core offline. Then kill Core a second
 // time as soon as the image notice has been stored, still behind pause.
 func TestNativeToolsRestart(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
-	image, err := base64.StdEncoding.DecodeString("UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==")
-	check(t, err)
-	check(t, os.WriteFile(filepath.Join(l.dir, "test.webp"), image, 0600))
-	const digest = "2ac20b93428e4103b88f12c4b4761fb11ee21e5cb3418122dee47bf309f46b9e"
+	digest := l.putImage(t)
 	l.script(t, fmt.Sprintf(`[{"when":"parallel","steps":[
  {"calls":[
  {"id":"one","name":"bash","arguments":{"cwd":%[1]q,"command":"touch a; until test -f b; do sleep .02; done; echo alpha","wait":8,"timeout":10}},
