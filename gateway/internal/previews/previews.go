@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -46,14 +47,19 @@ type Refusal struct {
 func (r *Refusal) Error() string { return r.Message }
 
 type Previews struct {
-	db      *sql.DB
-	devices *devices.Devices
-	core    Core
-	origin  *url.URL // Of the web client.
+	db       *sql.DB
+	devices  *devices.Devices
+	core     Core
+	origin   *url.URL // Of the web client.
+	checkTLS func(context.Context, string) error
 }
 
-func New(db *sql.DB, d *devices.Devices, core Core, origin *url.URL) *Previews {
-	return &Previews{db, d, core, origin}
+func New(db *sql.DB, d *devices.Devices, core Core, origin *url.URL, caddyPort uint16) *Previews {
+	p := &Previews{db: db, devices: d, core: core, origin: origin}
+	if caddyPort != 0 {
+		p.checkTLS = caddyProbe(caddyPort)
+	}
+	return p
 }
 
 // Label returns the first part of the hostname if host belongs to previews.
@@ -81,15 +87,30 @@ func digest(secret string) []byte {
 // Ticket lets the browser that asked for it into one preview, once. The browser sends
 // it to Exchange on the origin.
 type Ticket struct {
-	Origin string `json:"origin"`
-	Ticket string `json:"ticket"`
+	Origin    string `json:"origin,omitzero"`
+	Ticket    string `json:"ticket,omitzero"`
+	Preparing string `json:"preparing,omitzero"` // Poll with this handle instead of opening the origin.
 }
 
 // Open makes a ticket if something listens on the port.
-func (p *Previews) Open(ctx context.Context, device, project string, port uint16) (_ Ticket, err error) {
+func (p *Previews) Open(ctx context.Context, device, project string, port uint16, preparing string) (Ticket, error) {
 	if Origins(p.origin) == "" {
 		return Ticket{}, &Refusal{http.StatusServiceUnavailable, api.CodeUnavailable, "previews need Projects to have an https address with a hostname"}
 	}
+	if preparing != "" {
+		return p.prepare(ctx, device, project, port, preparing)
+	}
+	t, err := p.register(ctx, device, project, port)
+	if err != nil || p.checkTLS == nil {
+		return t, err
+	}
+	// Only give the browser a handle to poll with, not the exchange secret.
+	return p.prepare(ctx, device, project, port, hex.EncodeToString(digest(t.Ticket)))
+}
+
+// Register before the TLS handshake: Caddy asks Allowed before it obtains a
+// certificate. Core's deadline only covers checking the port and recording it.
+func (p *Previews) register(ctx context.Context, device, project string, port uint16) (_ Ticket, err error) {
 	machine, left, err := p.core.CheckPreview(ctx, device, project, port)
 	if err != nil {
 		return Ticket{}, err
@@ -105,13 +126,17 @@ func (p *Previews) Open(ctx context.Context, device, project string, port uint16
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM previews WHERE expires<=?`, now.UnixMilli()); err != nil {
 		return Ticket{}, err
 	}
+	life := ticketLife
+	if p.checkTLS != nil {
+		life = prepareLimit
+	}
 	// Fails if the device was removed meanwhile.
 	_, err = p.db.ExecContext(ctx, `INSERT INTO previews(secret, device, label, project, machine, port, pending, expires) VALUES(?, ?, ?, ?, ?, ?, 1, ?)`,
-		digest(secret), device, name, project, machine, port, now.Add(ticketLife).UnixMilli())
+		digest(secret), device, name, project, machine, port, now.Add(life).UnixMilli())
 	if err != nil {
 		return Ticket{}, err
 	}
-	return Ticket{originOf(p.origin, name), secret}, nil
+	return Ticket{Origin: originOf(p.origin, name), Ticket: secret}, nil
 }
 
 // Allowed says whether a hostname needs a certificate now.

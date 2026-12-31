@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -35,6 +36,7 @@ func main() {
 	flag.StringVar(&c.core, "core", "", "path of Core's client.sock")
 	flag.StringVar(&c.state, "state", "", "private directory for the paired browsers")
 	flag.StringVar(&c.web, "web", "", "directory of the built web client, none if empty")
+	flag.StringVar(&c.caddyPort, "caddy-port", "", "local HTTPS port for preview readiness; empty with an external proxy")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -44,7 +46,7 @@ func main() {
 	}
 }
 
-type config struct{ listen, origin, core, state, web string }
+type config struct{ listen, origin, core, state, web, caddyPort string }
 
 func run(ctx context.Context, c config) (err error) {
 	// Whoever connects can say on behalf of whom, because the proxy does.
@@ -54,6 +56,13 @@ func run(ctx context.Context, c config) (err error) {
 	}
 	if c.state == "" || c.core == "" {
 		return errors.New("-state and -core are required")
+	}
+	var port uint64
+	if c.caddyPort != "" {
+		port, err = strconv.ParseUint(c.caddyPort, 10, 16)
+		if err != nil || port == 0 {
+			return errors.New("invalid -caddy-port")
+		}
 	}
 	dir, err := state.Open(c.state)
 	if err != nil {
@@ -69,7 +78,7 @@ func run(ctx context.Context, c config) (err error) {
 		defer root.Close()
 		web = root.FS()
 	}
-	s, err := server.New(server.Config{Origin: c.origin, Core: c.core, Web: web, DB: dir.DB})
+	s, err := server.New(server.Config{Origin: c.origin, Core: c.core, Web: web, DB: dir.DB, CaddyPort: uint16(port)})
 	if err != nil {
 		return err
 	}

@@ -18,6 +18,8 @@
 //
 //  1. POST /v1/projects/{project}/manager/previews with {"port": 3000}. Gateway answers
 //     it itself, with {"origin": "https://p-….preview.HOST", "ticket": "…"}.
+//     While waiting for a certificate, it answers 202 {"preparing":"…"} instead.
+//     Repeat step 1 with that field alongside port. Only 200 gives an origin.
 //  2. POST {origin}/.well-known/projects-preview with the ticket as the body and with
 //     credentials. The answer 204 sets a cookie for this origin.
 //  3. Load the origin in a frame.

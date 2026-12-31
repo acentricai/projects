@@ -27,10 +27,11 @@ import (
 )
 
 type Config struct {
-	Origin string // Where browsers find Gateway, such as https://projects.example.com.
-	Core   string // Path of client.sock.
-	Web    fs.FS  // The built web client. Nil serves none, for development with Vite.
-	DB     *sql.DB
+	CaddyPort uint16 // Local listener. Zero with no TLS or an external proxy.
+	Origin    string // Where browsers find Gateway, such as https://projects.example.com.
+	Core      string // Path of client.sock.
+	Web       fs.FS  // The built web client. Nil serves none, for development with Vite.
+	DB        *sql.DB
 }
 
 type Server struct {
@@ -53,7 +54,7 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	}
 	mux := http.NewServeMux()
 	s := &Server{origin: origin, devices: devices.New(c.DB), core: newCore(c.Core), mux: mux, handler: compress(mux), policy: pagePolicy(origin)}
-	s.previews = previews.New(c.DB, s.devices, s.core, origin)
+	s.previews = previews.New(c.DB, s.devices, s.core, origin, c.CaddyPort)
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("GET /api/session", s.paired(s.session))
 	s.mux.HandleFunc("DELETE /api/session", s.paired(s.signOut))
