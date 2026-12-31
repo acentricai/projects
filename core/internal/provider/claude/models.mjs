@@ -12,12 +12,24 @@ async function* input() {
   }
 }
 
+const limits = process.argv[3] === "limits";
+const env = { ...process.env };
+if (limits) {
+  // The blanket traffic switch also blocks refreshing Claude's usage cache.
+  // Allow that lookup only in this prompt-free probe, with reporting off.
+  delete env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+  env.DISABLE_TELEMETRY = "1";
+  env.DISABLE_ERROR_REPORTING = "1";
+  env.DISABLE_FEEDBACK_COMMAND = "1";
+  env.DISABLE_INSTALLATION_CHECKS = "1";
+}
+
 const q = query({
   prompt: input(),
   options: {
     pathToClaudeCodeExecutable: process.argv[2],
     cwd: process.cwd(),
-    env: process.env,
+    env,
     abortController: controller,
     persistSession: false,
     settingSources: [],
@@ -29,7 +41,7 @@ const q = query({
 });
 try {
   const { models } = await q.initializationResult();
-  if (process.argv[3] === "limits") {
+  if (limits) {
     const read = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
     if (typeof read !== "function") {
       process.stdout.write(JSON.stringify({ rate_limits_available: false }));

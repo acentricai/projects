@@ -2,11 +2,48 @@ package claude
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/provider"
 )
+
+// Run the bundled probe without a login. Claude returns a null usage
+// report when the broad traffic switch prevents refreshing its cache.
+func TestLimitsProbeTraffic(t *testing.T) {
+	p := bridgeFixture(t, `
+exports.query = ({ options: { env, persistSession } }) => {
+  const blocked = env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC === "1";
+  if (persistSession || !env.CLAUDE_CONFIG_DIR || env.DISABLE_AUTOUPDATER !== "1")
+    throw Error("unsafe probe");
+  return {
+    initializationResult() {
+      if (process.argv[3] === "models" && !blocked) throw Error("model discovery traffic");
+      return { models: [{ value: "claude-test" }] };
+    },
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors }) {
+      if (!blocked && (!skipBehaviors || env.DISABLE_TELEMETRY !== "1" || env.DISABLE_ERROR_REPORTING !== "1"))
+        throw Error("unexpected data collection");
+      return { rate_limits_available: true, rate_limits: blocked ? null :
+        { five_hour: { utilization: 21 }, seven_day: { utilization: 17 } } };
+    },
+    close() {}
+  };
+};`)
+	ctx := t.Context()
+	report, err := p.Limits(ctx)
+	if err != nil || report.Unavailable != "" || len(report.Windows) != 2 ||
+		report.Windows[0].RemainingPercent() != 79 || report.Windows[1].RemainingPercent() != 83 {
+		t.Fatalf("usage probe: %+v, %v", report, err)
+	}
+	if models, err := p.Models(ctx); err != nil || len(models) != 1 {
+		t.Fatalf("model discovery: %v, %v", models, err)
+	}
+	if !slices.Contains(p.env, "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1") {
+		t.Fatal("limits changed the shared worker environment")
+	}
+}
 
 func TestPlanLimits(t *testing.T) {
 	const raw = `{"subscription_type":"max","rate_limits_available":true,"rate_limits":{

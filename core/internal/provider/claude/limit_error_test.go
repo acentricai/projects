@@ -22,10 +22,15 @@ func bridgeFixture(t *testing.T, sdk string) *Provider {
 	if err != nil {
 		t.Fatal(err)
 	}
+	probe, err := os.ReadFile("models.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
 	opts := testProfile(t)
 	opts.NodePath = node
 	for file, content := range map[string]string{
-		"host.mjs": string(host),
+		"host.mjs":   string(host),
+		"models.mjs": string(probe),
 		"node_modules/@anthropic-ai/claude-agent-sdk/index.js":   sdk,
 		"node_modules/@modelcontextprotocol/sdk/server/index.js": "exports.Server = class {};",
 		"node_modules/@modelcontextprotocol/sdk/types.js":        "exports.CallToolRequestSchema = exports.ListToolsRequestSchema = {};",
@@ -57,6 +62,7 @@ func TestTurnLimitError(t *testing.T) {
 		reset        time.Time
 	}{
 		{"usage", rejected + refusal, provider.UsageLimit, "five_hour", time.Unix(1900000000, 0).UTC()},
+		{"no time", `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}},` + refusal, provider.UsageLimit, "five_hour", time.Time{}},
 		{"retry", `{"type":"system","subtype":"api_retry","usage_limit":{"rate_limit_type":"seven_day","resets_at":1900000000}},` + refusal, provider.UsageLimit, "seven_day", time.Unix(1900000000, 0).UTC()},
 		{"warning", `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","resetsAt":1900000000}},` + refusal, provider.RateLimit, "", time.Time{}},
 		{"bare", refusal, provider.RateLimit, "", time.Time{}},
