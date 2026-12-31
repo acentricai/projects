@@ -204,14 +204,32 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 	}))
 	check(t, s.Start(ctx, Handlers{}))
 	defer s.Close()
+	health := func() (h Health) {
+		t.Helper()
+		check(t, db.Read(ctx, func(tx *store.Tx) error { var err error; h, err = s.Health(tx, "m"); return err }))
+		return h
+	}
 	done := make(chan error, 1)
-	go func() {
+	wake := func() {
 		l, err := s.Acquire(ctx, "m")
 		if err == nil {
 			l.Release()
 		}
 		done <- err
-	}()
+	}
+	go wake()
+	p.expect(t, true)
+	if v := health(); !v.Idle || v.Reason != "" {
+		t.Fatal("timeout persisted while waking", v)
+	}
+	p.finish <- rm.ErrUnavailable
+	if err := <-done; !errors.Is(err, rm.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	if v := health(); v.Idle || v.State != "not_answering" || !v.Restartable {
+		t.Fatal("wake failure hidden", v)
+	}
+	go wake()
 	p.expect(t, true)
 	// The first acquire can wake Boat, but must not admit another launch
 	// while the Host is still unresponsive and power is already held.
