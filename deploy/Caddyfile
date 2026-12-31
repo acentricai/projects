@@ -8,6 +8,7 @@
 		disable_http_challenge
 	}
 	admin off
+	persist_config off
 	grace_period 5s
 	on_demand_tls {
 		ask http://127.0.0.1:8788/preview-allowed
@@ -26,13 +27,4 @@
 	}
 }
 
-https:// {
-	tls {
-		on_demand
-	}
-	@preview host *.preview.{$PROJECTS_HOST}
-	handle @preview {
-		reverse_proxy 127.0.0.1:8788
-	}
-	respond 421
-}
+import preview.caddy

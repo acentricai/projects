@@ -1,0 +1,6 @@
+*.preview.{$PROJECTS_HOST} {
+	tls {
+		dns cloudflare {file.{$CREDENTIALS_DIRECTORY}/dns-token}
+	}
+	reverse_proxy 127.0.0.1:8788
+}

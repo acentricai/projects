@@ -10,6 +10,7 @@ import (
 
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -294,9 +295,9 @@ func (s *Service) saveObservation(tx *store.Tx, st Status) error {
 }
 
 // InterruptMachine retires all unfinished claims in the transaction that
-// requests a restart. No script is available here and a late reply cannot
+// requests a restart or removal. A late reply cannot
 // replace a terminal snapshot.
-func (s *Service) InterruptMachine(tx *store.Tx, m id.Machine) error {
+func (s *Service) InterruptMachine(tx *store.Tx, m id.Machine, next machines.State) error {
 	select {
 	case <-s.ready:
 	default:
@@ -320,6 +321,9 @@ func (s *Service) InterruptMachine(tx *store.Tx, m id.Machine) error {
 	}
 	for _, st := range jobs {
 		st.Command.State, st.Command.Result, st.Problem = link.Lost, &link.CommandResult{}, OutcomeUnknown
+		if next == machines.Restarting && st.Kind == AgentBash {
+			st.Problem = ownerRestart
+		}
 		if err := s.saveObservation(tx, st); err != nil {
 			return err
 		}

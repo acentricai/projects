@@ -63,6 +63,33 @@ For upgrades use `bash projects.run --user`. Files including backups live in
 ~/.local/share/projects/current/gateway pair -state "$(systemd-path user-state-private)/projects-gateway"
 ```
 
+## One certificate for all previews (optional)
+
+By default, Caddy requests a certificate only when someone opens a particular
+preview. Many new preview addresses may hit the issuer's weekly limits. If
+Cloudflare hosts your DNS, the bundled Caddy can instead obtain and renew
+one wildcard for `*.preview.<hostname>` using DNS-01. The main hostname
+still uses TLS-ALPN. Keep the DNS records and port forwarding from step 3:
+use **DNS only** (no proxy) for both records. Preview addresses do not change.
+
+1. Create a Cloudflare API token limited to this zone, with **Zone:DNS:Edit**
+   and **Zone:Zone:Read**. This gives write access to the whole zone, not
+   just `_acme-challenge.preview.<hostname>`. Treat it as a secret.
+2. Before installation or upgrade, put only the token on one line in a regular
+   file, not a symlink, with mode `0600`. For a system install use
+   `/etc/projects-dns-token` owned by root. For `--user` development use
+   `~/.config/projects-dns-token` owned by the installing user. Use a secure
+   editor or secret manager, not a command line or environment variable.
+3. Run the normal installer. It checks for the file on every install with
+   built-in HTTPS. Only Caddy gets a systemd credential. The release, site
+   settings and backups contain no token. Check the Caddy journal for DNS or
+   issuance failures; the startup check does not wait for public DNS.
+
+To rotate the token, replace the file with the same permissions and restart
+`projects-caddy`. To return to per-address certificates, remove the file and
+rerun the installer. Restore the file before rolling back to a wildcard
+release. Private installations and `--no-tls` ignore the file.
+
 ## Provider runtimes
 
 `deploy/providers.sh` reads Node's `.node-version` and the pins in

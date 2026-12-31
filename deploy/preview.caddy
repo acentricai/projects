@@ -1,0 +1,10 @@
+https:// {
+	tls {
+		on_demand
+	}
+	@preview host *.preview.{$PROJECTS_HOST}
+	handle @preview {
+		reverse_proxy 127.0.0.1:8788
+	}
+	respond 421
+}

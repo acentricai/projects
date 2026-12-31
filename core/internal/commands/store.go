@@ -46,6 +46,7 @@ type Status struct {
 
 const (
 	OutcomeUnknown                   = "outcome_unknown"
+	ownerRestart                     = "owner_restart"
 	Dispatching    link.CommandState = "dispatching"
 	Failed         link.CommandState = "failed"
 )
