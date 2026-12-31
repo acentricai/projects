@@ -142,7 +142,11 @@ func outcome(st Status) (string, bool) {
 	case Failed:
 		return "Could not start command (" + st.Problem + ")", true
 	case link.Lost:
-		return "Outcome unknown. Check side effects before retrying.", true
+		msg := "Outcome unknown. Check side effects before retrying."
+		if st.Problem == ownerRestart {
+			msg = "The owner requested a restart of this Machine. " + msg
+		}
+		return msg, true
 	case link.Stopped:
 		switch c.Result.StoppedBy {
 		case link.StopTimeout:
