@@ -35,6 +35,7 @@ func TestDialRetryAfter(t *testing.T) {
 	}
 	// The same cooldown applies to a new route. Waiting is interruptible
 	// and doesn't spend the global budget or lose the reason for the wait.
+	d.demand()
 	check(t, d.acquire(t.Context(), nil))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*dialSpacing)
 	defer cancel()
@@ -110,5 +111,47 @@ func TestDialObsoleteCooldown(t *testing.T) {
 	defer d.release()
 	if _, err := d.open(ctx, url+"2", "2"); !errors.Is(err, handshakeStatus(502)) {
 		t.Fatal(err)
+	}
+}
+
+// A sleeping sandbox redirects the saved route. A second passive attempt
+// must spend neither a request at the edge nor a place in the dial queue.
+func TestSleepingRedirect(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Location", "/untrusted")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer srv.Close()
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/sandbox?_generation=1"
+	p := dialPace{turn: make(chan struct{}, 1)}
+	d := p.forHost("sleeping")
+	_, err := d.connect(t.Context(), url)
+	if !errors.Is(err, handshakeStatus(http.StatusFound)) {
+		t.Fatal(err)
+	}
+	slot := p.next
+	for range 5 {
+		_, err = d.connect(t.Context(), url)
+		if !errors.Is(err, link.ErrOffline) || calls.Load() != 1 || p.next != slot {
+			t.Fatalf("passive reconnect consumed a slot: %d requests, %v", calls.Load(), err)
+		}
+	}
+	d.demand()
+	_, err = d.connect(t.Context(), url)
+	if !errors.Is(err, handshakeStatus(http.StatusFound)) || calls.Load() != 2 {
+		t.Fatal("wake was delayed by the passive backoff", err, calls.Load())
+	}
+	// A request does not disable the passive backoff forever.
+	d.neededUntil = time.Now().Add(-time.Second)
+	_, _ = d.connect(t.Context(), url)
+	if calls.Load() != 2 {
+		t.Fatal("kept retrying the sleeping route")
+	}
+	d.passiveAfter = time.Now().Add(-time.Second)
+	_, _ = d.connect(t.Context(), url)
+	if calls.Load() != 3 {
+		t.Fatal("passive recovery never resumed")
 	}
 }
