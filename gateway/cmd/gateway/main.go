@@ -36,6 +36,7 @@ func main() {
 	flag.StringVar(&c.core, "core", "", "path of Core's client.sock")
 	flag.StringVar(&c.state, "state", "", "private directory for the paired browsers")
 	flag.StringVar(&c.web, "web", "", "directory of the built web client, none if empty")
+	flag.StringVar(&c.releases, "releases", "", "directory of all installed releases, for tabs that are older than the last update")
 	flag.StringVar(&c.caddyPort, "caddy-port", "", "local HTTPS port for preview readiness; empty with an external proxy")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -46,7 +47,7 @@ func main() {
 	}
 }
 
-type config struct{ listen, origin, core, state, web, caddyPort string }
+type config struct{ listen, origin, core, state, web, releases, caddyPort string }
 
 func run(ctx context.Context, c config) (err error) {
 	// Whoever connects can say on behalf of whom, because the proxy does.
@@ -69,7 +70,7 @@ func run(ctx context.Context, c config) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, dir.Close()) }()
-	var web fs.FS
+	var web, releases fs.FS
 	if c.web != "" {
 		root, err := os.OpenRoot(c.web)
 		if err != nil {
@@ -78,7 +79,15 @@ func run(ctx context.Context, c config) (err error) {
 		defer root.Close()
 		web = root.FS()
 	}
-	s, err := server.New(server.Config{Origin: c.origin, Core: c.core, Web: web, DB: dir.DB, CaddyPort: uint16(port)})
+	if c.releases != "" {
+		root, err := os.OpenRoot(c.releases)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		releases = root.FS()
+	}
+	s, err := server.New(server.Config{Origin: c.origin, Core: c.core, Web: web, Releases: releases, DB: dir.DB, CaddyPort: uint16(port)})
 	if err != nil {
 		return err
 	}

@@ -9,7 +9,7 @@ import {
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Tabs from "@radix-ui/react-tabs";
 import { Globe, PanelRight, Plus, SquareTerminal, X } from "lucide-react";
-import { Button, ScrollFade } from "../ui/index.ts";
+import { Button, ChunkBoundary, ScrollFade } from "../ui/index.ts";
 import { BrowserView } from "./BrowserView.tsx";
 import type { Project } from "../data/projects.ts";
 import "./pane.css";
@@ -335,17 +335,19 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
                         }
                       />
                     ) : (
-                      <Suspense
-                        fallback={<div className="pane-hint">Connecting…</div>}
-                      >
-                        <TerminalView
-                          project={project.id}
-                          open={visible}
-                          active={open && active === t.id}
-                          onLink={(url) => add("Browser", url)}
-                          onEmpty={() => close(t.id)}
-                        />
-                      </Suspense>
+                      <ChunkBoundary title="Couldn’t open the terminal" backLabel="Close" onBack={() => close(t.id)}>
+                        <Suspense
+                          fallback={<div className="pane-hint">Connecting…</div>}
+                        >
+                          <TerminalView
+                            project={project.id}
+                            open={visible}
+                            active={open && active === t.id}
+                            onLink={(url) => add("Browser", url)}
+                            onEmpty={() => close(t.id)}
+                          />
+                        </Suspense>
+                      </ChunkBoundary>
                     )}
                   </Tabs.Content>
                 ))}

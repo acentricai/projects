@@ -316,7 +316,8 @@ function RoomFooter({
     const key = draft.attempt?.key ?? crypto.randomUUID();
     const attachments = [...(draft.attempt?.attachments ?? [])];
     // A new member keeps the model that was on screen, whatever the Manager gets meanwhile.
-    update({ sending: true, choice: isNew ? choice : draft.choice });
+    // With the key, sending it again after a reload cannot make a second message.
+    update({ sending: true, choice: isNew ? choice : draft.choice, attempt: { key, attachments: [...attachments] } });
     const sent = () => update({ text: "", files: [], choice: undefined, before: undefined, sending: false, attempt: undefined });
     try {
       for (const file of files.slice(attachments.length)) {
@@ -328,6 +329,7 @@ function RoomFooter({
         });
         attachments.push(uploaded.id);
       }
+      if (attachments.length) update({ attempt: { key, attachments: [...attachments] } });
       if (isNew) {
         const created = await call("POST /v1/projects/{project}/members", {
           params: { project: project.id },

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Terminal } from "lucide-react";
 import { call, CallError } from "../api/client.ts";
-import { BoatMark, Button, SettingPicker, useToast } from "../ui/index.ts";
+import { BoatMark, Button, ChunkBoundary, SettingPicker, useToast } from "../ui/index.ts";
 import { TemplateSettings } from "./TemplateSettings.tsx";
 import { sizes } from "./sizes.ts";
 import { useScript } from "./useScript.ts";
@@ -93,9 +93,11 @@ export function Machines({ project }: { project: string }) {
             <h2 id="setup-heading">Machine setup script</h2>
             <span className="machine-detail flex"><Terminal aria-hidden="true" />Bash</span>
           </div>
-          <Suspense fallback={<div className="settings-card script-editor" />}>
-            <ScriptEditor value={script} onChange={setDraft} save={() => { if (pending || script !== view.script) save("script", script); }} />
-          </Suspense>
+          <ChunkBoundary title="Couldn’t open the script">
+            <Suspense fallback={<div className="settings-card script-editor" />}>
+              <ScriptEditor value={script} onChange={setDraft} save={() => { if (pending || script !== view.script) save("script", script); }} />
+            </Suspense>
+          </ChunkBoundary>
         </section>
       )}
     </div>
