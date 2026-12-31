@@ -53,18 +53,18 @@ func (d *Daemon) WaitCommand(ctx context.Context, id machines.CommandID, wait ti
 	if wait < 0 {
 		return machines.Command{}, fmt.Errorf("%w: negative wait", machines.ErrInvalid)
 	}
-	return d.job(id).wait(ctx, wait, nil)
+	return d.wait(ctx, d.job(id), wait, nil)
 }
 
 // For a new command the reaper can wake us as soon as the worker exits.
 // Polling still covers retries, reopened daemons and a slow worker shutdown.
-func (j job) wait(ctx context.Context, wait time.Duration, done <-chan struct{}) (machines.Command, error) {
+func (d *Daemon) wait(ctx context.Context, j job, wait time.Duration, done <-chan struct{}) (machines.Command, error) {
 	deadline := time.Now().Add(wait)
 	for {
 		if err := ctx.Err(); err != nil {
 			return machines.Command{}, err
 		}
-		r, err := j.snapshot()
+		r, err := d.snapshot(j)
 		left := time.Until(deadline)
 		if err != nil || r.Command.State.Done() || left <= 0 {
 			return r.Command, err
@@ -100,7 +100,7 @@ func (d *Daemon) ForgetCommand(ctx context.Context, id machines.CommandID) error
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		err := j.forget(time.Time{})
+		err := d.forget(j, time.Time{})
 		if !errors.Is(err, machines.ErrConflict) {
 			return err
 		}
