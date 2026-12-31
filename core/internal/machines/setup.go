@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -189,5 +190,9 @@ func (s *Service) SetupLogs(ctx context.Context, m id.Machine) (string, error) {
 	if r.Setup.Command == "" || s.handlers.Commands == nil {
 		return "", problem.NotFound
 	}
-	return s.handlers.Commands.SetupLogs(ctx, r.Setup.Command)
+	text, err := s.handlers.Commands.SetupLogs(ctx, r.Setup.Command)
+	if errors.Is(err, link.ErrNotFound) || errors.Is(err, problem.NotFound) {
+		return "", problem.NotFound.Errorf("The setup output is no longer available.")
+	}
+	return text, err
 }

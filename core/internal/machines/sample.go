@@ -130,18 +130,8 @@ func (s *Service) finishSample(sample *events.MachineSample, h id.Host, target s
 		} else if st.Problem == hosts.Outdated {
 			sample.UpdateReason = "This sandbox needs a newer Host to connect."
 		}
-		// A frozen connection is expected when Boat archives an unused
-		// sandbox. Keep that stale timeout quiet through the first wake.
-		if !sample.Existing && st.Problem == "host_timeout" && !online {
-			s.mu.RLock()
-			attempt, seen := s.wakes[sample.Machine]
-			s.mu.RUnlock()
-			if seen && attempt.generation == st.Generation {
-				held = attempt.failed
-			}
-			if !held && !powerProblem {
-				st.Problem = ""
-			}
+		if !sample.Existing && !online {
+			st.Problem, held = s.sandboxProblem(sample.Machine, st, held, powerProblem)
 		}
 		if !sample.Ready && sample.Problem == "" && (explain(st.Problem) != "" || st.Problem == hosts.Outdated) {
 			sample.Problem = st.Problem
@@ -355,10 +345,21 @@ func explain(code string) string {
 	return ""
 }
 
-func (s *Service) fault(h id.Host) string {
-	code := s.hostStatus(h).Problem
-	if explain(code) != "" {
-		return code
+// A frozen connection is expected when Boat archives an unused sandbox.
+// A lease waiting on that same generation isn't a live outage, but a
+// failed wake must stay visible even after the last waiter has left.
+func (s *Service) sandboxProblem(m id.Machine, st hosts.Status, held, powerProblem bool) (string, bool) {
+	if st.Problem != "host_timeout" {
+		return st.Problem, held
 	}
-	return ""
+	s.mu.RLock()
+	attempt, seen := s.wakes[m]
+	s.mu.RUnlock()
+	if seen && attempt.generation == st.Generation {
+		held = attempt.failed
+	}
+	if !held && !powerProblem {
+		return "", false
+	}
+	return st.Problem, held
 }

@@ -165,7 +165,13 @@ func (s *Service) Status(ctx context.Context, m id.Machine) (Status, error) {
 			_, ready := s.hosts.Ready(st.Host)
 			st.Ready = !r.updating && st.State == Attached && st.Online && ready
 			if st.State == Attached && !st.Ready && st.Problem == "" {
-				st.Problem = s.fault(st.Host)
+				live := s.hostStatus(st.Host)
+				if r.token != "" && !st.Online {
+					live.Problem, _ = s.sandboxProblem(m, live, st.Active > 0, st.PowerProblem)
+				}
+				if explain(live.Problem) != "" {
+					st.Problem = live.Problem
+				}
 			}
 		} else if st.State == Attached {
 			st.Problem = "registration"
