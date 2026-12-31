@@ -329,6 +329,7 @@ function RoomFooter({
         });
         attachments.push(uploaded.id);
       }
+      if (attachments.length) update({ attempt: { key, attachments: [...attachments] } });
       if (isNew) {
         const created = await call("POST /v1/projects/{project}/members", {
           params: { project: project.id },

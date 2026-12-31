@@ -39,8 +39,9 @@ function readDraft(key: string): Draft {
 function saveDraft(key: string, { text, files, choice, before, attempt }: Draft) {
   try {
     if (!text && !choice) return sessionStorage.removeItem(prefix + key);
-    // Without its files, an attempt would be a different message.
-    const rest: Draft = { text, choice, before, attempt: files?.length ? undefined : attempt };
+    // The files themselves cannot be kept. Once all are uploaded, the attempt does not need them.
+    const complete = attempt && attempt.attachments.length >= (files?.length ?? 0);
+    const rest: Draft = { text, choice, before, attempt: complete ? attempt : undefined };
     sessionStorage.setItem(prefix + key, JSON.stringify(rest));
   } catch {
     // It still lasts until a reload.

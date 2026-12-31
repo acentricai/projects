@@ -165,6 +165,50 @@ test("keeps the text and the model over a reload, and sends a message once whose
   await p.reload();
   await said(p, "You").getByText("Only once").waitFor();
   assert.equal(await field(p).inputValue(), "");
+
+  // The same for a new member, with a file. The tab only has its upload after the reload.
+  await button(p, "New member").click();
+  await heading(p, "New member in Default");
+  await model(p, "Claude Opus 5.6").waitFor();
+  await field(p).fill("Hired once");
+  await p.getByLabel("Attach files").setInputFiles([notes]);
+  await button(p, "Remove notes.txt").waitFor();
+  await new Promise<void>((arrived) => {
+    void intercept(p, "POST", "**/members", async (route) => {
+      await route.fetch();
+      arrived();
+    }).then(() => field(p).press("Enter"));
+  });
+  await p.reload();
+  await heading(p, "New member in Default");
+  await model(p, "Claude Opus 5.6").waitFor();
+  assert.equal(await field(p).inputValue(), "Hired once");
+  await field(p).press("Enter");
+  await p.waitForURL(/\/members\/mb-/);
+  await p.getByRole("link", { name: "notes.txt" }).waitFor();
+  assert.equal(chat.sent.length, 4);
+  assert.deepEqual(chat.sent[2], chat.sent[3]);
+  assert.equal(chat.uploads, 1);
+  assert.equal(chat.members.get("pr-one")!.length, 2);
+
+  // And for a message to that member.
+  await field(p).fill("Read it once");
+  await p.getByLabel("Attach files").setInputFiles([notes]);
+  await button(p, "Remove notes.txt").waitFor();
+  await new Promise<void>((arrived) => {
+    void intercept(p, "POST", "**/messages", async (route) => {
+      await route.fetch();
+      arrived();
+    }).then(() => field(p).press("Enter"));
+  });
+  await p.reload();
+  await said(p, "You").getByText("Read it once").waitFor();
+  await field(p).press("Enter");
+  await p.waitForFunction(() => document.querySelector("textarea")!.value === "");
+  assert.equal(chat.sent.length, 6);
+  assert.deepEqual(chat.sent[4], chat.sent[5]);
+  assert.equal(chat.uploads, 2);
+  assert.equal(await said(p, "You").count(), 2);
 });
 
 test("forgets the drafts of a project that is deleted, also from elsewhere", async () => {
