@@ -59,6 +59,16 @@ func TestSampledAvailability(t *testing.T) {
 	}
 	delete(s.leases, "boat")
 	s.hosts = sleepingRegistry{registry{host}}
+	status := func(m id.Machine, want string) {
+		t.Helper()
+		st, err := s.Status(ctx, m)
+		check(t, err)
+		if st.Problem != want {
+			t.Fatalf("%s: got problem %q, want %q", m, st.Problem, want)
+		}
+	}
+	status("boat", "")
+	status("personal", "host_timeout")
 	sample()
 	if v := read("boat"); !v.Idle || v.State != "offline" || v.Reason != "" {
 		t.Fatal("sleep incorrectly reported as a fault", v)
@@ -70,7 +80,16 @@ func TestSampledAvailability(t *testing.T) {
 	if v := read("boat"); v.Idle || v.State != "not_answering" {
 		t.Fatal("active timeout hidden", v)
 	}
+	status("boat", "host_timeout")
+	s.wakes["boat"] = wakeAttempt{}
+	status("boat", "")
 	delete(s.leases, "boat")
+	s.wakes["boat"] = wakeAttempt{failed: true}
+	status("boat", "host_timeout")
+	delete(s.wakes, "boat")
+	s.powerProblems["boat"] = true
+	status("boat", "host_timeout")
+	delete(s.powerProblems, "boat")
 	host.SetOnline(true)
 	if v := read("boat"); v.State != "ready" || !v.Since.IsZero() {
 		t.Fatal("stale outage timestamp after reconnect", v)

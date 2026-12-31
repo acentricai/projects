@@ -122,6 +122,10 @@ func TestMachineSetupRecoveryAndRetry(t *testing.T) {
 	if got != "failed output" {
 		t.Fatal(got)
 	}
+	check(t, host.ForgetCommand(ctx, first.ID))
+	if _, err := ms.SetupLogs(ctx, m); !errors.Is(err, problem.NotFound) || err.Error() != "The setup output is no longer available." {
+		t.Fatal("missing Host output", err)
+	}
 	retry := func(tx *store.Tx) error { return ms.RetrySetup(tx, m, 1, true) }
 	check(t, db.Write(ctx, retry))
 	second := receive(t, host.calls)
