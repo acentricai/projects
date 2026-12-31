@@ -1,13 +1,10 @@
 package hosts
 
 import (
-	"context"
 	"net"
 	"net/http"
 
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/internal/link"
-	"github.com/acentricai/projects/internal/link/remote"
 	"github.com/coder/websocket"
 )
 
@@ -39,17 +36,4 @@ func (s *Service) ReverseWebSocket(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(-1)
 	_ = b.machine.Accept(websocket.NetConn(s.ctx, ws, websocket.MessageBinary))
-}
-
-func websocketDialer(endpoint string) remote.Dialer {
-	// A redirect could disclose the provider's private URL.
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	return func(ctx context.Context) (net.Conn, error) {
-		ws, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: client})
-		if err != nil {
-			return nil, link.ErrOffline
-		}
-		ws.SetReadLimit(-1)
-		return websocket.NetConn(context.WithoutCancel(ctx), ws, websocket.MessageBinary), nil
-	}
 }

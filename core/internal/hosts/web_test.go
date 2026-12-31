@@ -154,7 +154,9 @@ func TestProviderRedirect(t *testing.T) {
 		http.Redirect(w, r, "/private", http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	_, err := websocketDialer("ws" + strings.TrimPrefix(server.URL, "http"))(t.Context())
+	p := dialPace{turn: make(chan struct{}, 1)}
+	d := p.forHost("test")
+	_, err := d.connect(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"))
 	if !errors.Is(err, link.ErrOffline) || calls.Load() != 1 {
 		t.Fatal("provider URL leaked or redirect followed")
 	}

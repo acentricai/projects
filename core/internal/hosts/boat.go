@@ -70,16 +70,26 @@ func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.Publ
 
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	// Boat may report an awake sandbox before its Host starts listening.
-	dial := websocketDialer(endpoint)
-	conn, err := dial(ctx)
-	for err != nil {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
-		}
-		conn, err = dial(ctx)
+	// Pause ordinary dials on the previous generation while checking this
+	// one. On success sync retires the old dialer before we release it.
+	binding := s.binding(h)
+	if binding == nil || binding.epoch != r.epoch || binding.dials == nil {
+		return problem.Conflict
+	}
+	d := binding.dials
+	if err := d.acquire(ctx); err != nil {
+		return err
+	}
+	defer d.release()
+	if s.binding(h) != binding {
+		return problem.Conflict
+	}
+	conn, err := d.open(ctx, endpoint)
+	for err != nil && ctx.Err() == nil {
+		conn, err = d.open(ctx, endpoint)
+	}
+	if err != nil {
+		return err
 	}
 	session, err := transport.Client(ctx, conn, s.scope(r), r.peer.MachineID())
 	if err == nil {
