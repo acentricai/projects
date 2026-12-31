@@ -34,7 +34,7 @@ go run -mod=readonly ./deploy/host -version "$version" -out "$out/hosts"
 )
 cp -R web/dist "$out/web"
 bash deploy/providers.sh "$work"
-cp deploy/{projects-*.service,Caddyfile,manage.sh} "$out/"
+cp deploy/{projects-*.service,projects-backup.timer,Caddyfile,manage.sh,backup.py} "$out/"
 
 # Caddy is also used on development servers without root or a package manager.
 curl -fsSL --retry 3 https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz -o "$work/caddy.tgz"

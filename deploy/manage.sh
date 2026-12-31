@@ -72,15 +72,9 @@ healthy() {
     fail 'Startup check failed; see journalctl -u projects-core -u projects-gateway -u projects-caddy'
 }
 
-backup() (
-    local file
-    install -d -m 0700 "$backups"
-    file=$(mktemp "$backups/$(date -u +%Y%m%dT%H%M%SZ)".XXXXXXXX)
-    trap 'rm -f "$file"' EXIT
-    tar -C / -czf "$file" "${state#/}/projects-core" "${state#/}/projects-gateway" "${previous#/}"
-    mv "$file" "$file.tar.gz"
-    echo "Backup: $file.tar.gz"
-)
+backup() {
+    python3 -I "$(dirname "$(realpath "$0")")/backup.py" "${1:-backup}" "$state" "$backups" "${2:-$previous}"
+}
 
 select_release() {
     local unit
@@ -120,13 +114,19 @@ recover() {
 
 case ${1:-} in
     healthy) healthy; exit ;;
-    install|backup) ;;
-    *) fail "Usage: bash $0 backup" ;;
+    install|backup|daily) ;;
+    *) fail "Usage: bash $0 backup|daily" ;;
 esac
 umask 022
 exec 9>"$root/lock"
 flock -n 9 || fail 'Install or backup already running'
 previous=$(readlink "$root/accepted" || :)
+if [[ $1 = daily ]]; then
+    [[ -n $previous && $(readlink "$root/current") = "$previous" ]] || fail 'Backup skipped: install incomplete'
+    for unit in "${units[@]}"; do "${ctl[@]}" is-active --quiet "$unit" || fail "Backup skipped: $unit is down"; done
+    backup daily
+    exit 0
+fi
 if [[ $(readlink "$root/current" || :) != "$previous" ]]; then
     echo 'Recovering interrupted activation' >&2
     recover
@@ -177,7 +177,7 @@ if (( EUID != 0 )); then
         -e 's|/opt/projects/|%h/.local/share/projects/|g' -e 's/ProtectHome=yes/ProtectHome=read-only/' \
         -e 's/multi-user.target/default.target/' "$stage"/*.service
 else
-    for unit in "$stage"/*.service; do
+    for unit in "$stage"/projects-{core,gateway,caddy}.service; do
         user=$(basename "$unit" .service)
         id "$user" >/dev/null 2>&1 || useradd --system --user-group --home-dir "/var/lib/$user" --shell /usr/sbin/nologin "$user"
     done
@@ -196,6 +196,12 @@ select_release "$release"
 ln -sfn "$release" "$root/next"
 mv -Tf "$root/next" "$root/accepted"
 trap - EXIT
+for unit in projects-backup.{service,timer}; do
+    ln -sfn "$root/current/$unit" "$unitdir/$unit"
+done
+"${ctl[@]}" daemon-reload
+"${ctl[@]}" enable --now --force projects-backup.timer
+backup prune "$release"
 echo "Running $rev"
 # Do not issue a credential into CI output or a redirected install log.
 if [[ -z $previous && -t 1 ]]; then
