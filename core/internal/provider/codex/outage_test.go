@@ -26,37 +26,45 @@ func TestLoginServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
+	cases := []struct {
 		name         string
 		code         int // Of the login server. Zero if nothing listens there.
 		turn, launch error
+		url, script  string
 	}{
-		{"busy", 503, provider.ErrLoginServer, provider.ErrLoginServer},
-		{"down", 0, provider.ErrLoginServer, provider.ErrLoginServer},
-		{"revoked", 400, provider.ErrLogin, nil},
-	} {
+		{name: "busy", code: 503, turn: provider.ErrLoginServer, launch: provider.ErrLoginServer},
+		{name: "down", turn: provider.ErrLoginServer, launch: provider.ErrLoginServer},
+		{name: "revoked", code: 400, turn: provider.ErrLogin},
+	}
+	// Write all scripts before any program starts. A program that starts during a write
+	// inherits the open file for a moment, and then the script cannot run ("text file
+	// busy").
+	for i := range cases {
+		c := &cases[i]
+		api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if strings.HasSuffix(r.URL.Path, "/oauth/token") {
+				w.WriteHeader(c.code)
+				fmt.Fprint(w, `{"error":"invalid_grant"}`)
+				return
+			}
+			w.WriteHeader(401)
+			fmt.Fprint(w, `{"error":{"message":"expired","code":"token_expired"}}`)
+		}))
+		t.Cleanup(api.Close)
+		tokens := api.URL + "/oauth/token"
+		if c.code == 0 {
+			tokens = "http://127.0.0.1:1/oauth/token"
+		}
+		c.url, c.script = api.URL, filepath.Join(t.TempDir(), "codex")
+		body := fmt.Sprintf("#!/bin/sh\nCODEX_REFRESH_TOKEN_URL_OVERRIDE='%s' exec '%s' \"$@\"\n", tokens, codex)
+		if err := os.WriteFile(c.script, []byte(body), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				if strings.HasSuffix(r.URL.Path, "/oauth/token") {
-					w.WriteHeader(c.code)
-					fmt.Fprint(w, `{"error":"invalid_grant"}`)
-					return
-				}
-				w.WriteHeader(401)
-				fmt.Fprint(w, `{"error":{"message":"expired","code":"token_expired"}}`)
-			}))
-			defer api.Close()
-			tokens := api.URL + "/oauth/token"
-			if c.code == 0 {
-				tokens = "http://127.0.0.1:1/oauth/token"
-			}
-			script := filepath.Join(t.TempDir(), "codex")
-			body := fmt.Sprintf("#!/bin/sh\nCODEX_REFRESH_TOKEN_URL_OVERRIDE='%s' exec '%s' \"$@\"\n", tokens, codex)
-			if err := os.WriteFile(script, []byte(body), 0700); err != nil {
-				t.Fatal(err)
-			}
 			opts := func() Options {
 				home := t.TempDir()
 				part := func(v any) string {
@@ -70,10 +78,10 @@ func TestLoginServer(t *testing.T) {
 				if err := os.WriteFile(filepath.Join(home, "auth.json"), login, 0600); err != nil {
 					t.Fatal(err)
 				}
-				return Options{Profile: provider.Profile{Home: home, AccountID: "test"}, BinaryPath: script}
+				return Options{Profile: provider.Profile{Home: home, AccountID: "test"}, BinaryPath: c.script}
 			}
-			args := []string{"-c", `model_provider="fixture"`, "-c", fmt.Sprintf(`chatgpt_base_url="%s/backend-api"`, api.URL),
-				"-c", fmt.Sprintf(`model_providers.fixture={name="fixture",base_url="%s/v1",wire_api="responses",requires_openai_auth=true,supports_websockets=false,request_max_retries=0,stream_max_retries=0}`, api.URL)}
+			args := []string{"-c", `model_provider="fixture"`, "-c", fmt.Sprintf(`chatgpt_base_url="%s/backend-api"`, c.url),
+				"-c", fmt.Sprintf(`model_providers.fixture={name="fixture",base_url="%s/v1",wire_api="responses",requires_openai_auth=true,supports_websockets=false,request_max_retries=0,stream_max_retries=0}`, c.url)}
 
 			p, err := open(t.Context(), opts(), "fixture", args...)
 			if err != nil {
