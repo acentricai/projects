@@ -61,8 +61,17 @@ func runWorker(ready *os.File) error {
 	}
 	// Resolve PATH and relative executables in the command's environment.
 	// The supervisor is a dedicated process, so changes here are per-command.
+	var gitName, gitEmail string
 	for _, pair := range req.Env {
 		name, value, _ := strings.Cut(pair, "=")
+		switch name {
+		case machines.GitNameEnv:
+			gitName = value
+			continue
+		case machines.GitEmailEnv:
+			gitEmail = value
+			continue
+		}
 		if err := os.Setenv(name, value); err != nil {
 			return err
 		}
@@ -108,6 +117,7 @@ func runWorker(ready *os.File) error {
 	if err := j.save(r); err != nil {
 		return err
 	}
+	j.gitDefaults(gitName, gitEmail)
 	if err := cmd.Start(); err != nil {
 		// No process was started. The caller may correct and resubmit.
 		if removeErr := os.Remove(j.path("state.json")); removeErr != nil {
