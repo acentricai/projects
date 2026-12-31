@@ -120,7 +120,7 @@ After any slow step, the code checks the revision or generation again inside the
 
 ## 4. State
 
-**One SQLite database** holds everything Core knows. Outside it are only provider profiles, Core's private key, attachment files and Host packages. A backup stops Core and copies them together. Gateway has a small database of its own. Losing it means pairing browsers again.
+**One SQLite database** holds everything Core knows. Outside it are only provider profiles, Core's private key, attachment files and Host packages. Gateway has a small database of its own. Losing it means pairing browsers again. A cold backup stops both programs and copies their state together. The [daily backup](../deploy/README.md#daily-and-manual-backups) takes separate SQLite snapshots and copies the files without stopping either program.
 
 **One writer.** Writes queue and run one at a time, without network, provider or Machine calls inside. Writes that wait at the same moment share one commit, and each still succeeds or fails alone. With 100 agents starting at once, that brought the 99th percentile of the wait on a slow disk from 190–1,240 ms down to 26–69 ms. `store` logs a write over 100 ms, and a test with one over a second fails. Reads do not wait for writes. `store` keeps constant statements prepared, so write SQL as a constant with parameters.
 

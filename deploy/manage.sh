@@ -74,15 +74,9 @@ healthy() {
     fail 'Startup check failed; see journalctl -u projects-core -u projects-gateway -u projects-caddy'
 }
 
-backup() (
-    local file
-    install -d -m 0700 "$backups"
-    file=$(mktemp "$backups/$(date -u +%Y%m%dT%H%M%SZ)".XXXXXXXX)
-    trap 'rm -f "$file"' EXIT
-    tar -C / -czf "$file" "${state#/}/projects-core" "${state#/}/projects-gateway" "${previous#/}"
-    mv "$file" "$file.tar.gz"
-    echo "Backup: $file.tar.gz"
-)
+backup() {
+    python3 -I "${release:-$previous}/backup.py" "${1:-backup}" "$state" "$backups" "${2:-$previous}"
+}
 
 select_release() {
     local unit
@@ -92,6 +86,11 @@ select_release() {
     elif [[ -L $unitdir/projects-caddy.service ]]; then
         "${ctl[@]}" disable --now projects-caddy.service
     fi
+    if [[ ! -f $1/projects-backup.timer && -L $unitdir/projects-backup.timer ]]; then
+        # Rolling back to a release from before there was a timer.
+        "${ctl[@]}" disable --now projects-backup.timer
+        rm -f "$unitdir"/projects-backup.{service,timer}
+    fi
     if [[ $(readlink "$root/current" || :) != "$1" ]]; then
         ln -sfn "$1" "$root/next"
         mv -Tf "$root/next" "$root/current"
@@ -100,6 +99,11 @@ select_release() {
     for unit in "${units[@]}"; do
         ln -sfn "$root/current/$unit" "$unitdir/$unit"
     done
+    if [[ -f $1/projects-backup.timer ]]; then
+        for unit in projects-backup.{service,timer}; do
+            ln -sfn "$root/current/$unit" "$unitdir/$unit"
+        done
+    fi
     "${ctl[@]}" daemon-reload
     # A sequence of deliberate restarts (install, rollback, restore) can hit
     # systemd's start limit even for a healthy service. Fresh units may not be
@@ -108,6 +112,9 @@ select_release() {
     "${ctl[@]}" restart "${units[@]}"
     bash "$root/current/manage.sh" healthy
     "${ctl[@]}" enable "${units[@]}"
+    if [[ -f $1/projects-backup.timer ]]; then
+        "${ctl[@]}" enable --now --force projects-backup.timer
+    fi
 }
 
 recover() {
@@ -115,6 +122,7 @@ recover() {
         echo "Restoring $previous" >&2
         select_release "$previous"
     else
+        "${ctl[@]}" disable --now projects-backup.timer || :
         "${ctl[@]}" disable --now "${units[@]}" || :
         rm -f "$root/current"
     fi
@@ -122,13 +130,19 @@ recover() {
 
 case ${1:-} in
     healthy) healthy; exit ;;
-    install|backup) ;;
-    *) fail "Usage: bash $0 backup" ;;
+    install|backup|daily) ;;
+    *) fail "Usage: bash $0 backup|daily" ;;
 esac
 umask 022
 exec 9>"$root/lock"
 flock -n 9 || fail 'Install or backup already running'
 previous=$(readlink "$root/accepted" || :)
+if [[ $1 = daily ]]; then
+    [[ -n $previous && $(readlink "$root/current") = "$previous" ]] || fail 'Backup skipped: install incomplete'
+    for unit in "${units[@]}"; do "${ctl[@]}" is-active --quiet "$unit" || fail "Backup skipped: $unit is down"; done
+    backup daily
+    exit 0
+fi
 if [[ $(readlink "$root/current" || :) != "$previous" ]]; then
     echo 'Recovering interrupted activation' >&2
     recover
@@ -193,7 +207,7 @@ if (( EUID != 0 )); then
         -e 's|/opt/projects/|%h/.local/share/projects/|g' -e 's/ProtectHome=yes/ProtectHome=read-only/' \
         -e 's/multi-user.target/default.target/' "$stage"/*.service
 else
-    for unit in "$stage"/*.service; do
+    for unit in "$stage"/projects-{core,gateway,caddy}.service; do
         user=$(basename "$unit" .service)
         id "$user" >/dev/null 2>&1 || useradd --system --user-group --home-dir "/var/lib/$user" --shell /usr/sbin/nologin "$user"
     done
@@ -205,6 +219,7 @@ fi
 trap recover EXIT
 trap 'exit 1' HUP TERM INT
 if [[ -n $previous && $release != "$previous" ]]; then
+    touch "$previous/.accepted"
     "${ctl[@]}" stop projects-core projects-gateway
     backup
 fi
@@ -212,6 +227,7 @@ select_release "$release"
 ln -sfn "$release" "$root/next"
 mv -Tf "$root/next" "$root/accepted"
 trap - EXIT
+backup prune "$release" || echo 'Could not prune old releases' >&2
 echo "Running $rev"
 # Do not issue a credential into CI output or a redirected install log.
 if [[ -z $previous && -t 1 ]]; then

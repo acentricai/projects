@@ -34,7 +34,7 @@ go run -mod=readonly ./deploy/host -version "$version" -out "$out/hosts"
 )
 cp -R web/dist "$out/web"
 bash deploy/providers.sh "$work"
-cp deploy/{projects-*.service,Caddyfile,*.caddy,manage.sh} "$out/"
+cp deploy/{projects-*.service,projects-backup.timer,Caddyfile,*.caddy,manage.sh,backup.py} "$out/"
 
 # Keep Caddy and its DNS plugin pinned separately from the product's Go modules.
 (
