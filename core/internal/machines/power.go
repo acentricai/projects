@@ -46,12 +46,13 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 		active, ready, draining := s.leases[id] > 0, c.ready, c.draining
 		wake := s.wakes[id]
 		s.mu.RUnlock()
+		waking := active && wake.host != "" && !wake.failed
 		var err error
 		attempted := active || protected
 		if attempted && !draining {
 			ctx, cancel := context.WithTimeout(s.life, 80*time.Second)
 			err = s.boat.Maintain(ctx, environment, token, active, boat.IdleSeconds)
-			if err == nil && active {
+			if err == nil && active && !waking {
 				s.refreshRoute(ctx, id, environment, token)
 			}
 			cancel()
@@ -59,15 +60,21 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 				protected = active
 			}
 		}
-		// Keep the first power gate closed through the Host reconnect. The
-		// shared deadline belongs to the wake, not to whichever caller led it.
-		waking := active && wake.host != "" && !wake.failed
 		powerFailed := err != nil
 		if waking && !draining {
 			if powerFailed {
 				err = problem.Unavailable.Errorf("Could not wake the Machine. Try again.")
-			} else if err = s.waitForHost(wake.ctx, wake.host); err == context.DeadlineExceeded {
-				err = problem.Unavailable.Errorf("The Machine did not reconnect after waking. Try again.")
+			} else {
+				// One deadline after power for both route verification and the
+				// live connection. Either can see a minute-long cooldown. Leave
+				// time for the next renewal before the 120s power lease expires.
+				ctx, cancel := context.WithTimeout(wake.ctx, 80*time.Second)
+				s.verifyRoute(ctx, id, environment, token)
+				err = s.awaitHost(ctx, wake.host)
+				cancel()
+				if err == context.DeadlineExceeded {
+					err = problem.Unavailable.Errorf("The Machine did not reconnect after waking. Try again.")
+				}
 			}
 		}
 		s.mu.Lock()
@@ -208,6 +215,12 @@ func (s *Service) drainPower(m id.Machine) <-chan struct{} {
 // renewal for real work, never to check an idle sandbox. A failure here is
 // not a failed power lease: the original route may still connect.
 func (s *Service) refreshRoute(ctx context.Context, m id.Machine, environment, token string) {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	s.verifyRoute(ctx, m, environment, token)
+}
+
+func (s *Service) verifyRoute(ctx context.Context, m id.Machine, environment, token string) {
 	registry, ok := s.hosts.(interface {
 		RefreshBoat(context.Context, id.Host, string) error
 	})
@@ -219,8 +232,6 @@ func (s *Service) refreshRoute(ctx context.Context, m id.Machine, environment, t
 	if err != nil || s.hostStatus(h).Online {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	defer cancel()
 	endpoint, _, err := s.boat.Installer(ctx, environment, token)
 	if err == nil {
 		// A changed generation makes the saved URL useless. The first

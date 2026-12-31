@@ -220,9 +220,10 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 		if l.token != "" && (s.life == nil || s.life.Err() != nil) {
 			return link.ErrUnavailable
 		}
-		// Archiving can freeze an idle sandbox without closing TCP. A second
-		// request may join that wake, but never excuse a new live outage.
-		if st.Problem == "host_timeout" && l.token != "" {
+		// An idle sandbox can freeze an open connection or drop it entirely.
+		// After Core restarts there may be no previous dial result yet.
+		// Only the first lease can begin a wake, never a new live outage.
+		if l.token != "" && (st.Problem == "host_timeout" || st.Problem == "connection" || st.Problem == "" && !st.Online) {
 			current := s.wakes[m]
 			if s.leases[m] == 0 {
 				shared, cancel := context.WithCancel(s.life)
@@ -262,6 +263,12 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 }
 
 func (s *Service) waitForHost(ctx context.Context, h id.Host) error {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	return s.awaitHost(ctx, h)
+}
+
+func (s *Service) awaitHost(ctx context.Context, h id.Host) error {
 	if _, ready := s.hosts.Ready(h); ready {
 		return nil
 	}
@@ -271,8 +278,6 @@ func (s *Service) waitForHost(ctx context.Context, h id.Host) error {
 	if refresh, ok := s.hosts.(interface{ Refresh(id.Host) error }); ok {
 		_ = refresh.Refresh(h)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	defer cancel()
 	for {
 		select {
 		case <-ctx.Done():
