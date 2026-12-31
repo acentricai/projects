@@ -46,6 +46,9 @@ type provider interface {
 // wake is evidence of an outage only until the Host reconnects.
 type wakeAttempt struct {
 	generation int64
+	host       id.Host
+	ctx        context.Context
+	cancel     context.CancelFunc
 	failed     bool
 }
 
@@ -193,25 +196,30 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 		st := s.hostStatus(l.host)
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		// Archiving can freeze an idle sandbox without closing TCP. Its
-		// Host cannot reconnect until the first lease wakes Boat.
-		wake = st.Problem == "host_timeout" && l.token != "" && s.leases[m] == 0
-		if explain(st.Problem) != "" && !wake {
-			return problem.Unavailable.Errorf("Machine is not answering. %s", explain(st.Problem))
-		}
 		if l.token != "" && (s.life == nil || s.life.Err() != nil) {
 			return link.ErrUnavailable
 		}
-		l.Release = s.holdLocked(m, l.token, l.environment)
-		if wake {
-			s.wakes[m] = wakeAttempt{generation: st.Generation}
+		// Archiving can freeze an idle sandbox without closing TCP. A second
+		// request may join that wake, but never excuse a new live outage.
+		if st.Problem == "host_timeout" && l.token != "" {
+			current := s.wakes[m]
+			if s.leases[m] == 0 {
+				shared, cancel := context.WithCancel(s.life)
+				current = wakeAttempt{generation: st.Generation, host: l.host, ctx: shared, cancel: cancel}
+				s.wakes[m] = current
+			}
+			wake = current.host == l.host && !current.failed && current.generation == st.Generation
 		}
+		if explain(st.Problem) != "" && !wake {
+			return problem.Unavailable.Errorf("Machine is not answering. %s", explain(st.Problem))
+		}
+		l.Release = s.holdLocked(m, l.token, l.environment)
 		return nil
 	})
 	if err == nil && l.token != "" {
 		err = s.waitForPower(ctx, m)
 	}
-	if err == nil && (mode == waitForReady || l.token != "" && mode != networkSource) {
+	if err == nil && !wake && (mode == waitForReady || l.token != "" && mode != networkSource) {
 		err = s.waitForHost(ctx, l.host)
 		if errors.Is(err, errUpdating) && l.token == "" {
 			err = problem.Unavailable.Errorf("This computer needs a Host update")
@@ -222,17 +230,6 @@ func (s *Service) tryAcquire(ctx context.Context, m id.Machine, key string, mode
 	}
 	if err == nil && !l.Ready() {
 		err = link.ErrOffline
-	}
-	if wake && l.Release != nil {
-		s.mu.Lock()
-		if err == nil || errors.Is(err, context.Canceled) {
-			delete(s.wakes, m)
-		} else {
-			a := s.wakes[m]
-			a.failed = true
-			s.wakes[m] = a
-		}
-		s.mu.Unlock()
 	}
 	if err != nil {
 		if l.Release != nil {
