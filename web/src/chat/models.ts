@@ -34,14 +34,23 @@ export function useModels(project: string) {
   const accounts = (all ?? []).filter(({ state }) => state === "connected" || state === "unverified");
   const queries = accounts.map((account) => modelList(project, account.id));
   const lists = useLiveAll(queries);
+  const entries = accounts.flatMap((account, i) =>
+    (lists[i]?.value ?? []).map(
+      (model): Entry => ({ key: JSON.stringify([account.id, model.id]), account, model, name: modelName(model) }),
+    ),
+  );
   return {
     /** Also those that nobody is signed in to. */
     accounts: all ?? [],
-    entries: accounts.flatMap((account, i) =>
-      (lists[i]?.value ?? []).map(
-        (model): Entry => ({ key: JSON.stringify([account.id, model.id]), account, model, name: modelName(model) }),
-      ),
-    ),
+    entries,
+    /** Whether a message may go out with this choice. Without the list of its account it may, because Core checks it. */
+    usable(choice: Choice) {
+      const entry = entries.find(({ account, model }) => account.id === choice.account && model.id === choice.model);
+      if (entry) return allows(entry.model, choice);
+      if (!all) return true;
+      const i = accounts.findIndex(({ id }) => id === choice.account);
+      return i >= 0 && !lists[i]?.value;
+    },
     loading: (!all && !error) || lists.some(({ value, error }) => !value && !error),
     failed: !!error || lists.some(({ error }) => error),
     refresh() {
