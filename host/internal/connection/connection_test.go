@@ -103,7 +103,7 @@ func client(t *testing.T, ctx context.Context, id *identity.Identity, m *member)
 func TestMembers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	c := open(t, ctx, dir)
 	if another, err := Open(ctx, dir); err == nil {
 		another.Close()
@@ -178,7 +178,7 @@ func TestMembers(t *testing.T) {
 func TestRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	c := open(t, ctx, dir)
 	id := core(t)
 	check(t, c.Allow(ctx, id.Peer(), "core"))
@@ -253,7 +253,7 @@ func TestConnectionCrash(t *testing.T) {
 		<-ctx.Done()
 		return
 	}
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestConnectionCrash$")
 	cmd.Env = append(os.Environ(), "TEST_CONNECTION_DIR="+dir)
 	ready, err := cmd.StdoutPipe()
@@ -291,7 +291,7 @@ func TestConnectionCrash(t *testing.T) {
 func TestQuit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "state")
 	c := open(t, ctx, dir)
 	id := core(t)
 	check(t, c.Allow(ctx, id.Peer(), "core"))
