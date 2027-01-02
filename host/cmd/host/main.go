@@ -47,6 +47,9 @@ func fail(err error) {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "connection" {
+		return connection.Command(ctx, args[1:], os.Stdout)
+	}
 	if len(args) == 2 && args[0] == "__member" {
 		return connection.RunMember(ctx, args[1])
 	}

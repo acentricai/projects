@@ -185,6 +185,8 @@ Nobody sees the final response of a turn, but some models put their answer there
 
 The active set is recorded before launching. A Host crash restarts that Host. A connection crash leaves the Hosts running until the new connection replaces them. Replacement leaves durable command supervisors alone; quitting or revoking a Core also stops its supervised commands, not programs deliberately detached from them.
 
+One loopback listener serves `/connection` and `/hosts/{machine}`. A WebSocket carrying a browser Origin is never accepted. `internal/link/computer` uses authenticated transport streams and its own protocol version for Core’s control requests. References are opaque and local to the authenticated Core. The connection forwards Host streams to private sockets without terminating Host encryption. Only the local `connection.sock` in the private state directory accepts grants and revocations.
+
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.
