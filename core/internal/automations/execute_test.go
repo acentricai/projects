@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/internal/link"
@@ -47,7 +48,7 @@ func dispatchFixture(t *testing.T) *dispatchOffice {
 	t.Helper()
 	o := fixture(t)
 	h := &testHost{Machine: new(linktest.Machine)}
-	ms := machines.New(o.db, o.log, registry{h})
+	ms := machines.New(o.db, o.log, registry{h}, placestest.Config())
 	o.jobs = commands.New(o.db, ms)
 	o.ready = ms.Ready
 	return &dispatchOffice{o, h, ms}

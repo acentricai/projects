@@ -12,6 +12,7 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -83,13 +84,14 @@ func (u *upgrade) Accept(_ context.Context, h hosts.Registration, version string
 func updateFixture(t *testing.T) (*Service, *upgrade) {
 	u := &upgrade{sandbox: newSandbox(t)}
 	u.current.Store(hosts.Status{Online: true, Ready: true, Version: "v1.0.0"})
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
+	s := New(db, events.New(), upgradeHosts{u}, placestest.Config())
+	place := s.usePlace(t, u)
+	s.handlers.Installer, s.bundled, s.life = u, "v1.1.0", t.Context()
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,version) VALUES('m',?,'token','box','v1.0.0')`, u.hostID())
+		_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment,version) VALUES(?,'m',?,'token','box','v1.0.0')`, place, u.hostID())
 		return err
 	}))
-	s := New(db, events.New(), upgradeHosts{u})
-	s.place, s.handlers.Installer, s.bundled, s.life = u, u, "v1.1.0", t.Context()
 	return s, u
 }
 
@@ -219,8 +221,8 @@ func TestUpdateRecovery(t *testing.T) {
 				// A previously stopped service cannot supply another heartbeat.
 				u.current.Store(hosts.Status{Problem: "connection"})
 			}
-			recovered := New(s.db, events.New(), s.hosts)
-			recovered.place = u
+			recovered := New(s.db, events.New(), s.hosts, placestest.Config())
+			recovered.usePlace(t, u)
 			check(t, recovered.Start(ctx, Handlers{Installer: u}))
 			defer recovered.Close()
 			l, err := recovered.Acquire(ctx, "m")
@@ -251,7 +253,7 @@ func TestIncompatibleHostWithSavedCommand(t *testing.T) {
 
 type wakingHosts struct{ upgradeHosts }
 
-func (h wakingHosts) RefreshBoat(_ context.Context, host id.Host, endpoint string) error {
+func (h wakingHosts) RefreshRoute(_ context.Context, host id.Host, endpoint string) error {
 	if host != h.u.hostID() || endpoint != "wss://private" || h.u.starts.Load() == 0 {
 		return link.ErrInvalid
 	}

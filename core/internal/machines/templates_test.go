@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -12,11 +13,10 @@ import (
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
-	"github.com/acentricai/projects/core/internal/places/boat"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
-	"github.com/acentricai/projects/internal/link"
 )
 
 type templateProvider struct {
@@ -24,7 +24,9 @@ type templateProvider struct {
 	notices              []string
 	failNotice           bool
 	runs, deleted, saves int
-	snap                 boat.SavedSnapshot
+	snaps                map[string]places.Progress
+	last                 string
+	failForget           bool
 	failCleanup          bool
 }
 
@@ -34,38 +36,45 @@ func (b *templateProvider) Create(_ context.Context, r places.Ref, o places.Opti
 	}
 	return "bx_" + r.Key, nil
 }
-func (b *templateProvider) RunBuild(_ context.Context, _, _, script string, env map[string]string, output func(string) error) error {
+func (b *templateProvider) Run(_ context.Context, _ places.Ref, script string, env map[string]string, output func(string) error) error {
 	b.runs++
 	if env["GH_TOKEN"] != "secret" {
-		return link.ErrDenied
+		return problem.Denied
 	}
 	if err := output(script + "\n"); err != nil {
 		return err
 	}
 	if script == "exit 3" {
-		return errors.New("exit status 3")
+		return places.ExitError{Code: 3}
 	}
 	return nil
 }
-func (b *templateProvider) SaveSnapshot(ctx context.Context, name, id, _ string) error {
+func (b *templateProvider) Save(ctx context.Context, r places.Ref, name string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	b.saves++
-	b.snap = boat.SavedSnapshot{Name: name, Status: "ready", SourceSandboxID: id, SnapshotID: "s-" + id}
-	return link.ErrUnavailable // lost the response
-}
-func (b *templateProvider) Snapshot(_ context.Context, name string) (boat.SavedSnapshot, error) {
-	if b.snap.Name != name {
-		return boat.SavedSnapshot{}, link.ErrNotFound
+	if b.snaps == nil {
+		b.snaps = make(map[string]places.Progress)
 	}
-	return b.snap, nil
-}
-func (b *templateProvider) DeleteSnapshot(_ context.Context, name string) error {
-	if b.snap.Name != name {
-		return link.ErrNotFound
+	if b.snaps[name] != "" || r.ID != "bx_"+r.Key {
+		return problem.Conflict
 	}
-	b.snap = boat.SavedSnapshot{}
+	b.last = name
+	b.snaps[name] = places.Saved
+	return problem.Unavailable // lost the response
+}
+func (b *templateProvider) Saved(_ context.Context, name string) (places.Progress, error) {
+	if progress, ok := b.snaps[name]; ok {
+		return progress, nil
+	}
+	return "", problem.NotFound
+}
+func (b *templateProvider) Forget(_ context.Context, name string) error {
+	if b.failForget {
+		return problem.Unavailable
+	}
+	delete(b.snaps, name)
 	return nil
 }
 func (b *templateProvider) Delete(ctx context.Context, _ places.Ref) error {
@@ -81,22 +90,22 @@ func (b *templateProvider) Delete(ctx context.Context, _ places.Ref) error {
 
 const sampleProject id.Project = "pr-aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func templateService(db *store.DB, b *templateProvider) *Service {
-	s := New(db, events.New(), nil)
-	s.place = b
-	s.keys.env = "test"
+func templateService(t *testing.T, db *store.DB, b *templateProvider) (*Service, templateKey) {
+	t.Helper()
+	s := New(db, events.New(), nil, placestest.Config())
+	place := s.usePlace(t, b)
 	s.handlers.Templates = TemplateHandlers{
 		Project:     func(*store.Tx, id.Project) (string, error) { return "small", nil },
 		Environment: func(context.Context) (map[string]string, error) { return map[string]string{"GH_TOKEN": "secret"}, nil },
 		Notice: func(tx *store.Tx, p id.Project, key, text string) error {
 			if b.failNotice {
-				return link.ErrUnavailable
+				return problem.Unavailable
 			}
 			tx.AfterCommit(func() { b.notices = append(b.notices, text) })
 			return nil
 		},
 	}
-	return s
+	return s, templateKey{sampleProject, place}
 }
 
 func readDraft(t *testing.T, s *Service) (v Template) {
@@ -124,7 +133,7 @@ func editDraft(t *testing.T, s *Service, rev int64, action, script, key string, 
 func TestTemplateLifecycle(t *testing.T) {
 	ctx := t.Context()
 	b := new(templateProvider)
-	s := templateService(storetest.Open(t, events.Schema, Schema), b)
+	s, k := templateService(t, storetest.Open(t, events.Schema, places.Schema, Schema), b)
 	change := func(action, script string, want error) Template {
 		t.Helper()
 		rev := readDraft(t, s).Revision
@@ -145,14 +154,14 @@ func TestTemplateLifecycle(t *testing.T) {
 	change("build", "", problem.Conflict)
 	change("clear", "", problem.Conflict)
 	change("update", "another script", problem.Conflict)
-	run := func() error { return s.runTemplate(ctx, sampleProject) }
+	run := func() error { return s.runTemplate(ctx, k) }
 	b.failCleanup = true
 	if err := run(); !errors.Is(err, problem.Unavailable) {
 		t.Fatal(err)
 	}
 	b.failCleanup = false
 	b.failNotice = true
-	if err := run(); !errors.Is(err, link.ErrUnavailable) || !readDraft(t, s).Busy {
+	if err := run(); !errors.Is(err, problem.Unavailable) || !readDraft(t, s).Busy {
 		t.Fatal("notice did not roll back settlement", err)
 	}
 	b.failNotice = false
@@ -184,11 +193,11 @@ func TestTemplateLifecycle(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		name, err := activeTemplate(tx, m, sampleProject)
+		name, err := activeTemplate(tx, m, sampleProject, k.place)
 		if err != nil {
 			return err
 		}
-		if name != b.snap.Name {
+		if name != b.last || b.snaps[name] != places.Saved {
 			t.Error("wrong snapshot")
 		}
 		_, err = tx.Exec(`UPDATE machines SET snapshot=? WHERE id=?`, name, m)
@@ -197,11 +206,11 @@ func TestTemplateLifecycle(t *testing.T) {
 	change("clear", "", problem.Conflict)
 	check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.Remove(tx, m) }))
 	change("clear", "", nil)
-	if err := s.db.Read(ctx, func(tx *store.Tx) error { _, err := activeTemplate(tx, "new", sampleProject); return err }); !errors.Is(err, errClearing) {
+	if err := s.db.Read(ctx, func(tx *store.Tx) error { _, err := activeTemplate(tx, "new", sampleProject, k.place); return err }); !errors.Is(err, errClearing) {
 		t.Fatal("allocation raced clear", err)
 	}
 	check(t, run())
-	if w := readDraft(t, s); w.Active || w.Script != "" || b.snap.Name != "" || w.Changed || len(b.notices) != 2 {
+	if w := readDraft(t, s); w.Active || w.Script != "" || len(b.snaps) != 0 || w.Changed || len(b.notices) != 2 {
 		t.Fatal("reset failed")
 	}
 }
@@ -211,12 +220,12 @@ func TestTemplateRecovery(t *testing.T) {
 		t.Run(point, func(t *testing.T) {
 			dir := storetest.Dir(t)
 			b := new(templateProvider)
-			open := func() *Service {
-				db, err := store.Open(t.Context(), dir, events.Schema, Schema)
+			open := func() (*Service, templateKey) {
+				db, err := store.Open(t.Context(), dir, events.Schema, places.Schema, Schema)
 				check(t, err)
-				return templateService(db, b)
+				return templateService(t, db, b)
 			}
-			s := open()
+			s, k := open()
 			v := editDraft(t, s, 1, "update", "echo once", "a", nil)
 			editDraft(t, s, v.Revision, "build", "", "b", nil)
 			ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
@@ -224,7 +233,7 @@ func TestTemplateRecovery(t *testing.T) {
 			at, release := faulttest.Block(t, "templates/"+point)
 			defer release()
 			done := make(chan error, 1)
-			go func() { done <- s.runTemplate(ctx, sampleProject) }()
+			go func() { done <- s.runTemplate(ctx, k) }()
 			select {
 			case <-at:
 			case err := <-done:
@@ -236,20 +245,20 @@ func TestTemplateRecovery(t *testing.T) {
 			release()
 			<-done
 			check(t, s.db.Close())
-			s = open()
+			s, k = open()
 			defer s.db.Close()
 			if point == "save/before-request" {
 				check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
-					r, err := loadTemplate(tx, sampleProject)
+					r, err := loadTemplate(tx, k)
 					if err != nil {
 						return err
 					}
 					r.SavingAt = time.Now().Add(-time.Minute)
-					return s.saveTemplate(tx, sampleProject, &r)
+					return s.saveTemplate(tx, k, &r)
 				}))
 			}
 			runs, saves := b.runs, b.saves
-			check(t, s.runTemplate(t.Context(), sampleProject))
+			check(t, s.runTemplate(t.Context(), k))
 			v = readDraft(t, s)
 			if point == "save/before-request" {
 				if saves != 0 {
@@ -261,11 +270,11 @@ func TestTemplateRecovery(t *testing.T) {
 				t.Fatalf("repeated or lost build: %+v", v)
 			}
 			if v.Active {
-				b.snap.SnapshotID = "external"
+				b.snaps["unrelated"] = places.Saved
 				check(t, s.db.Write(t.Context(), func(tx *store.Tx) error { return s.DeleteTemplate(tx, sampleProject) }))
-				check(t, s.runTemplate(t.Context(), sampleProject))
-				if b.snap.Name == "" {
-					t.Fatal("deleted a foreign snapshot")
+				check(t, s.runTemplate(t.Context(), k))
+				if len(b.snaps) != 1 || b.snaps["unrelated"] != places.Saved {
+					t.Fatal("project cleanup did not remove exactly its own snapshot")
 				}
 			}
 		})
@@ -288,10 +297,10 @@ func TestAllocationWaitsForClear(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	b := new(templateProvider)
-	s := templateService(storetest.Open(t, events.Schema, Schema), b)
+	s, k := templateService(t, storetest.Open(t, events.Schema, places.Schema, Schema), b)
 	v := editDraft(t, s, 1, "update", "echo draft", "edit", nil)
 	editDraft(t, s, v.Revision, "build", "", "build", nil)
-	check(t, s.runTemplate(ctx, sampleProject))
+	check(t, s.runTemplate(ctx, k))
 	var r record
 	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
 		m, err := s.Reserve(tx, Spec{Project: sampleProject})
@@ -306,10 +315,10 @@ func TestAllocationWaitsForClear(t *testing.T) {
 	}))
 	editDraft(t, s, readDraft(t, s).Revision, "clear", "", "clear", nil)
 	waiting, from := make(chan struct{}, 1), make(chan string, 1)
-	s.place = watchAllocation{b, from}
+	s.usePlace(t, watchAllocation{b, from})
 	s.handlers.Installer = newSandbox(t)
-	s.handlers.Template = func(tx *store.Tx, m id.Machine, p id.Project) (string, error) {
-		name, err := activeTemplate(tx, m, p)
+	s.handlers.Template = func(tx *store.Tx, m id.Machine, p id.Project, place id.Place) (string, error) {
+		name, err := activeTemplate(tx, m, p, place)
 		if errors.Is(err, errClearing) {
 			waiting <- struct{}{}
 		}
@@ -324,7 +333,7 @@ func TestAllocationWaitsForClear(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	check(t, s.runTemplate(ctx, sampleProject))
+	check(t, s.runTemplate(ctx, k))
 	select {
 	case <-done:
 	case <-ctx.Done():
@@ -341,26 +350,125 @@ func TestAllocationWaitsForClear(t *testing.T) {
 }
 
 func TestTemplateSavingOverPriorSnapshot(t *testing.T) {
-	for _, tc := range []struct {
-		name, artifact, source, status string
-		saves                          int
-		ready                          bool
-	}{
-		{"previous", "old", "previous", "ready", 1, true},
-		{"foreign", "external", "another", "ready", 0, false},
-		{"failed", "", "builder", "failed", 0, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, progress := range []places.Progress{places.Saved, places.Failed} {
+		t.Run(string(progress), func(t *testing.T) {
 			ctx := t.Context()
-			b := &templateProvider{snap: boat.SavedSnapshot{Name: templateName(sampleProject), SnapshotID: tc.artifact, SourceSandboxID: tc.source, Status: tc.status}}
-			s := templateService(storetest.Open(t, events.Schema, Schema), b)
-			rec := templateRecord{Template: Template{State: "saving", Revision: 3, Busy: true, Script: "true"}, Builder: "builder", Token: "owned", SnapshotID: "old", SavingAt: time.Now().Add(-time.Minute)}
-			check(t, s.checkpointTemplate(ctx, sampleProject, &rec))
-			check(t, s.runTemplate(ctx, sampleProject))
+			old := "harness-" + string(sampleProject)
+			b := &templateProvider{snaps: map[string]places.Progress{old: places.Saved, "build-new": progress}}
+			s, k := templateService(t, storetest.Open(t, events.Schema, places.Schema, Schema), b)
+			rec := templateRecord{Template: Template{State: "saving", Revision: 3, Busy: true, Script: "true"}, Builder: "builder", Token: "build-new", Name: old}
+			check(t, s.checkpointTemplate(ctx, k, &rec))
+			check(t, s.runTemplate(ctx, k))
 			v := readDraft(t, s)
-			if !v.Active || v.Busy || (v.State == "ready") != tc.ready || b.runs != 0 || b.saves != tc.saves || b.deleted != 1 {
-				t.Fatalf("unexpected save recovery: %+v saves=%d", v, b.saves)
+			want := old
+			if progress == places.Saved {
+				want = rec.Token
+			}
+			if !v.Active || v.Busy || (v.State == "ready") != (progress == places.Saved) || len(b.snaps) != 1 || b.snaps[want] != places.Saved || b.runs != 0 || b.saves != 0 || b.deleted != 1 {
+				t.Fatalf("unexpected save recovery: %+v snapshots=%v", v, b.snaps)
 			}
 		})
+	}
+}
+
+// A Machine that lost its allocation reply keeps the original name. Further
+// builds and new allocations need not wait for that Machine to recover.
+func TestTemplateRetiresLeasedLegacyName(t *testing.T) {
+	ctx := t.Context()
+	old := "harness-" + string(sampleProject)
+	b := &templateProvider{snaps: map[string]places.Progress{old: places.Saved}}
+	dir := storetest.Dir(t)
+	open := func() (*Service, templateKey) {
+		db, err := store.Open(ctx, dir, events.Schema, places.Schema, Schema)
+		check(t, err)
+		return templateService(t, db, b)
+	}
+	s, k := open()
+	check(t, s.checkpointTemplate(ctx, k, &templateRecord{Template: Template{State: "ready", Revision: 2, Script: "true"}, Name: old}))
+	current := func() (name string) {
+		t.Helper()
+		check(t, s.db.Read(ctx, func(tx *store.Tx) (err error) {
+			name, err = activeTemplate(tx, "new", sampleProject, k.place)
+			return err
+		}))
+		return name
+	}
+	if current() != old {
+		t.Fatal("lost the legacy snapshot")
+	}
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		m, err := s.Reserve(tx, Spec{Project: sampleProject})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE machines SET snapshot=? WHERE id=?`, old, m)
+		return err
+	}))
+	valid := regexp.MustCompile(`^build-[a-z0-9-]{1,57}$`)
+	var first string
+	for _, key := range []string{"first", "second"} {
+		editDraft(t, s, readDraft(t, s).Revision, "build", "", key, nil)
+		if err := s.runTemplate(ctx, k); !errors.Is(err, problem.Conflict) {
+			t.Fatal("expected the old lease to block retirement", err)
+		}
+		if readDraft(t, s).Busy || !valid.MatchString(b.last) || first == b.last || current() != b.last || b.snaps[old] != places.Saved || b.snaps[b.last] != places.Saved || len(b.snaps) != 2 {
+			t.Fatalf("replacement failed: %v", b.snaps)
+		}
+		first = b.last
+	}
+	check(t, s.db.Close())
+	s, k = open()
+	defer s.db.Close()
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE machines SET snapshot='' WHERE snapshot=?`, old)
+		return err
+	}))
+	b.failForget = true
+	if err := s.runTemplate(ctx, k); !errors.Is(err, problem.Unavailable) {
+		t.Fatal("missing cleanup retry", err)
+	}
+	b.failForget = false
+	pending, err := s.pendingTemplates(ctx)
+	check(t, err)
+	if len(pending) != 1 || pending[0] != k {
+		t.Fatal("lost retirement intent")
+	}
+	at, release := faulttest.Block(t, "templates/retire/after-forget")
+	defer release()
+	done := make(chan error, 1)
+	go func() { done <- s.runTemplate(ctx, k) }()
+	select {
+	case <-at:
+	case err := <-done:
+		t.Fatal("missing retirement", err)
+	}
+	editDraft(t, s, readDraft(t, s).Revision, "update", "echo edited", "edit", nil)
+	release()
+	check(t, <-done)
+	pending, err = s.pendingTemplates(ctx)
+	check(t, err)
+	if len(pending) != 0 || readDraft(t, s).Script != "echo edited" || current() != b.last || len(b.snaps) != 1 || b.snaps[b.last] != places.Saved || b.saves != 2 || len(b.notices) != 2 {
+		t.Fatal("retirement disturbed the new template or lost an edit")
+	}
+}
+
+func TestTemplateBeforeConnection(t *testing.T) {
+	s := New(storetest.Open(t, events.Schema, places.Schema, Schema), events.New(), nil, placestest.Config())
+	s.handlers.Templates.Project = func(*store.Tx, id.Project) (string, error) { return "", nil }
+	if v := readDraft(t, s); v.State != "idle" || v.Revision != 1 {
+		t.Fatal("missing initial draft")
+	}
+	v := editDraft(t, s, 1, "update", "echo test", "edit", nil)
+	editDraft(t, s, v.Revision, "build", "", "offline", problem.Unavailable)
+	b := new(templateProvider)
+	place := s.usePlace(t, b)
+	if readDraft(t, s).Script != v.Script {
+		t.Fatal("connecting lost the draft")
+	}
+	editDraft(t, s, v.Revision, "build", "", "connected", nil)
+	s.handlers.Templates.Environment = func(context.Context) (map[string]string, error) { return map[string]string{"GH_TOKEN": "secret"}, nil }
+	check(t, s.runTemplate(t.Context(), templateKey{sampleProject, place}))
+	if !readDraft(t, s).Active {
+		t.Fatal("build with default size failed")
 	}
 }

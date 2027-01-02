@@ -14,6 +14,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link"
@@ -26,14 +28,14 @@ func (r commandRegistry) Ready(id.Host) (int64, bool)           { return 1, true
 func (r commandRegistry) Machine(id.Host) (link.Machine, error) { return r.host, nil }
 
 func TestCommandExecution(t *testing.T) {
-	db := storetest.Open(t, events.Schema, machines.Schema, commands.Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, machines.Schema, commands.Schema)
 	host := &linktest.Machine{}
 	started := make(chan link.CommandID, 2)
 	host.AfterStart = func(ctx context.Context, native link.CommandID) error {
 		started <- native
 		return nil
 	}
-	ms := machines.New(db, events.New(), commandRegistry{host})
+	ms := machines.New(db, events.New(), commandRegistry{host}, placestest.Config())
 	var machine id.Machine
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error { var err error; machine, err = ms.Attach(tx, "h"); return err }))
 	jobs := commands.New(db, ms)

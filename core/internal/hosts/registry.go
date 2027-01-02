@@ -29,7 +29,7 @@ var Schema = store.Schema{Module: "hosts", Files: files}
 type registration struct {
 	host     id.Host
 	peer     identity.Peer
-	endpoint string // Empty for incoming connections. Boat URLs are private.
+	endpoint string // Empty for incoming connections. Outgoing URLs are private.
 	epoch    string
 	state    remote.State
 }
@@ -56,7 +56,7 @@ func (s *Service) Register(tx *store.Tx, key link.PublicKey) (id.Host, error) {
 	return s.RegisterAt(tx, key, "")
 }
 
-// RegisterAt is Register with a private dial target for Boat.
+// RegisterAt is Register with a private dial target supplied by the place.
 func (s *Service) RegisterAt(tx *store.Tx, key link.PublicKey, endpoint string) (id.Host, error) {
 	p, err := identity.PeerFromKey(key)
 	if err != nil || !validEndpoint(endpoint) {
@@ -89,8 +89,8 @@ func (s *Service) RegisterAt(tx *store.Tx, key link.PublicKey, endpoint string) 
 	return host, nil
 }
 
-// ReplaceRoute retires the old binding, invalidating outstanding sessions.
-func (s *Service) ReplaceRoute(tx *store.Tx, host id.Host, key link.PublicKey, endpoint string) error {
+// replaceRoute retires the old binding, invalidating outstanding sessions.
+func (s *Service) replaceRoute(tx *store.Tx, host id.Host, key link.PublicKey, endpoint string) error {
 	peer, err := identity.PeerFromKey(key)
 	if err != nil || !validEndpoint(endpoint) {
 		return problem.Invalid.Errorf("invalid Host key or WebSocket endpoint")

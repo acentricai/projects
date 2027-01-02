@@ -6,6 +6,8 @@ import (
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -19,8 +21,8 @@ func (r registry) Ready(id.Host) (int64, bool)           { return 1, true }
 func (r registry) Machine(id.Host) (link.Machine, error) { return r.m, nil }
 
 func TestRemoval(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
-	s := New(db, events.New(), registry{&linktest.Machine{}})
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
+	s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
 	ctx := t.Context()
 	var m id.Machine
 	if err := db.Write(ctx, func(tx *store.Tx) error {
@@ -69,9 +71,9 @@ type startingHost struct {
 func (h *startingHost) Ready(id.Host) (int64, bool) { return 1, h.ready }
 
 func TestOnlineBeforeToolsReady(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
 	host := &startingHost{registry: registry{&linktest.Machine{}}}
-	s := New(db, events.New(), host)
+	s := New(db, events.New(), host, placestest.Config())
 	ctx := t.Context()
 	var m id.Machine
 	if err := db.Write(ctx, func(tx *store.Tx) error { var err error; m, err = s.Attach(tx, "h"); return err }); err != nil {

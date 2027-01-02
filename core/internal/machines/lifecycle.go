@@ -21,7 +21,7 @@ type Handlers struct {
 	Finished        func(*store.Tx, id.Machine) error
 	Failed          func(*store.Tx, id.Machine, string) error
 	Setup           func(*store.Tx, id.Machine) (string, error)
-	Template        func(*store.Tx, id.Machine, id.Project) (string, error)
+	Template        func(*store.Tx, id.Machine, id.Project, id.Place) (string, error)
 	ReleaseTemplate func(*store.Tx, id.Machine) error
 	Commands        SetupRunner
 	Installer       Installer
@@ -319,6 +319,9 @@ func (s *Service) remove(tx *store.Tx, m id.Machine, project id.Project) error {
 	}
 	if r.State == Reserved || r.preexisting && r.token == "" {
 		_, err = tx.Exec(`DELETE FROM machines WHERE id=?`, m)
+		if err == nil && r.token == "" {
+			err = s.registry.Remove(tx, r.Place)
+		}
 	} else {
 		_, err = tx.Exec(`UPDATE machines SET state='removing',generation=generation+1 WHERE id=?`, m)
 		tx.AfterCommit(s.signal)
@@ -341,7 +344,8 @@ func (s *Service) cleanup(r record) {
 		}
 	}
 	if r.token != "" && r.started != 0 {
-		if s.place.Delete(ctx, r.ref()) != nil {
+		service, err := s.connection(ctx, r.Place)
+		if err != nil || service.Delete(ctx, r.ref()) != nil {
 			return
 		}
 	}
@@ -354,6 +358,11 @@ func (s *Service) cleanup(r record) {
 		}
 		if _, err := tx.Exec(`DELETE FROM machines WHERE id=? AND generation=? AND state='removing'`, r.ID, r.generation); err != nil {
 			return err
+		}
+		if r.token == "" {
+			if err := s.registry.Remove(tx, r.Place); err != nil {
+				return err
+			}
 		}
 		tx.AfterCommit(func() { s.mu.Lock(); delete(s.powerProblems, r.ID); delete(s.wakes, r.ID); s.mu.Unlock() })
 		return s.log.Touch(tx, events.Machine, string(r.ID))

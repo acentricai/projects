@@ -10,10 +10,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/places"
@@ -26,10 +26,20 @@ const idleSeconds = 15 * 60
 
 var _ places.Service = (*Client)(nil)
 
-var sizes = []string{"small", "default", "large", "xlarge"}
+const (
+	Name = "Boat"
+	Kind = "boat"
+)
 
-func ValidSize(size string) bool {
-	return size == "" || slices.Contains(sizes, size)
+func Sizes() []string { return []string{"small", "default", "large", "xlarge"} }
+
+// Environment removes the key before Core starts any child processes.
+func Environment() (string, error) {
+	key := strings.TrimSpace(os.Getenv("BOAT_API_KEY"))
+	if err := os.Unsetenv("BOAT_API_KEY"); err != nil {
+		return "", err
+	}
+	return key, nil
 }
 
 var boatID = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
@@ -39,51 +49,29 @@ const ownershipLabel = "core-machine"
 type Client struct {
 	Deploy deployer
 
-	mu        sync.RWMutex
 	key, base string
 	http      *http.Client
 }
 
-// SetKey installs a credential after it has been validated and saved by Core.
-// In-flight calls retain their original credential.
-func (b *Client) SetKey(key string) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.key = key
-}
-
-func (b *Client) Check(ctx context.Context) (places.Info, error) {
-	b.mu.RLock()
-	key := b.key
-	b.mu.RUnlock()
-	owner, err := b.Verify(ctx, key)
-	if err != nil {
-		return places.Info{}, placeError(err)
-	}
-	return places.Info{Owner: owner, Sizes: slices.Clone(sizes)}, nil
-}
-
 var boatKey = regexp.MustCompile(`^(boat|box)_[!-~]{1,500}$`)
 
-// Verify checks the owner without allocating a sandbox or changing the live key.
-func (b *Client) Verify(ctx context.Context, key string) (string, error) {
-	if !boatKey.MatchString(key) {
-		return "", link.ErrDenied
+func (b *Client) Check(ctx context.Context) (places.Info, error) {
+	if !boatKey.MatchString(b.key) {
+		return places.Info{}, problem.Denied
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	var reply struct {
 		User struct{ Email, DisplayName, Login string }
 	}
-	check := Client{key: key, base: strings.TrimSuffix(b.base, "/sandboxes"), http: b.http}
-	if err := check.call(ctx, http.MethodGet, "/me", nil, &reply); err != nil {
-		return "", err
+	if err := b.request(ctx, strings.TrimSuffix(b.base, "/sandboxes"), http.MethodGet, "/me", nil, &reply); err != nil {
+		return places.Info{}, placeError(err)
 	}
 	name := cmp.Or(reply.User.Email, reply.User.DisplayName, reply.User.Login)
 	if name == "" {
-		return "", link.ErrUnavailable
+		return places.Info{}, problem.Unavailable
 	}
-	return name, nil
+	return places.Info{Owner: name, Sizes: Sizes()}, nil
 }
 
 func New(key string) *Client {
@@ -102,10 +90,7 @@ func (b *Client) call(ctx context.Context, method, path string, body, reply any,
 }
 
 func (b *Client) request(ctx context.Context, base, method, path string, body, reply any, headers ...string) error {
-	b.mu.RLock()
-	key := b.key
-	b.mu.RUnlock()
-	if key == "" {
+	if b.key == "" {
 		return link.ErrUnavailable
 	}
 	var input io.Reader
@@ -120,7 +105,7 @@ func (b *Client) request(ctx context.Context, base, method, path string, body, r
 	if err != nil {
 		return link.ErrInvalid
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Authorization", "Bearer "+b.key)
 	req.Header.Set("Content-Type", "application/json")
 	for i := 0; i < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
@@ -139,7 +124,7 @@ func (b *Client) request(ctx context.Context, base, method, path string, body, r
 		Code string
 	}
 	failed := func(kind string, cause error) error {
-		return &failure{cause: cause, Kind: kind, HTTP: resp.StatusCode, Excerpt: Excerpt(string(data))}
+		return &failure{cause: cause, Kind: kind, HTTP: resp.StatusCode, Excerpt: places.Excerpt(string(data))}
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return failed("http", link.ErrDenied)
@@ -175,7 +160,9 @@ var errCreating = errors.New("creation in progress")
 // by the private allocation label only. Never issue a second billable create.
 func (b *Client) Create(ctx context.Context, r places.Ref, o places.Options) (string, error) {
 	token, started := r.Key, r.Asked
-	if !boatID.MatchString(token) || started.IsZero() || !ValidSize(o.Size) || o.Folder != "" ||
+	sizes := Sizes()
+	size := cmp.Or(o.Size, sizes[0])
+	if !boatID.MatchString(token) || started.IsZero() || !slices.Contains(sizes, size) || o.Folder != "" ||
 		o.Template != "" && !snapshotName.MatchString(o.Template) {
 		return "", problem.Invalid
 	}
@@ -187,7 +174,7 @@ func (b *Client) Create(ctx context.Context, r places.Ref, o places.Options) (st
 	}
 	var reply struct{ Sandbox sandbox }
 	body := map[string]any{
-		"name": "machine-" + strings.ToLower(token), "type": cmp.Or(o.Size, sizes[0]), "ttlSeconds": idleSeconds,
+		"name": "machine-" + strings.ToLower(token), "type": size, "ttlSeconds": idleSeconds,
 		"noEnv": true, "labels": map[string]string{ownershipLabel: token},
 	}
 	if o.Template != "" {

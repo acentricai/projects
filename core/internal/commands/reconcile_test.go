@@ -13,6 +13,8 @@ import (
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -233,8 +235,8 @@ func TestUnansweredDispatchIsolated(t *testing.T) {
 		return context.DeadlineExceeded
 	}
 	normal := &linktest.Machine{}
-	db := storetest.Open(t, events.Schema, machines.Schema, Schema)
-	ms := machines.New(db, events.New(), machinePair{"stalled": stalled, "normal": normal})
+	db := storetest.Open(t, events.Schema, places.Schema, machines.Schema, Schema)
+	ms := machines.New(db, events.New(), machinePair{"stalled": stalled, "normal": normal}, placestest.Config())
 	var a, b id.Machine
 	ctx, cancel := context.WithCancel(t.Context())
 	check(t, db.Write(ctx, func(tx *store.Tx) error {

@@ -264,7 +264,7 @@ func (c *checker) findTables() error {
 		}
 		rel, _ := filepath.Rel(c.root, file)
 		name, _, _ := moduleOf(filepath.ToSlash(rel))
-		for _, m := range creates.FindAllStringSubmatch(comments.ReplaceAllString(string(text), ""), -1) {
+		for _, m := range creates.FindAllStringSubmatch(schemaNoise.ReplaceAllString(string(text), " "), -1) {
 			t := strings.ToLower(m[1])
 			if other, ok := c.tables[t]; ok && other != name {
 				c.bad(rel, "creates the table %s, which %s has too", t, other)
@@ -275,9 +275,16 @@ func (c *checker) findTables() error {
 	return nil
 }
 
-var references = regexp.MustCompile(`(?i)\bREFERENCES\s+(\w+)`)
+var (
+	// Semicolons in comments or strings do not end a statement.
+	schemaNoise = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'`)
+	references  = regexp.MustCompile(`(?i)\bREFERENCES\s+(\w+)`)
+	trigger     = regexp.MustCompile(`(?i)^CREATE\s+(?:TEMP(?:ORARY)?\s+)?TRIGGER\b`)
+	migration   = regexp.MustCompile(`(?i)^(?:SELECT|INSERT|UPDATE)\b`)
+)
 
-// A schema may refer to tables of a module it may use, but not touch them.
+// Only the top-level statements run once. Every statement in a trigger
+// can run long after the migration, including those after the first semicolon.
 func (c *checker) schema(file string) error {
 	name, pkg, ok := moduleOf(file)
 	if !ok {
@@ -290,15 +297,28 @@ func (c *checker) schema(file string) error {
 	if err != nil {
 		return err
 	}
-	text := comments.ReplaceAllString(string(data), "")
+	text := schemaNoise.ReplaceAllString(string(data), " ")
 	for _, m := range references.FindAllStringSubmatch(text, -1) {
 		if owner := c.tables[strings.ToLower(m[1])]; owner != "" && owner != name && !modules[name].mayUse(owner) {
 			c.bad(file, "refers to the table %s of %s, which %s may not use", m[1], owner, name)
 		}
 	}
-	for _, t := range tablesIn(anyCase, references.ReplaceAllString(text, "")) {
-		if owner := c.tables[t]; owner != "" && owner != name {
+	inTrigger := false
+	for part := range strings.SplitSeq(references.ReplaceAllString(text, ""), ";") {
+		part = strings.TrimSpace(part)
+		if trigger.MatchString(part) {
+			inTrigger = true
+		}
+		once := !inTrigger && migration.MatchString(part)
+		for _, t := range tablesIn(anyCase, part) {
+			owner := c.tables[t]
+			if owner == "" || owner == name || once && modules[name].mayUse(owner) {
+				continue
+			}
 			c.bad(file, "uses the table %s of %s", t, owner)
+		}
+		if strings.EqualFold(part, "END") {
+			inTrigger = false
 		}
 	}
 	return nil

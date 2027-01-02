@@ -13,6 +13,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -67,10 +69,10 @@ func (f *fixture) start(t *testing.T, h Handlers) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	f.cancel = cancel
-	db, err := store.Open(ctx, f.dir, events.Schema, machines.Schema, Schema)
+	db, err := store.Open(ctx, f.dir, events.Schema, places.Schema, machines.Schema, Schema)
 	check(t, err)
 	f.db = db
-	ms := machines.New(db, events.New(), registry{f.host})
+	ms := machines.New(db, events.New(), registry{f.host}, placestest.Config())
 	if f.m == "" {
 		check(t, db.Write(ctx, func(tx *store.Tx) error { var err error; f.m, err = ms.Attach(tx, "h"); return err }))
 	}

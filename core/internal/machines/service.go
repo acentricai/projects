@@ -12,7 +12,6 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
-	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -38,11 +37,10 @@ type wakeAttempt struct {
 }
 
 type Service struct {
-	keys  credentials
-	place places.Service
-	db    *store.DB
-	log   *events.Log
-	hosts Hosts
+	registry *places.Registry
+	db       *store.DB
+	log      *events.Log
+	hosts    Hosts
 
 	life          context.Context
 	cancel        context.CancelFunc
@@ -62,9 +60,9 @@ type Service struct {
 	wakes    map[id.Machine]wakeAttempt
 }
 
-func New(db *store.DB, log *events.Log, hosts Hosts) *Service {
+func New(db *store.DB, log *events.Log, hosts Hosts, registry *places.Registry) *Service {
 	return &Service{
-		db: db, log: log, hosts: hosts, place: boat.New(""),
+		db: db, log: log, hosts: hosts, registry: registry,
 		wakes: make(map[id.Machine]wakeAttempt), leases: make(map[id.Machine]int), cycles: make(map[id.Machine]*cycle),
 		powerProblems: make(map[id.Machine]bool), renewAfter: 30 * time.Second, wake: make(chan struct{}, 1), templateWake: make(chan struct{}, 1),
 	}

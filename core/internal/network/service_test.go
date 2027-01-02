@@ -15,6 +15,8 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link"
@@ -54,11 +56,11 @@ type lab struct {
 
 func newLab(t *testing.T) *lab {
 	t.Helper()
-	db := storetest.Open(t, events.Schema, hosts.Schema, machines.Schema, commands.Schema, Schema)
+	db := storetest.Open(t, events.Schema, hosts.Schema, places.Schema, machines.Schema, commands.Schema, Schema)
 	enrollment, err := hosts.New(db, storetest.Dir(t))
 	check(t, err)
 	reg := &registry{hosts: map[id.Host]*endpoint{}}
-	ms := machines.New(db, events.New(), reg)
+	ms := machines.New(db, events.New(), reg, placestest.Config())
 	jobs := commands.New(db, ms)
 	return &lab{New(db, ms, jobs), reg, enrollment}
 }

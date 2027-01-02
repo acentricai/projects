@@ -21,6 +21,8 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/network"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
@@ -63,12 +65,12 @@ func check(t *testing.T, err error) {
 func openSystem(t *testing.T, dir, profile string, play func(*scripted.Turn)) *system {
 	t.Helper()
 	ctx := t.Context()
-	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	db, err := store.Open(ctx, dir, events.Schema, accounts.Schema, hosts.Schema, places.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	check(t, err)
 	t.Cleanup(func() { db.Close() })
 	log := events.New()
 	s := &system{db: db, log: log, group: team.New(log), host: new(linktest.Machine)}
-	s.ms = machines.New(db, log, testHost{s.host})
+	s.ms = machines.New(db, log, testHost{s.host}, placestest.Config())
 	jobs := commands.New(db, s.ms)
 	s.ac = accounts.New(db, log, map[string]accounts.Factory{scripted.Model: func(_ context.Context, p provider.Profile) (provider.Provider, error) {
 		return scripted.OpenDisk(p, play)

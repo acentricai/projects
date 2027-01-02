@@ -14,6 +14,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/tools"
@@ -44,7 +46,7 @@ func TestHostUpgradeAcrossReleases(t *testing.T) {
 		return dir
 	}
 	old, newer := build("v1.0.0"), build("v1.1.0")
-	db := storetest.Open(t, events.Schema, hosts.Schema, machines.Schema)
+	db := storetest.Open(t, events.Schema, hosts.Schema, places.Schema, machines.Schema)
 	identity := storetest.Dir(t)
 	svc, err := hosts.New(db, identity)
 	check(err)
@@ -146,9 +148,13 @@ esac
 	check(svc.Start(ctx, hosts.Endpoints{Tools: tools.New().Serve}))
 	waitFor("v1.1.0")
 	deploy = &hosts.Deployer{Core: svc, Dir: old}
-	ms := machines.New(db, events.New(), svc)
+	ms := machines.New(db, events.New(), svc, placestest.Config())
 	check(db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,version) VALUES('box',?,'test','test',?)`, first.ID, second.Version)
+		m, err := ms.Reserve(tx, machines.Spec{})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`UPDATE machines SET host=?,environment='test',version=?,state='attached' WHERE id=?`, first.ID, second.Version, m)
 		return err
 	}))
 	check(ms.Start(ctx, machines.Handlers{Installer: machines.Deployment{Deployer: deploy}}))

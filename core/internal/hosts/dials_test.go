@@ -22,7 +22,7 @@ func TestDialRetryAfter(t *testing.T) {
 		http.Error(w, "private-body", http.StatusTooManyRequests)
 	}))
 	defer srv.Close()
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/private-route?_generation="
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/private-route/"
 	p := dialPace{turn: make(chan struct{}, 1)}
 	d := p.forHost("first")
 	now := time.Now()
@@ -39,7 +39,7 @@ func TestDialRetryAfter(t *testing.T) {
 	check(t, d.acquire(t.Context(), nil))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*dialSpacing)
 	defer cancel()
-	_, err = d.open(ctx, url+"2", "2")
+	_, err = d.open(ctx, url+"2", true)
 	d.release()
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, handshakeStatus(429)) || calls.Load() != 1 {
 		t.Fatal(err, calls.Load())
@@ -91,7 +91,7 @@ func TestDialRetryAfterBounds(t *testing.T) {
 
 func TestDialObsoleteCooldown(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("_generation") == "1" {
+		if r.URL.Path == "/sandbox/1" {
 			w.Header().Set("Retry-After", "60")
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -99,7 +99,7 @@ func TestDialObsoleteCooldown(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer srv.Close()
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/sandbox?_generation="
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/sandbox/"
 	p := dialPace{turn: make(chan struct{}, 1)}
 	d := p.forHost("test")
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
@@ -109,7 +109,7 @@ func TestDialObsoleteCooldown(t *testing.T) {
 	}
 	check(t, d.acquire(ctx, nil))
 	defer d.release()
-	if _, err := d.open(ctx, url+"2", "2"); !errors.Is(err, handshakeStatus(502)) {
+	if _, err := d.open(ctx, url+"2", true); !errors.Is(err, handshakeStatus(502)) {
 		t.Fatal(err)
 	}
 }
@@ -124,7 +124,7 @@ func TestSleepingRedirect(t *testing.T) {
 		w.WriteHeader(http.StatusFound)
 	}))
 	defer srv.Close()
-	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/sandbox?_generation=1"
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/sandbox/1"
 	p := dialPace{turn: make(chan struct{}, 1)}
 	d := p.forHost("sleeping")
 	_, err := d.connect(t.Context(), url)

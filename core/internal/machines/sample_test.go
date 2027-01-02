@@ -7,21 +7,31 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
 
+func addSampleMachines(t *testing.T, s *Service) {
+	t.Helper()
+	// Neither observation nor a member read may query the place.
+	place := s.usePlace(t, struct{ places.Service }{})
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO machines(id,host,token,place) VALUES('boat','h','token',?)`, place); err != nil {
+			return err
+		}
+		return s.AttachAt(tx, "personal", "p")
+	}))
+}
+
 func TestSampledAvailability(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
 	ctx := t.Context()
 	host := &linktest.Machine{}
-	s := New(db, events.New(), registry{host})
-	s.place = nil // Neither observation nor a member read may query Boat.
-	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token) VALUES('boat','h','token'),('personal','p',NULL)`)
-		return err
-	}))
+	s := New(db, events.New(), registry{host}, placestest.Config())
+	addSampleMachines(t, s)
 	sample := func() {
 		t.Helper()
 		check(t, db.Write(ctx, func(tx *store.Tx) error {
@@ -103,15 +113,12 @@ type versionRegistry struct {
 
 func (r versionRegistry) Status(id.Host) (hosts.Status, error) { return r.status, nil }
 func TestUpdateAdvice(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
 	ctx := t.Context()
 	r := &versionRegistry{registry: registry{&linktest.Machine{}}}
-	s := New(db, events.New(), r)
+	s := New(db, events.New(), r, placestest.Config())
 	s.bundled = "v1.10.0"
-	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token) VALUES('boat','h','token'),('personal','p',NULL)`)
-		return err
-	}))
+	addSampleMachines(t, s)
 	expect := func(m id.Machine, state string) {
 		t.Helper()
 		check(t, db.Read(ctx, func(tx *store.Tx) error {
@@ -140,19 +147,25 @@ func TestUpdateAdvice(t *testing.T) {
 	expect("boat", "updating")
 }
 
-func TestHealthsBatch(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
-	ctx := t.Context()
-	host := &linktest.Machine{}
-	s := New(db, events.New(), registry{host})
-	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,state,host,token) VALUES
-			('ready','attached','h1','tok1'),
-			('starting','provisioning',NULL,'tok2'),
-			('restarting','restarting','h3','tok3'),
-			('removing','removing','h4','tok4')`)
+func addBatchMachines(t *testing.T, s *Service) {
+	t.Helper()
+	place := s.usePlace(t, struct{ places.Service }{})
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(id,state,host,token,place) VALUES
+			('ready','attached','h1','tok1',?1),
+			('starting','provisioning',NULL,'tok2',?1),
+			('restarting','restarting','h3','tok3',?1),
+			('removing','removing','h4','tok4',?1)`, place)
 		return err
 	}))
+}
+
+func TestHealthsBatch(t *testing.T) {
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
+	ctx := t.Context()
+	host := &linktest.Machine{}
+	s := New(db, events.New(), registry{host}, placestest.Config())
+	addBatchMachines(t, s)
 	check(t, db.Read(ctx, func(tx *store.Tx) error {
 		empty, err := s.Healths(tx, nil)
 		if err != nil || len(empty) != 0 {
@@ -183,18 +196,11 @@ func TestHealthsBatch(t *testing.T) {
 }
 
 func TestSamplesBatchAndRecordHealth(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
 	ctx := t.Context()
 	host := &linktest.Machine{}
-	s := New(db, events.New(), registry{host})
-	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,state,host,token) VALUES
-			('ready','attached','h1','tok1'),
-			('starting','provisioning',NULL,'tok2'),
-			('restarting','restarting','h3','tok3'),
-			('removing','removing','h4','tok4')`)
-		return err
-	}))
+	s := New(db, events.New(), registry{host}, placestest.Config())
+	addBatchMachines(t, s)
 	var batched map[id.Machine]events.MachineSample
 	check(t, db.Read(ctx, func(tx *store.Tx) error {
 		var err error

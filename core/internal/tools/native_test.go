@@ -13,6 +13,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -84,8 +86,8 @@ func TestNativeArgumentErrors(t *testing.T) {
 func TestBashBeforeDispatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	db := storetest.Open(t, events.Schema, machines.Schema, commands.Schema)
-	ms := machines.New(db, events.New(), nil)
+	db := storetest.Open(t, events.Schema, places.Schema, machines.Schema, commands.Schema)
+	ms := machines.New(db, events.New(), nil, placestest.Config())
 	// No installer: provisioning fails without making a provider request.
 	if err := ms.Start(ctx, machines.Handlers{}); err != nil {
 		t.Fatal(err)

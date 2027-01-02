@@ -92,7 +92,7 @@ func TestReleaseIntegrity(t *testing.T) {
 		cmd.Stdin = bytes.NewReader(input)
 		return cmd.Output()
 	}
-	command := pkg.prepare(Spec{Root: t.TempDir(), Name: "test", Scope: "user", Address: "127.0.0.1:1000", Mode: "websocket", Endpoint: "wss://boat.invalid/"}, "test", "test")
+	command := pkg.prepare(Spec{Root: t.TempDir(), Name: "test", Scope: "user", Address: "127.0.0.1:1000", Mode: "websocket", Endpoint: "wss://place.invalid/"}, "test", "test")
 	out, err := run(command, pkg.archive)
 	check(t, err)
 	if string(out) != "installed\n" {
@@ -114,14 +114,14 @@ func TestReleaseIntegrity(t *testing.T) {
 }
 
 func TestInvalidSpecs(t *testing.T) {
-	valid := Spec{Root: "/tmp/example", Scope: "user", Name: "test", Mode: "websocket", Endpoint: "wss://boat.invalid/", Address: "127.0.0.1:1234"}
+	valid := Spec{Root: "/tmp/example", Scope: "user", Name: "test", Mode: "websocket", Endpoint: "wss://place.invalid/", Address: "127.0.0.1:1234"}
 	check(t, valid.Validate())
 	for _, edit := range []func(*Spec){
 		func(s *Spec) { s.Root = "/tmp/../elsewhere" }, func(s *Spec) { s.Root = "/" },
 		func(s *Spec) { s.Name = "foo\nbar" }, func(s *Spec) { s.Scope = "unknown" },
 		func(s *Spec) { s.Address = "127.0.0.1:0" }, func(s *Spec) { s.Mode = "direct" },
 		func(s *Spec) { s.Address = "name:123" }, func(s *Spec) { s.Address = "[::1]:65536" },
-		func(s *Spec) { s.Endpoint = "" }, func(s *Spec) { s.Endpoint = "ws://boat.invalid/" },
+		func(s *Spec) { s.Endpoint = "" }, func(s *Spec) { s.Endpoint = "ws://place.invalid/" },
 		func(s *Spec) { s.Mode = "reverse-ws"; s.Address = "wss://core.invalid"; s.Endpoint = "" },
 		func(s *Spec) { s.Mode = "reverse"; s.Endpoint = "bad" }, func(s *Spec) { s.Version = "../bad" },
 	} {

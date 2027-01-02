@@ -18,6 +18,8 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -65,7 +67,7 @@ func TestSubagentCLI(t *testing.T) {
 	defer cancel()
 	dir := storetest.Dir(t)
 	open := func() *store.DB {
-		db, err := store.Open(t.Context(), dir, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
+		db, err := store.Open(t.Context(), dir, events.Schema, accounts.Schema, hosts.Schema, places.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
 		check(err)
 		t.Cleanup(func() { _ = db.Close() })
 		return db
@@ -80,7 +82,7 @@ func TestSubagentCLI(t *testing.T) {
 	check(err)
 	key, _, err := ed25519.GenerateKey(nil)
 	check(err)
-	ms := machines.New(db, log, childHost{&linktest.Machine{}})
+	ms := machines.New(db, log, childHost{&linktest.Machine{}}, placestest.Config())
 	group := team.New(log)
 	var host id.Host
 	var parent team.Subject

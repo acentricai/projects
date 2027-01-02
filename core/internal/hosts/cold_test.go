@@ -28,7 +28,7 @@ func TestConcurrentColdRoutes(t *testing.T) {
 }
 
 // A single wake must not wait behind an idle reconnect's long backoff.
-// Boat returns a changed generation two seconds into a ten-second start.
+// The place reports a new route two seconds into a ten-second start.
 func TestSingleColdRoute(t *testing.T) {
 	t.Parallel()
 	coldRoutes(t, 1, 10*time.Second, 12*time.Second)
@@ -70,7 +70,7 @@ func coldRoutes(t *testing.T, count int, listenAfter, timeout time.Duration) {
 			limited = true
 		}
 		throttle := limited
-		old := r.URL.Query().Get("_generation") == "1"
+		old := r.URL.RawQuery == "old"
 		tried := checking[r.URL.Path]
 		if !old {
 			checking[r.URL.Path] = true
@@ -107,9 +107,9 @@ func coldRoutes(t *testing.T, count int, listenAfter, timeout time.Duration) {
 	start := make(chan struct{})
 	done := make(chan error, count)
 	for path, key := range keys {
-		url := base + path + "?_generation="
-		h := register(t, s, key.Peer().PublicKey, url+"1")
-		go func(h id.Host) { <-start; done <- s.RefreshBoat(ctx, h, url+"2") }(h)
+		url := base + path
+		h := register(t, s, key.Peer().PublicKey, url+"?old")
+		go func(h id.Host) { <-start; done <- s.RefreshRoute(ctx, h, url) }(h)
 	}
 	if listenAfter > 0 {
 		<-time.After(time.Until(startTime.Add(2 * time.Second)))

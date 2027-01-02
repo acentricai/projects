@@ -77,13 +77,14 @@ func TestWakeAtEitherPlace(t *testing.T) {
 			env, err := p.Service.Create(ctx, r, options)
 			check(t, err)
 			r.ID = env
-			db := storetest.Open(t, events.Schema, Schema)
+			db := storetest.Open(t, events.Schema, places.Schema, Schema)
+			s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
+			place := s.usePlace(t, p.Service)
+			s.life = ctx
 			check(t, db.Write(ctx, func(tx *store.Tx) error {
-				_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h',?,?)`, r.Key, r.ID)
+				_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment) VALUES(?,'m','h',?,?)`, place, r.Key, r.ID)
 				return err
 			}))
-			s := New(db, events.New(), registry{&linktest.Machine{}})
-			s.place, s.life = p.Service, ctx
 			p.Sleep(r.ID)
 			lease, err := s.Acquire(ctx, "m")
 			check(t, err)
@@ -111,9 +112,9 @@ func TestWakeAtEitherPlace(t *testing.T) {
 
 func TestMachinePowerHolds(t *testing.T) {
 	p := &controlledPower{calls: make(chan bool, 2), finish: make(chan error, 1)}
-	db := storetest.Open(t, events.Schema, Schema)
-	s := New(db, events.New(), nil)
-	s.place = p
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
+	s := New(db, events.New(), nil, placestest.Config())
+	s.usePlace(t, p)
 	s.renewAfter = 25 * time.Millisecond
 	check(t, s.Start(t.Context(), Handlers{}))
 	defer s.Close()
@@ -208,13 +209,13 @@ func TestMachinePowerHolds(t *testing.T) {
 }
 
 func TestRestorePowerBeforeReconciliation(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
 	ctx := t.Context()
 	p := &controlledPower{calls: make(chan bool, 2), finish: make(chan error, 1)}
-	s := New(db, events.New(), nil)
-	s.place = p
+	s := New(db, events.New(), nil, placestest.Config())
+	place := s.usePlace(t, p)
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,command_holds) VALUES('m','h','token','bx_owned',2)`)
+		_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment,command_holds) VALUES(?,'m','h','token','bx_owned',2)`, place)
 		return err
 	}))
 	check(t, s.Start(ctx, Handlers{}))
@@ -243,16 +244,16 @@ func (r sleepingRegistry) Status(id.Host) (hosts.Status, error) {
 }
 
 func TestWakeAfterHostTimeout(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	host := &linktest.Machine{}
 	host.SetOnline(false)
 	p := &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)}
-	s := New(db, events.New(), sleepingRegistry{registry{host}})
-	s.place = p
+	s := New(db, events.New(), sleepingRegistry{registry{host}}, placestest.Config())
+	place := s.usePlace(t, p)
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
+		_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment) VALUES(?,'m','h','token','bx_owned')`, place)
 		return err
 	}))
 	check(t, s.Start(ctx, Handlers{}))
@@ -296,8 +297,8 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 
 // Give the external test real command handling without exposing Boat setup
 // outside this test binary.
-func (s *Service) SetTestPower(calls chan bool, finish chan error) {
-	s.place = &controlledPower{calls: calls, finish: finish}
+func (s *Service) SetTestPower(t *testing.T, calls chan bool, finish chan error) id.Place {
+	return s.usePlace(t, &controlledPower{calls: calls, finish: finish})
 }
 
 type coldRoute struct {
@@ -311,7 +312,7 @@ func (r *coldRoute) Address(context.Context, places.Ref) (string, error) {
 	return "new generation", nil
 }
 
-func (r *coldRoute) RefreshBoat(context.Context, id.Host, string) error {
+func (r *coldRoute) RefreshRoute(context.Context, id.Host, string) error {
 	r.attempts++
 	if r.attempts == 1 {
 		// The provider reports awake, but the service isn't listening yet.
@@ -322,7 +323,7 @@ func (r *coldRoute) RefreshBoat(context.Context, id.Host, string) error {
 }
 
 func TestColdRouteOutlastsFirstPinAttempt(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	host := &linktest.Machine{}
@@ -331,10 +332,10 @@ func TestColdRouteOutlastsFirstPinAttempt(t *testing.T) {
 		controlledPower:  &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)},
 		sleepingRegistry: sleepingRegistry{registry{host}}, host: host,
 	}
-	s := New(db, events.New(), r)
-	s.place = r
+	s := New(db, events.New(), r, placestest.Config())
+	place := s.usePlace(t, r)
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
+		_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment) VALUES(?,'m','h','token','bx_owned')`, place)
 		return err
 	}))
 	check(t, s.Start(ctx, Handlers{}))
@@ -366,7 +367,7 @@ func (r *delayedRoute) Status(h id.Host) (hosts.Status, error) {
 	return st, err
 }
 
-func (r *delayedRoute) RefreshBoat(ctx context.Context, _ id.Host, _ string) error {
+func (r *delayedRoute) RefreshRoute(ctx context.Context, _ id.Host, _ string) error {
 	if r.verifyFor == 0 {
 		return nil // The saved route is still current.
 	}
@@ -395,7 +396,7 @@ func TestColdWakeThroughCooldown(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				db := storetest.Open(t, events.Schema, Schema)
+				db := storetest.Open(t, events.Schema, places.Schema, Schema)
 				ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 				defer cancel()
 				host := &linktest.Machine{}
@@ -408,10 +409,10 @@ func TestColdWakeThroughCooldown(t *testing.T) {
 					problem: tc.problem,
 					connect: tc.connect,
 				}
-				s := New(db, events.New(), r)
-				s.place = r
+				s := New(db, events.New(), r, placestest.Config())
+				place := s.usePlace(t, r)
 				check(t, db.Write(ctx, func(tx *store.Tx) error {
-					_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
+					_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment) VALUES(?,'m','h','token','bx_owned')`, place)
 					return err
 				}))
 				check(t, s.Start(ctx, Handlers{}))

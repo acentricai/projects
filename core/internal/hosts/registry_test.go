@@ -97,7 +97,7 @@ func TestRegistrationAndRevocation(t *testing.T) {
 		t.Fatal("duplicate registration interrupted the connection")
 	}
 	wrong := fixture(t)
-	err = s.db.Write(ctx, func(tx *store.Tx) error { return s.ReplaceRoute(tx, host, wrong, "") })
+	err = s.db.Write(ctx, func(tx *store.Tx) error { return s.replaceRoute(tx, host, wrong, "") })
 	if !errors.Is(err, problem.Conflict) {
 		t.Fatal("accepted changed key")
 	}
@@ -107,7 +107,7 @@ func TestRegistrationAndRevocation(t *testing.T) {
 	if !errors.Is(err, problem.Conflict) {
 		t.Fatal("install changed a route")
 	}
-	check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.ReplaceRoute(tx, host, key, url) }))
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.replaceRoute(tx, host, key, url) }))
 	check(t, s.sync())
 	if err := first.StopCommand(ctx, "stale"); !errors.Is(err, link.ErrOffline) {
 		t.Fatalf("retired handle still usable: %v", err)
@@ -135,7 +135,7 @@ func TestRestoreInterruptedChanges(t *testing.T) {
 	host := register(t, s, key, "")
 	// Commit a new route after workers have stopped, as if Core died before wakeup.
 	s.Close()
-	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error { return s.ReplaceRoute(tx, host, key, "wss://127.0.0.1:1/private") }))
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error { return s.replaceRoute(tx, host, key, "wss://127.0.0.1:1/private") }))
 	check(t, s.db.Close())
 	s = service(t, dir, Endpoints{Tools: idle})
 	if s.binding(host).reverse {

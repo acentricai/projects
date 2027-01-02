@@ -22,6 +22,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -175,9 +177,9 @@ type desk struct {
 func newDesk(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{t: t, log: events.New(), project: id.New[id.Project](), member: id.New[id.Member](), machine: [2]*deskMachine{new(deskMachine), new(deskMachine)}}
-	d.db = storetest.Open(t, events.Schema, machines.Schema)
+	d.db = storetest.Open(t, events.Schema, places.Schema, machines.Schema)
 	h := deskHosts{"h-0": d.machine[0], "h-1": d.machine[1]}
-	d.service = machines.New(d.db, d.log, h)
+	d.service = machines.New(d.db, d.log, h, placestest.Config())
 	check(t, d.db.Write(t.Context(), func(tx *store.Tx) (err error) {
 		for i, host := range []id.Host{"h-0", "h-1"} {
 			if d.id[i], err = d.service.Attach(tx, host); err != nil {
@@ -536,8 +538,8 @@ func TestPreviewTime(t *testing.T) {
 	} {
 		synctest.Test(t, func(t *testing.T) {
 			log, hosts := events.New(), slowHosts{&slowMachine{delay: c.delay}}
-			db := storetest.Open(t, events.Schema, machines.Schema)
-			service := machines.New(db, log, hosts)
+			db := storetest.Open(t, events.Schema, places.Schema, machines.Schema)
+			service := machines.New(db, log, hosts, placestest.Config())
 			var machine id.Machine
 			check(t, db.Write(t.Context(), func(tx *store.Tx) (err error) { machine, err = service.Attach(tx, "h-0"); return err }))
 			ws := &workspace{db, log, service, func(*store.Tx, id.Project, id.Member) (team.Subject, error) {
@@ -566,7 +568,7 @@ func TestMachineNotReady(t *testing.T) {
 		{"provisioning", "boat", "", "offline", "could not be set up."},
 		{"setting_up", "setup", "", "offline", "setup script failed"},
 		{"restarting", "", "", "busy", "is restarting. Try again"},
-		{"restarting", "", "restart_retry", "busy", "is restarting. Waiting for Boat"},
+		{"restarting", "", "restart_retry", "busy", "is restarting. Waiting for the place"},
 	} {
 		check(t, d.db.Write(t.Context(), func(tx *store.Tx) error {
 			_, err := tx.Exec(`UPDATE machines SET state=?, problem=?, restart_issue=? WHERE id=?`, c.state, c.problem, c.issue, d.id[0])

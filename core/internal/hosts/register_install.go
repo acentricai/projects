@@ -7,30 +7,32 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/internal/link/identity"
 )
 
-// RegisterInstall permits a retry only for the same pin and sandbox. The
+// RegisterInstall permits a retry only for the same pin. The
 // installer must never revoke a pre-existing Host if verification fails.
 func (s *Service) RegisterInstall(ctx context.Context, reg Registration) (created bool, err error) {
 	if !(reg.Mode == "reverse-ws" && reg.Endpoint == "" || reg.Mode == "websocket" && reg.Endpoint != "") {
 		return false, problem.Invalid.Errorf("invalid Host installation route")
+	}
+	peer, err := identity.PeerFromKey(reg.PublicKey)
+	if err != nil {
+		return false, problem.Invalid.Errorf("invalid Host key")
+	}
+	if id.Host(peer.MachineID()) != reg.ID {
+		return false, problem.Conflict.Errorf("Host ID does not match the key")
 	}
 	var known bool
 	err = s.db.Write(ctx, func(tx *store.Tx) error {
 		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM hosts WHERE id=?)`, reg.ID).Scan(&known); err != nil {
 			return err
 		}
-		h, err := s.RegisterAt(tx, reg.PublicKey, reg.Endpoint)
-		if err != nil {
-			return err
-		}
-		if h != reg.ID {
-			return problem.Conflict.Errorf("Host ID does not match the key")
-		}
-		return nil
+		_, err := s.RegisterAt(tx, reg.PublicKey, reg.Endpoint)
+		return err
 	})
 	if known && reg.Mode == "websocket" && errors.Is(err, problem.Conflict) {
-		return false, s.refreshBoat(ctx, reg.ID, reg.PublicKey, reg.Endpoint)
+		return false, s.refreshRoute(ctx, reg.ID, reg.PublicKey, reg.Endpoint)
 	}
 	if err != nil {
 		return false, err

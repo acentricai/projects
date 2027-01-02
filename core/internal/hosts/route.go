@@ -5,8 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
-	"strconv"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/id"
@@ -17,34 +15,17 @@ import (
 	"github.com/acentricai/projects/internal/link/transport"
 )
 
-// A cold start changes Boat's generation, not the sandbox, port or token.
-// Compare the rest of the address, including any future query parameters.
-func boatRoute(endpoint string) (string, string, bool) {
-	u, err := url.Parse(endpoint)
-	if err != nil || endpoint == "" || !validEndpoint(endpoint) {
-		return "", "", false
-	}
-	q, err := url.ParseQuery(u.RawQuery)
-	if err != nil || len(q["_generation"]) != 1 {
-		return "", "", false
-	}
-	generation := q.Get("_generation")
-	if _, err := strconv.ParseUint(generation, 10, 64); err != nil {
-		return "", "", false
-	}
-	q.Del("_generation")
-	u.RawQuery = q.Encode()
-	return u.String(), generation, true
-}
-
-// RefreshBoat is called after a wake or a replacement, with an address from
-// the provider, never from the Host. Neither that address nor an installer
+// RefreshRoute is called after a wake or a replacement, with an address from
+// the place, never from the Host. Neither that address nor an installer
 // registration proves ownership: the current pin must answer at the new URL.
-func (s *Service) RefreshBoat(ctx context.Context, h id.Host, endpoint string) error {
-	return s.refreshBoat(ctx, h, nil, endpoint)
+func (s *Service) RefreshRoute(ctx context.Context, h id.Host, endpoint string) error {
+	return s.refreshRoute(ctx, h, nil, endpoint)
 }
 
-func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.PublicKey, endpoint string) error {
+func (s *Service) refreshRoute(ctx context.Context, h id.Host, expected link.PublicKey, endpoint string) error {
+	if endpoint == "" || !validEndpoint(endpoint) {
+		return problem.Invalid.Errorf("invalid Host route")
+	}
 	r := registration{host: h}
 	var key link.PublicKey
 	err := s.db.Read(ctx, func(tx *store.Tx) error {
@@ -60,28 +41,21 @@ func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.Publ
 	if err != nil || id.Host(r.peer.MachineID()) != h || expected != nil && !bytes.Equal(key, expected) {
 		return problem.Conflict
 	}
-	if endpoint == r.endpoint {
-		// Restored command holds also renew power without a foreground waiter.
-		if b := s.binding(h); b != nil && b.epoch == r.epoch && b.dials != nil {
-			b.dials.demand()
-		}
-		return nil
-	}
-	a, _, ok := boatRoute(r.endpoint)
-	b, generation, valid := boatRoute(endpoint)
-	if !ok || !valid || a != b {
-		return problem.Conflict
-	}
-
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	// Pause ordinary dials on the previous generation while checking this
-	// one. On success sync retires the old dialer before we release it.
 	binding := s.binding(h)
 	if binding == nil || binding.epoch != r.epoch || binding.dials == nil {
 		return problem.Conflict
 	}
 	d := binding.dials
+	if endpoint == r.endpoint {
+		// Restored command holds also renew power without a foreground waiter.
+		d.demand()
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	// Pause ordinary dials on the previous route while checking this one.
+	// On success sync retires the old dialer before we release it.
 	if err := d.acquire(ctx, nil); err != nil {
 		return err
 	}
@@ -89,9 +63,9 @@ func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.Publ
 	if s.binding(h) != binding {
 		return problem.Conflict
 	}
-	conn, err := d.open(ctx, endpoint, generation)
+	conn, err := d.open(ctx, endpoint, true)
 	for err != nil && ctx.Err() == nil {
-		conn, err = d.open(ctx, endpoint, generation)
+		conn, err = d.open(ctx, endpoint, true)
 	}
 	if err != nil {
 		return err
@@ -116,7 +90,7 @@ func (s *Service) refreshBoat(ctx context.Context, h id.Host, expected link.Publ
 		if !current {
 			return problem.Conflict
 		}
-		return s.ReplaceRoute(tx, h, key, endpoint)
+		return s.replaceRoute(tx, h, key, endpoint)
 	})
 	if err != nil {
 		return err

@@ -13,6 +13,8 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -49,9 +51,9 @@ func TestMachineSetupRecoveryAndRetry(t *testing.T) {
 		life, stop := context.WithCancel(ctx)
 		shutdown = stop
 		var err error
-		db, err = store.Open(life, dir, events.Schema, hosts.Schema, machines.Schema, Schema)
+		db, err = store.Open(life, dir, events.Schema, hosts.Schema, places.Schema, machines.Schema, Schema)
 		check(t, err)
-		ms = machines.New(db, events.New(), registry{host})
+		ms = machines.New(db, events.New(), registry{host}, placestest.Config())
 		jobs = New(db, ms)
 		check(t, ms.Start(life, machines.Handlers{Commands: jobs, Installer: host,
 			Failed:   func(*store.Tx, id.Machine, string) error { failed++; return nil },

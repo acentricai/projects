@@ -1,7 +1,6 @@
 package machines
 
 import (
-	"cmp"
 	"context"
 	"crypto/rand"
 	"database/sql"
@@ -11,7 +10,6 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )
@@ -30,6 +28,8 @@ const (
 // Spec selects an enrolled Host or, with Host empty, a new Boat sandbox.
 // Local and SSH installs enroll via hosts before reaching this point.
 type Spec struct {
+	Place          id.Place
+	Folder         string
 	Host           id.Host
 	Project        id.Project
 	Size           string
@@ -47,6 +47,7 @@ type SetupStatus struct {
 
 type Status struct {
 	ID                          id.Machine
+	Place                       id.Place
 	Host                        id.Host
 	Project                     id.Project
 	State                       State
@@ -60,7 +61,7 @@ type Status struct {
 
 // The endpoint, token and setup inputs must never enter Status.
 type record struct {
-	resumeAfter               int64
+	folder                    string
 	updating                  bool
 	updateTarget, updateIssue string
 	updateAttempts            int
@@ -68,7 +69,7 @@ type record struct {
 	Status
 	generation                        int64
 	token, snapshot, script, setupKey string
-	restartStep, stopID, restartIssue string
+	restartStep, restartIssue         string
 	timeoutMS, started                int64
 	preexisting                       bool
 	holds                             int
@@ -80,6 +81,8 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 		return "", err
 	}
 	var token string
+	m := id.New[id.Machine]()
+	var err error
 	if q.Host != "" {
 		if q.Size != "" {
 			return "", problem.Invalid.Errorf("choose a Host or a sandbox")
@@ -91,20 +94,29 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 		if !ok {
 			return "", problem.NotFound.Errorf("no such Host")
 		}
-	} else {
-		if !boat.ValidSize(q.Size) {
-			return "", problem.Invalid.Errorf("unknown sandbox size")
+		q.Place, err = s.registry.Enroll(tx, m, q.Host)
+		if err != nil {
+			return "", err
 		}
-		q.Size = cmp.Or(q.Size, "small")
+	} else {
+		if q.Place == "" {
+			q.Place, err = s.ensureDefaultPlace(tx)
+			if err != nil {
+				return "", err
+			}
+		}
+		q.Size, err = s.size(tx, q.Place, q.Size)
+		if err != nil {
+			return "", err
+		}
 		token = rand.Text()
 	}
-	m := id.New[id.Machine]()
 	var hostname string
 	if q.Project != "" {
 		hostname = newHostname()
 	}
-	r, err := tx.Exec(`INSERT INTO machines(id,host,state,project,hostname,token,size,preexisting,script,timeout_ms)
- VALUES(?,nullif(?,''),'reserved',?,nullif(?,''),nullif(?,''),?,?,?,?) ON CONFLICT DO NOTHING`, m, q.Host, q.Project, hostname, token, q.Size, q.Host != "", q.SetupScript, q.SetupTimeoutMS)
+	r, err := tx.Exec(`INSERT INTO machines(id,place,folder,host,state,project,hostname,token,size,preexisting,script,timeout_ms)
+ VALUES(?,?,?,nullif(?,''),'reserved',?,nullif(?,''),nullif(?,''),?,?,?,?) ON CONFLICT DO NOTHING`, m, q.Place, q.Folder, q.Host, q.Project, hostname, token, q.Size, q.Host != "", q.SetupScript, q.SetupTimeoutMS)
 	if err != nil {
 		return "", err
 	}
@@ -117,8 +129,8 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 func load(tx *store.Tx, m id.Machine) (record, error) {
 	r := record{Status: Status{ID: m}}
 	var created int64
-	err := tx.QueryRow(`SELECT coalesce(host,''),state,problem,project,created,size,version,coalesce(environment,''),generation,coalesce(token,''),snapshot,script,timeout_ms,started,preexisting,command_holds,
- attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,restart_step,stop_id,restart_issue,resume_after,updating,update_target,update_attempts,update_after,update_issue FROM machines WHERE id=?`, m).Scan(&r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.restartStep, &r.stopID, &r.restartIssue, &r.resumeAfter, &r.updating, &r.updateTarget, &r.updateAttempts, &r.updateAfter, &r.updateIssue)
+	err := tx.QueryRow(`SELECT place,folder,coalesce(host,''),state,problem,project,created,size,version,coalesce(environment,''),generation,coalesce(token,''),snapshot,script,timeout_ms,started,preexisting,command_holds,
+ attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,restart_step,restart_issue,updating,update_target,update_attempts,update_after,update_issue FROM machines WHERE id=?`, m).Scan(&r.Place, &r.folder, &r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.restartStep, &r.restartIssue, &r.updating, &r.updateTarget, &r.updateAttempts, &r.updateAfter, &r.updateIssue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return record{}, problem.NotFound.Errorf("no such Machine")
 	}

@@ -146,7 +146,11 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 	} else if st.Problem != hosts.Outdated && r.updateIssue != "installation" {
 		return "skip"
 	}
-	power, err := s.place.State(ctx, r.ref())
+	service, err := s.connection(ctx, r.Place)
+	if err != nil {
+		return machineFailure(r.ID, "Machine Host update failed", "power", err)
+	}
+	power, err := service.State(ctx, r.ref())
 	if err != nil {
 		return machineFailure(r.ID, "Machine Host update failed", "power", err)
 	}

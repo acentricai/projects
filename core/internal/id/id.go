@@ -19,6 +19,7 @@ type (
 	Machine    string
 	Member     string
 	Message    string
+	Place      string
 	Project    string
 	Resource   string
 	Run        string // One turn of an agent.
@@ -38,6 +39,7 @@ func (Input) Prefix() string      { return "in-" }
 func (Machine) Prefix() string    { return "m-" }
 func (Member) Prefix() string     { return "mb-" }
 func (Message) Prefix() string    { return "msg-" }
+func (Place) Prefix() string      { return "pl-" }
 func (Project) Prefix() string    { return "pr-" }
 func (Resource) Prefix() string   { return "rs-" }
 func (Run) Prefix() string        { return "run-" }

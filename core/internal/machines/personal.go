@@ -12,7 +12,11 @@ func (s *Service) AttachAt(tx *store.Tx, m id.Machine, h id.Host) error {
 	if m == "" || h == "" {
 		return problem.Invalid.Errorf("expected a Machine and Host")
 	}
-	result, err := tx.Exec(`INSERT INTO machines(id,host) VALUES(?,?) ON CONFLICT DO NOTHING`, m, h)
+	p, err := s.registry.Enroll(tx, m, h)
+	if err != nil {
+		return err
+	}
+	result, err := tx.Exec(`INSERT INTO machines(id,host,place) VALUES(?,?,?) ON CONFLICT DO NOTHING`, m, h, p)
 	if err != nil {
 		return err
 	}
@@ -59,6 +63,9 @@ func (s *Service) RemovePersonal(tx *store.Tx, m id.Machine) (id.Host, error) {
 		return "", problem.Conflict.Errorf("Machine is in use")
 	}
 	if _, err := tx.Exec(`DELETE FROM machines WHERE id=?`, m); err != nil {
+		return "", err
+	}
+	if err := s.registry.Remove(tx, r.Place); err != nil {
 		return "", err
 	}
 	return r.Host, s.log.Touch(tx, events.Machine, string(m))

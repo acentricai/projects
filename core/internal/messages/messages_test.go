@@ -16,6 +16,8 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
@@ -70,7 +72,7 @@ type office struct {
 func newOffice(t *testing.T) *office {
 	t.Helper()
 	o := &office{t: t, turns: make(chan *scripted.Turn, 10), disks: map[id.Host]*disk{}}
-	o.db = storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, team.Schema, loop.Schema, Schema)
+	o.db = storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, places.Schema, machines.Schema, team.Schema, loop.Schema, Schema)
 	log := events.New()
 	model := scripted.New(func(x *scripted.Turn) { o.turns <- x })
 	o.accounts = accounts.New(o.db, log, map[string]accounts.Factory{"scripted": model.Open})
@@ -79,7 +81,7 @@ func newOffice(t *testing.T) *office {
 	o.loop, err = loop.New(t.Context(), o.db, log, o.accounts)
 	check(t, err)
 	o.state = storetest.Dir(t)
-	o.machines = machines.New(o.db, log, o)
+	o.machines = machines.New(o.db, log, o, placestest.Config())
 	o.s, err = Open(t.Context(), o.db, log, o.loop, o.machines, o.state)
 	check(t, err)
 	o.people = team.New(log)

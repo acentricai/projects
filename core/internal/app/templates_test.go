@@ -12,6 +12,8 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -38,7 +40,7 @@ func TestTemplateManager(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, hosts.Schema, machines.Schema, commands.Schema, loop.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, hosts.Schema, places.Schema, machines.Schema, commands.Schema, loop.Schema)
 	log := events.New()
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	defer ac.Close()
@@ -49,7 +51,7 @@ func TestTemplateManager(t *testing.T) {
 	registry, err := hosts.New(db, storetest.Dir(t))
 	check(err)
 	group := team.New(log)
-	ms := machines.New(db, log, templateHosts{new(linktest.Machine)})
+	ms := machines.New(db, log, templateHosts{new(linktest.Machine)}, placestest.Config())
 	handlers := templateHandlers(nil, engine)
 	check(ms.Start(ctx, machines.Handlers{Templates: handlers}))
 	defer ms.Close()

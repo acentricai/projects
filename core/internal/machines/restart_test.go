@@ -12,14 +12,14 @@ import (
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
 
-// The previous release checkpoints these fields separately. Fail on any
-// change to the opaque step between a crash and its next submission.
+// Neither a crash nor a retry may change the opaque step from the place.
 type restartPlace struct {
 	places.Service
 	stops, resumes int
@@ -27,8 +27,8 @@ type restartPlace struct {
 }
 
 func (b *restartPlace) Restart(ctx context.Context, r places.Ref, step string) (string, error) {
-	const stop = `{"Step":"stop","Stop":"old","After":0,"Unconfirmed":false}`
-	const resume = `{"Step":"resume","Stop":"new","After":0,"Unconfirmed":false}`
+	const stop = "before stop: checkpoint 1"
+	const resume = "before resume: checkpoint 2"
 	switch step {
 	case "":
 		return stop, nil
@@ -67,11 +67,12 @@ func TestRestartRecovery(t *testing.T) {
 			defer cancel()
 			dir := storetest.Dir(t)
 			b := &restartPlace{fail: point == "failed"}
+			var place id.Place
 			open := func() *Service {
-				db, err := store.Open(ctx, dir, events.Schema, Schema)
+				db, err := store.Open(ctx, dir, events.Schema, places.Schema, Schema)
 				check(t, err)
-				s := New(db, events.New(), registry{&linktest.Machine{}})
-				s.place = b
+				s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
+				place = s.usePlace(t, b)
 				check(t, s.Start(ctx, Handlers{}))
 				return s
 			}
@@ -81,7 +82,7 @@ func TestRestartRecovery(t *testing.T) {
 			at, release := faulttest.Block(t, "machines/restart/"+point)
 			defer release()
 			check(t, s.db.Write(ctx, func(tx *store.Tx) error {
-				if _, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES(?,'host','token','bx')`, m); err != nil {
+				if _, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment) VALUES(?,?,'host','token','bx')`, place, m); err != nil {
 					return err
 				}
 				if err := s.Restart(tx, m, "same"); err != nil {
@@ -138,18 +139,18 @@ func (b renewingPlace) KeepAwake(ctx context.Context, r places.Ref, d time.Durat
 }
 
 func TestRestartDrainsWake(t *testing.T) {
-	db := storetest.Open(t, events.Schema, Schema)
-	s := New(db, events.New(), registry{&linktest.Machine{}})
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
+	s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
 	p := &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)}
 	b := &restartPlace{}
-	s.place = renewingPlace{b, p}
+	place := s.usePlace(t, renewingPlace{b, p})
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	check(t, s.Start(ctx, Handlers{}))
 	defer s.Close()
 	m := id.New[id.Machine]()
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES(?,'host','token','bx_owned')`, m)
+		_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment) VALUES(?,?,'host','token','bx_owned')`, place, m)
 		return err
 	}))
 	done := make(chan error, 1)

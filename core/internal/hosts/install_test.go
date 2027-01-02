@@ -85,8 +85,8 @@ func TestDeploy(t *testing.T) {
 			if tc.existing {
 				before := spec.Endpoint
 				if tc.name == "cold start" {
-					before += "/?_generation=1&port=1"
-					spec.Endpoint += "/?_generation=2&port=1"
+					before += "/old"
+					spec.Endpoint += "/new?route=changed"
 				}
 				register(t, svc, reg.PublicKey, before)
 			}
@@ -151,7 +151,7 @@ func testDeployment(t *testing.T) (*Deployer, Spec, []byte) {
 	t.Helper()
 	svc := service(t, storetest.Dir(t), Endpoints{Tools: idle})
 	d := Deployer{Dir: t.TempDir(), Core: svc}
-	spec := Spec{Target: "test", Root: "/tmp/mock", Scope: "user", Name: "example", Mode: "websocket", Address: "127.0.0.1:1000", Endpoint: "wss://boat.invalid"}
+	spec := Spec{Target: "test", Root: "/tmp/mock", Scope: "user", Name: "example", Mode: "websocket", Address: "127.0.0.1:1000", Endpoint: "wss://place.invalid"}
 	archive := testArchive(t, archiveEntry{"host", []byte("host")}, archiveEntry{"install-host.sh", []byte("installer")})
 	testRelease(t, d.Dir, "v1.2.3", "linux-amd64", archive)
 	return &d, spec, archive

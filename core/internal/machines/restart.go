@@ -3,7 +3,6 @@ package machines
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json/v2"
 	"errors"
 	"time"
 
@@ -28,8 +27,12 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 	if err != nil {
 		return err
 	}
-	if _, ok := s.place.(places.Restarter); !ok || r.token == "" {
-		return problem.Invalid.Errorf("Only Boat sandboxes can be restarted")
+	c, err := s.registry.Get(tx, r.Place)
+	if err != nil {
+		return err
+	}
+	if _, ok := c.Service.(places.Restarter); !ok {
+		return problem.Invalid.Errorf("This place does not support restarting a Machine")
 	}
 	if r.updating || r.State != Attached || r.Environment == "" {
 		return problem.Conflict.Errorf("Machine is not available for restart")
@@ -42,7 +45,7 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 			return err
 		}
 	}
-	result, err := tx.Exec(`UPDATE machines SET state='restarting',update_target='',update_attempts=0,update_after=0,update_issue='',restart_step='inspect',stop_id='',restart_issue='',generation=generation+1 WHERE id=? AND command_holds=0`, m)
+	result, err := tx.Exec(`UPDATE machines SET state='restarting',update_target='',update_attempts=0,update_after=0,update_issue='',restart_step='',restart_issue='',generation=generation+1 WHERE id=? AND command_holds=0`, m)
 	if err != nil {
 		return err
 	}
@@ -59,11 +62,11 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 func restartReason(code string) string {
 	switch code {
 	case "stop_failed":
-		return "Boat could not complete the disk save. Nothing was forced."
+		return "The place could not complete the disk save. Nothing was forced."
 	case "restart_retry":
-		return "Waiting for Boat to confirm the restart. Core will keep trying."
+		return "Waiting for the place to confirm the restart. Core will keep trying."
 	case "resume_unconfirmed":
-		return "Boat resumed the sandbox but a fresh start could not be confirmed."
+		return "The place resumed the Machine but a fresh start could not be confirmed."
 	}
 	return ""
 }
@@ -80,12 +83,12 @@ func (s *Service) restart(r record) {
 	}
 	for {
 		ctx, cancel := context.WithTimeout(s.life, 90*time.Second)
-		next, stop, issue, after := s.restartStep(ctx, r)
+		next, issue := s.restartStep(ctx, r)
 		cancel()
 		if s.life.Err() != nil {
 			return
 		}
-		if next == r.restartStep && stop == r.stopID && issue == r.restartIssue {
+		if next != "" && next == r.restartStep && issue == r.restartIssue {
 			return
 		}
 		state := Restarting
@@ -93,7 +96,7 @@ func (s *Service) restart(r record) {
 			state = Attached
 		}
 		err := s.db.Write(s.life, func(tx *store.Tx) error {
-			result, err := tx.Exec(`UPDATE machines SET state=?,restart_step=?,stop_id=?,restart_issue=?,resume_after=? WHERE id=? AND generation=? AND state='restarting'`, state, next, stop, issue, after, r.ID, r.generation)
+			result, err := tx.Exec(`UPDATE machines SET state=?,restart_step=?,restart_issue=? WHERE id=? AND generation=? AND state='restarting'`, state, next, issue, r.ID, r.generation)
 			if err != nil {
 				return err
 			}
@@ -116,45 +119,29 @@ func (s *Service) restart(r record) {
 		if err != nil || state == Attached || next == r.restartStep {
 			return
 		}
-		r.restartStep, r.stopID, r.restartIssue, r.resumeAfter = next, stop, issue, after
+		r.restartStep, r.restartIssue = next, issue
 	}
 }
 
-// Keep the previous release's four columns readable in both directions until
-// the schema stores the place's step verbatim. The first call gets no step.
-func (s *Service) restartStep(ctx context.Context, r record) (next, stop, issue string, after int64) {
-	type checkpoint struct {
-		Step, Stop  string
-		After       int64
-		Unconfirmed bool
+func (s *Service) restartStep(ctx context.Context, r record) (next, issue string) {
+	service, err := s.connection(ctx, r.Place)
+	restarter, ok := service.(places.Restarter)
+	if err != nil || !ok {
+		return r.restartStep, "restart_retry"
 	}
-	step := r.restartStep
-	switch step {
-	case "inspect":
-		step = ""
-	case "stop", "wait", "resume", "verify":
-		data, _ := json.Marshal(checkpoint{r.restartStep, r.stopID, r.resumeAfter, r.restartIssue == "resume_unconfirmed"})
-		step = string(data)
-	}
-	out, err := s.place.(places.Restarter).Restart(ctx, r.ref(), step)
-	if out == "" {
-		if errors.Is(err, problem.Conflict) {
-			return "", "", "stop_failed", 0
-		}
-		s.refreshRoute(ctx, r.ID, r.Environment, r.token)
+	next, err = restarter.Restart(ctx, r.ref(), r.restartStep)
+	if next != "" {
 		if err != nil {
-			issue = "resume_unconfirmed"
+			return next, "restart_retry"
 		}
-		return "", "", issue, 0
+		return next, ""
 	}
-	var c checkpoint
-	if json.Unmarshal([]byte(out), &c) != nil || c.Step == "" {
-		c = checkpoint{Step: out}
+	if errors.Is(err, problem.Conflict) {
+		return "", "stop_failed"
 	}
-	if c.Unconfirmed {
-		issue = "resume_unconfirmed"
-	} else if err != nil {
-		issue = "restart_retry"
+	s.refreshRoute(ctx, r.ID, r.Environment, r.token)
+	if err != nil {
+		return "", "resume_unconfirmed"
 	}
-	return c.Step, c.Stop, issue, c.After
+	return "", ""
 }

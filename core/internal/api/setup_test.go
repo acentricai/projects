@@ -17,6 +17,8 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -43,7 +45,7 @@ func (p together) ValidateSettings(ctx context.Context, model string, x provider
 func TestFirstProjectTwice(t *testing.T) {
 	for name, same := range map[string]bool{"same choice": true, "different Machines": false} {
 		t.Run(name, func(t *testing.T) {
-			db := storetest.Open(t, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, team.Schema)
+			db := storetest.Open(t, events.Schema, accounts.Schema, github.Schema, hosts.Schema, places.Schema, machines.Schema, team.Schema)
 			log := events.New()
 			var both sync.WaitGroup
 			both.Add(2)
@@ -55,7 +57,7 @@ func TestFirstProjectTwice(t *testing.T) {
 			t.Cleanup(ac.Close)
 			links, err := hosts.New(db, storetest.Dir(t))
 			check(t, err)
-			ms := machines.New(db, log, commandRegistry{&linktest.Machine{}})
+			ms := machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config())
 
 			handlers := Setup(db, log, ac, ms)
 			for pattern, h := range Projects(db, log, ac, ms, team.New(log)) {

@@ -110,6 +110,20 @@ func TestRules(t *testing.T) {
 		{"foreign update with a conflict clause", "core/internal/loop/x.go", "package loop\nconst q = `UPDATE OR IGNORE members SET x=? WHERE id=?`", "members of team"},
 		{"the same in small letters", "core/internal/loop/x.go", "package loop\nconst q = `update or ignore members set x=?`", "members of team"},
 		{"foreign insert with a conflict clause", "core/internal/loop/x.go", "package loop\nconst q = `INSERT OR IGNORE INTO members(id) VALUES(?)`", "members of team"},
+		{"move data down once", "core/internal/loop/schema/002.sql", `CREATE TRIGGER local AFTER INSERT ON turns BEGIN SELECT 1; END;
+-- Copy the old rows after the lower module has created its table.
+INSERT OR IGNORE INTO members(id) SELECT agent FROM turns;
+update agents set member = (select id from members limit 1);
+INSERT INTO turns(agent) SELECT id FROM members;`, ""},
+		{"migration reads upward", "core/internal/team/schema/002.sql", "INSERT INTO members(id) SELECT agent FROM turns;", "turns of loop"},
+		{"migration writes upward", "core/internal/team/schema/002.sql", "UPDATE turns SET agent = NULL;", "turns of loop"},
+		{"migration deletes foreign rows", "core/internal/loop/schema/002.sql", "DELETE FROM members;", "members of team"},
+		{"migration changes foreign table", "core/internal/loop/schema/002.sql", "ALTER TABLE members ADD COLUMN usage INTEGER;", "members of team"},
+		{"foreign view", "core/internal/loop/schema/002.sql", "CREATE VIEW v AS SELECT id FROM members;", "members of team"},
+		{"second trigger statement", "core/internal/loop/schema/002.sql", `CREATE TEMP TRIGGER t AFTER INSERT ON turns BEGIN
+  SELECT 'text; END;'; /* ; END; */
+  INSERT INTO members(id) VALUES(NEW.agent);
+END;`, "members of team"},
 		{"trigger on a foreign table", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t AFTER DELETE ON members BEGIN DELETE FROM turns; END;", "members of team"},
 		{"trigger on foreign columns", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t BEFORE UPDATE OF a, b ON members BEGIN SELECT 1; END;", "members of team"},
 		{"trigger in small letters", "core/internal/loop/schema/002.sql", "-- Reacts to members.\ncreate trigger t after insert on members begin select 1; end;", "members of team"},
