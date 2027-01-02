@@ -64,6 +64,17 @@ func New(db *store.DB, dir string) (*Service, error) {
 }
 func (s *Service) PublicKey() link.PublicKey { return s.key.Peer().PublicKey }
 
+// ConnectionIdentity uses Core’s normal signing identity, with only the
+// connection trusted by the launcher. It does not enroll a Host.
+func (s *Service) ConnectionIdentity(key link.PublicKey) (*identity.Identity, link.MachineID, error) {
+	peer, err := identity.PeerFromKey(key)
+	if err != nil {
+		return nil, "", problem.Invalid.Errorf("invalid connection public key")
+	}
+	pin := identity.TrustedMachine{ID: peer.MachineID(), TrustedPeer: identity.TrustedPeer{Peer: peer}}
+	return s.key.WithMachinePin(func(context.Context) (identity.TrustedMachine, error) { return pin, nil }), pin.ID, nil
+}
+
 // Start restores pins before returning. An offline Host does not delay others.
 func (s *Service) Start(ctx context.Context, e Endpoints) error {
 	if s.ctx != nil || e.Tools == nil {

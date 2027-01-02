@@ -78,7 +78,7 @@ Core turns this into a `team.Caller`. Its zero value is refused everywhere, and 
 | `provider` with `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in |
 | `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. |
 | `hosts` | Enrolled Hosts, their keys and live sessions, Host packages, install links |
-| `places` with `boat` and `personal` | Connections and credentials. What Core needs from a place that supplies Machines, such as a computer or an account at a service for sandboxes: seven operations, the tests that every kind passes, and stand-ins |
+| `places` with `boat`, `computer` and `personal` | Connections and credentials. What Core needs from a place that supplies Machines, such as a computer or an account at a service for sandboxes: seven operations, the tests that every kind passes, and stand-ins |
 | `machines` | Reserving, setting up, waking, updating and removing Machines. Templates. |
 | `commands` with `bash` | Running a command at most once and delivering its result |
 | `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants. Which members are topics. |
@@ -195,7 +195,9 @@ One loopback listener serves `/connection` and `/hosts/{machine}`. A WebSocket c
 
 The member folder is the default working directory; `HOME` and `~` still refer to the person’s home. A Machine keeps its folder and ten consecutive ports while stopped; `PORT` names the first. Only listeners attributable to its commands or terminals appear in its list. Removal deletes a folder only when it was created by this connection, is still identifiable without following symlinks, and is not shared. Otherwise removal leaves the folder alone.
 
-Core's `places/computer` uses this link with the connection key pinned in advance. The ID of a Machine at this place is Core's opaque key for it. Only creation supplies a folder: relative names are below `~/Acentric`, and absolute paths stay even if the connection had to create the directory. Install passes the running Host's own key and address to Core for acceptance. The connection supplies the Host version; there are no templates.
+The launcher supplies Core with `-connection` and `-connection-key` together. They register one automatic place for this computer. Starting without them leaves an existing place away. Core uses its Host identity with the connection key pinned in advance; only a local grant allows it in. Startup does not need that grant.
+
+Core's `places/computer` uses this link. The ID of a Machine at this place is Core's opaque key for it. Only creation supplies a folder: relative names are below `~/Acentric`, and absolute paths stay even if the connection had to create the directory. Install passes the running Host's own key and address to Core for acceptance. The connection supplies the Host version; there are no templates.
 
 Starting an existing Host replaces its lease, even with a shorter one. A renewal without a wake leaves a stopped Host alone. The connection retires it after expiry when neither commands nor terminals hold its activity lock. A local `awake on` preference asks the operating system to inhibit sleep while there are active Hosts. The default is off.
 

@@ -38,7 +38,7 @@ var modules = map[string]module{
 	"workflows": {"store events accounts hosts places machines commands commands/bash team loop messages resources network automations"},
 	"tools":     {"* commands/bash link"},
 	"api":       {"* link core/api"},
-	"app":       {"* tools api commands/bash core/api places/boat places/personal"},
+	"app":       {"* tools api commands/bash core/api places/boat places/computer places/personal"},
 }
 
 func (m module) mayUse(name string) bool {

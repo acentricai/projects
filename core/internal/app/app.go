@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,7 +29,8 @@ import (
 	"github.com/acentricai/projects/core/internal/network"
 	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/places/boat"
-	computer "github.com/acentricai/projects/core/internal/places/personal"
+	"github.com/acentricai/projects/core/internal/places/computer"
+	"github.com/acentricai/projects/core/internal/places/personal"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/resources"
 	"github.com/acentricai/projects/core/internal/store"
@@ -40,6 +42,7 @@ import (
 // Config is what differs between installations.
 type Config struct {
 	MachineOrigin, HostReleases string
+	Connection, ConnectionKey   string // Set together by the launcher.
 	// Only core-dev supplies a scripted account.
 	OpenAccounts func(context.Context, *store.DB, *events.Log, string) (*accounts.Service, error)
 	Providers    string // Bundled provider runtimes. Empty installs on first sign-in.
@@ -117,7 +120,22 @@ func Run(ctx context.Context, c Config) (err error) {
 	placeRegistry := &places.Registry{
 		Provider: boat.Kind, Name: boat.Name, Sizes: boat.Sizes(),
 		Open:       func(key string) places.Service { b := boat.New(key); b.Deploy = deploy; return b },
-		Enrollment: computer.Kind, Enrolled: func(m id.Machine, h id.Host) places.Service { return computer.New(m, h, links) },
+		Enrollment: personal.Kind, Enrolled: func(m id.Machine, h id.Host) places.Service { return personal.New(m, h, links) },
+	}
+	if c.Connection != "" || c.ConnectionKey != "" {
+		key, err := base64.StdEncoding.Strict().DecodeString(c.ConnectionKey)
+		if err != nil {
+			return errors.New("invalid base64 connection key")
+		}
+		signer, pin, err := links.ConnectionIdentity(key)
+		if err != nil {
+			return err
+		}
+		service, err := computer.New(c.Connection, signer, pin)
+		if err != nil {
+			return err
+		}
+		placeRegistry.Automatic = &places.Automatic{Provider: computer.Kind, Name: computer.Name, Service: service}
 	}
 	ms := machines.New(db, log, links, placeRegistry)
 	personal := workflows.Personal{DB: db, Hosts: links, Machines: ms, Links: invitations}

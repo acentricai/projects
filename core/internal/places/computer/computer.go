@@ -15,6 +15,11 @@ import (
 	"github.com/acentricai/projects/internal/link/identity"
 )
 
+const (
+	Kind = "computer"
+	Name = "This computer"
+)
+
 type session interface {
 	wire.Service
 	io.Closer
