@@ -86,5 +86,5 @@ func run(ctx context.Context, args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(reg)
 	}
-	return host.Service(ctx, *state, os.Stdout)
+	return host.Service(ctx, *state, os.Stdout, "", 0)
 }

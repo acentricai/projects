@@ -43,12 +43,12 @@ func (s service) lookup(ctx context.Context, ref computer.Ref) (*member, error) 
 }
 
 func (m *member) view() computer.Host {
-	return computer.Host{Ref: computer.Ref(m.Ref), PublicKey: m.Host.PublicKey, Running: m.child != nil && m.child.address() != ""}
+	return computer.Host{Folder: m.Folder, Port: m.Port, Ref: computer.Ref(m.Ref), PublicKey: m.Host.PublicKey, Running: m.child != nil && m.child.address() != ""}
 }
 
 func (s service) Start(ctx context.Context, arg computer.Start) (computer.Host, error) {
 	s.c.mu.Lock()
-	m, err := s.c.start(ctx, s.core, string(arg.Ref))
+	m, err := s.c.start(ctx, s.core, arg)
 	if err != nil {
 		s.c.mu.Unlock()
 		return computer.Host{}, err
@@ -67,7 +67,9 @@ func (s service) Start(ctx context.Context, arg computer.Start) (computer.Host, 
 	if active != m || active.child != child {
 		return computer.Host{}, link.ErrConflict
 	}
-	return active.view(), nil
+	v := active.view()
+	v.CanRemoveFolder = s.c.deletable(active)
+	return v, nil
 }
 
 func (s service) State(ctx context.Context, ref computer.Ref) (computer.Host, error) {
@@ -77,7 +79,9 @@ func (s service) State(ctx context.Context, ref computer.Ref) (computer.Host, er
 	if err != nil {
 		return computer.Host{}, err
 	}
-	return m.view(), nil
+	v := m.view()
+	v.CanRemoveFolder = s.c.deletable(m)
+	return v, nil
 }
 
 func (s service) Stop(ctx context.Context, ref computer.Ref) error {
@@ -87,6 +91,7 @@ func (s service) Stop(ctx context.Context, ref computer.Ref) error {
 	if err != nil {
 		return err
 	}
+	defer s.c.power()
 	return m.stop(ctx)
 }
 
@@ -97,7 +102,11 @@ func (s service) Remove(ctx context.Context, ref computer.Ref) error {
 	if err != nil {
 		return err
 	}
+	defer s.c.power()
 	if err = m.stop(ctx); err != nil {
+		return err
+	}
+	if err = s.c.removeFolder(m); err != nil {
 		return err
 	}
 	// Publish removal atomically. Never try to boot a half-deleted Host.

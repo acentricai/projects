@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"regexp"
+	"time"
 )
 
 // Ref is chosen once per Machine. It is opaque and scoped to one Core.
@@ -16,13 +17,18 @@ var validRef = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 func (r Ref) Valid() bool { return validRef.MatchString(string(r)) }
 
 type Start struct {
-	Ref Ref `json:"ref"`
+	Folder string        `json:"folder,omitempty"`
+	For    time.Duration `json:"for,omitempty"`
+	Ref    Ref           `json:"ref"`
 }
 
 type Host struct {
-	Ref       Ref               `json:"ref"`
-	PublicKey ed25519.PublicKey `json:"public_key"`
-	Running   bool              `json:"running"`
+	Folder          string            `json:"folder"`
+	CanRemoveFolder bool              `json:"can_remove_folder"`
+	Port            uint16            `json:"port"` // First of ten consecutive ports.
+	Ref             Ref               `json:"ref"`
+	PublicKey       ed25519.PublicKey `json:"public_key"`
+	Running         bool              `json:"running"`
 }
 
 type Activity struct {

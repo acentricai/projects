@@ -187,6 +187,10 @@ The active set is recorded before launching. A Host crash restarts that Host. A 
 
 One loopback listener serves `/connection` and `/hosts/{machine}`. A WebSocket carrying a browser Origin is never accepted. `internal/link/computer` uses authenticated transport streams and its own protocol version for Core’s control requests. References are opaque and local to the authenticated Core. The connection forwards Host streams to private sockets without terminating Host encryption. Only the local `connection.sock` in the private state directory accepts grants and revocations.
 
+The member folder is the default working directory; `HOME` and `~` still refer to the person’s home. A Machine keeps its folder and ten consecutive ports while stopped; `PORT` names the first. Only listeners attributable to its commands or terminals appear in its list. Removal deletes a folder only when it was created by this connection, is still identifiable without following symlinks, and is not shared. Otherwise removal leaves the folder alone.
+
+Starting an existing Host extends its lease. The connection retires it after expiry when neither commands nor terminals hold its activity lock. A local `awake on` preference asks the operating system to inhibit sleep while there are active Hosts. The default is off.
+
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.

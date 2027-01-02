@@ -48,7 +48,7 @@ func Serve(ctx context.Context, s *transport.Session, svc Service) error {
 			deadline, _ := ctx.Deadline()
 			_ = stream.SetDeadline(deadline)
 			var q request
-			if err := json.NewDecoder(io.LimitReader(stream, 4096)).Decode(&q); err != nil {
+			if err := json.NewDecoder(io.LimitReader(stream, 32<<10)).Decode(&q); err != nil {
 				_ = stream.Reset()
 				return
 			}

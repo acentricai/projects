@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/computer"
@@ -16,6 +17,7 @@ import (
 // but never launches them. Set Resources before use to choose the readings.
 type Computer struct {
 	Resources computer.Info
+	deadlines map[computer.Ref]time.Time
 	mu        sync.Mutex
 	hosts     map[computer.Ref]computer.Host
 }
@@ -24,13 +26,14 @@ func (c *Computer) Start(ctx context.Context, arg computer.Start) (computer.Host
 	if err := ctx.Err(); err != nil {
 		return computer.Host{}, err
 	}
-	if !arg.Ref.Valid() {
+	if !arg.Ref.Valid() || arg.For < 0 {
 		return computer.Host{}, link.ErrInvalid
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.hosts == nil {
 		c.hosts = make(map[computer.Ref]computer.Host)
+		c.deadlines = make(map[computer.Ref]time.Time)
 	}
 	h, ok := c.hosts[arg.Ref]
 	if !ok {
@@ -38,7 +41,26 @@ func (c *Computer) Start(ctx context.Context, arg computer.Start) (computer.Host
 		if err != nil {
 			return h, err
 		}
-		h = computer.Host{Ref: arg.Ref, PublicKey: pub}
+		used := map[uint16]bool{}
+		for _, other := range c.hosts {
+			used[other.Port] = true
+		}
+		var port uint16 = 3000
+		for used[port] {
+			if port > 65515 {
+				return h, link.ErrUnavailable
+			}
+			port += 10
+		}
+		h = computer.Host{Ref: arg.Ref, PublicKey: pub, Folder: arg.Folder, Port: port}
+	} else if h.Folder != arg.Folder {
+		return computer.Host{}, link.ErrConflict
+	}
+	if !time.Now().Before(c.deadlines[arg.Ref]) {
+		delete(c.deadlines, arg.Ref)
+	}
+	if end := time.Now().Add(arg.For); arg.For > 0 && end.After(c.deadlines[arg.Ref]) {
+		c.deadlines[arg.Ref] = end
 	}
 	h.Running = true
 	c.hosts[arg.Ref] = h
@@ -57,6 +79,9 @@ func (c *Computer) lookup(ctx context.Context, ref computer.Ref) (computer.Host,
 	if !ok {
 		return h, link.ErrNotFound
 	}
+	if end := c.deadlines[ref]; !end.IsZero() && time.Now().After(end) {
+		h.Running = false
+	}
 	h.PublicKey = slices.Clone(h.PublicKey)
 	return h, nil
 }
@@ -74,6 +99,7 @@ func (c *Computer) Stop(ctx context.Context, ref computer.Ref) error {
 	if err != nil {
 		return err
 	}
+	delete(c.deadlines, ref)
 	h.Running = false
 	c.hosts[ref] = h
 	return nil
@@ -86,6 +112,7 @@ func (c *Computer) Remove(ctx context.Context, ref computer.Ref) error {
 		return err
 	}
 	delete(c.hosts, ref)
+	delete(c.deadlines, ref)
 	return nil
 }
 
@@ -94,7 +121,11 @@ func (c *Computer) Info(ctx context.Context) (computer.Info, error) {
 	defer c.mu.Unlock()
 	v := c.Resources
 	v.Hosts = nil
-	for _, h := range c.hosts {
+	for ref := range c.hosts {
+		h, err := c.lookup(ctx, ref)
+		if err != nil {
+			return v, err
+		}
 		v.Hosts = append(v.Hosts, computer.Activity{Ref: h.Ref, Running: h.Running})
 	}
 	slices.SortFunc(v.Hosts, func(a, b computer.Activity) int { return cmp.Compare(a.Ref, b.Ref) })

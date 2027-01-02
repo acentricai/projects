@@ -67,6 +67,9 @@ func (d *Daemon) ListPorts(ctx context.Context) ([]machines.Port, error) {
 	}
 	list := visiblePorts(ports, d.ports.control())
 	d.tagPorts(list)
+	if d.folder != "" {
+		list = slices.DeleteFunc(list, func(p machines.Port) bool { return p.Command == "" && p.Terminal == "" })
+	}
 	return list, nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"sync"
 	"time"
@@ -77,6 +78,9 @@ func (d *Daemon) OpenTerminal(ctx context.Context, opts machines.TerminalOptions
 		return nil, err
 	}
 	if opts.Cwd == "" {
+		opts.Cwd = d.folder
+	}
+	if opts.Cwd == "" {
 		opts.Cwd = "~"
 	}
 	cwd, err := machinePath(ctx, opts.Cwd)
@@ -108,9 +112,19 @@ func (d *Daemon) OpenTerminal(ctx context.Context, opts machines.TerminalOptions
 	if d.closed.Load() {
 		return nil, machines.ErrOffline
 	}
+	var hold *os.File
+	if d.folder != "" {
+		hold, err = Activity(filepath.Dir(d.root), false)
+		if err != nil {
+			return nil, machines.ErrOffline
+		}
+	}
 	size := opts.InitialSize()
 	master, err := startPTY(cmd, size)
 	if err != nil {
+		if hold != nil {
+			hold.Close()
+		}
 		return nil, fileError(err)
 	}
 	id := machines.TerminalID(rand.Text())
@@ -124,7 +138,12 @@ func (d *Daemon) OpenTerminal(ctx context.Context, opts machines.TerminalOptions
 	}
 	ts.byID[id] = s
 	a := s.attach()
-	go ts.run(s)
+	go func() {
+		if hold != nil {
+			defer hold.Close()
+		}
+		ts.run(s)
+	}()
 	return a, nil
 }
 

@@ -31,6 +31,7 @@ type localRequest struct {
 }
 
 type localReply struct {
+	Awake     *bool             `json:"awake,omitempty"`
 	Error     string            `json:"error,omitempty"`
 	Version   string            `json:"version,omitempty"`
 	Address   string            `json:"address,omitempty"`
@@ -55,6 +56,8 @@ func Command(ctx context.Context, args []string, out io.Writer) error {
 	}
 	q := localRequest{Op: args[0]}
 	switch {
+	case len(args) == 2 && q.Op == "awake" && (args[1] == "on" || args[1] == "off"):
+		q.Name = args[1]
 	case len(args) == 1 && (q.Op == "status" || q.Op == "list" || q.Op == "quit"):
 	case len(args) == 3 && q.Op == "allow", len(args) == 2 && q.Op == "deny":
 		if q.Op == "allow" {
@@ -66,7 +69,7 @@ func Command(ctx context.Context, args []string, out io.Writer) error {
 		}
 		q.PublicKey = key
 	default:
-		return errors.New("expected status, list, allow NAME PUBLIC_KEY, deny PUBLIC_KEY or quit")
+		return errors.New("expected status, list, allow NAME PUBLIC_KEY, deny PUBLIC_KEY, awake on|off or quit")
 	}
 	conn, err := new(net.Dialer).DialContext(ctx, "unix", filepath.Join(*dir, socketName))
 	if err != nil {
@@ -172,8 +175,16 @@ func run(ctx context.Context, dir, addr string) error {
 func (c *Connection) localCall(ctx context.Context, q localRequest, address string) (localReply, error) {
 	var r localReply
 	switch q.Op {
+	case "awake":
+		if q.Name != "on" && q.Name != "off" {
+			return r, errors.New("expected on or off")
+		}
+		return r, c.setAwake(q.Name == "on")
 	case "status":
-		return localReply{Version: daemon.Version, PublicKey: c.local.Peer().PublicKey, Address: address}, nil
+		c.mu.Lock()
+		awake := c.awake
+		c.mu.Unlock()
+		return localReply{Awake: &awake, Version: daemon.Version, PublicKey: c.local.Peer().PublicKey, Address: address}, nil
 	case "list":
 		list, err := c.local.TrustedClients(ctx)
 		if err != nil {
