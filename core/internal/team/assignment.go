@@ -178,7 +178,7 @@ func ids(rows *sql.Rows, err error) (out []id.Agent, _ error) {
 
 // SetArchived archives or reopens an agent. The first agent of a member stands
 // for the member with all its agents. Stop running turns in the same transaction. An
-// archived member is no topic any more.
+// archived member is no topic any more, and reopening it alone does not change that.
 func (s *Service) SetArchived(tx *store.Tx, a id.Agent, archived bool) error {
 	who, err := Find(tx, a)
 	if err != nil {
@@ -187,7 +187,10 @@ func (s *Service) SetArchived(tx *store.Tx, a id.Agent, archived bool) error {
 	if who.Role == Subagent {
 		_, err = tx.Exec(`UPDATE agents SET archived=? WHERE id=?`, archived, a)
 	} else {
-		_, err = tx.Exec(`UPDATE members SET archived=?1, topic_since=iif(?1, 0, topic_since) WHERE id=?2`, archived, who.Member)
+		_, err = tx.Exec(`UPDATE members SET archived=? WHERE id=?`, archived, who.Member)
+		if err == nil && who.Archived != archived {
+			err = s.DropTopic(tx, who)
+		}
 	}
 	if err != nil {
 		return err

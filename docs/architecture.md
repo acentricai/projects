@@ -148,7 +148,7 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 | Removing a Machine, revoking a resource | Repeated until confirmed |
 | GitHub token refresh | The old token works once. If the reply is lost, the owner is asked to reconnect. |
 
-**Startup order:** take the process lock, apply schemas, decide which members of an earlier release are topics, restore leases for unfinished commands, mark running turns uncertain, install all handlers, then accept connections and start workers. An offline Machine delays only its own work.
+**Startup order:** take the process lock, apply schemas, find the topics among the members that a release without them has left, restore leases for unfinished commands, mark running turns uncertain, install all handlers, then accept connections and start workers. An offline Machine delays only its own work.
 
 ### When an agent forgets to reply
 

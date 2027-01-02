@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -95,52 +96,89 @@ func TestMessagesMakeTopics(t *testing.T) {
 	}
 }
 
+// previous sends a message as a release without topics does.
+func (d *desk) previous(from team.Subject, to, key string) messages.Message {
+	d.t.Helper()
+	var m messages.Message
+	check(d.t, d.write(func(tx *store.Tx) (err error) {
+		m, err = d.Messages.Append(tx, messages.Draft{From: from, To: to, Content: "Hello", Key: key})
+		return err
+	}))
+	time.Sleep(2 * time.Millisecond) // Messages and changes are told apart by their time.
+	return m
+}
+
+func (d *desk) newcomer(name string) (m team.Subject) {
+	d.t.Helper()
+	_, manager := d.people()
+	check(d.t, d.write(func(tx *store.Tx) error {
+		choice, _, _, err := team.Assignment(tx, d.member.Agent)
+		if err != nil {
+			return err
+		}
+		m, err = d.Team.CreateMember(tx, manager, team.NewMember{Name: name, Machine: id.New[id.Machine](), Choice: choice})
+		return err
+	}))
+	return m
+}
+
+// starts checks the topics after Core has started, and that another start changes nothing.
+func (d *desk) starts(want map[team.Subject]time.Time) {
+	d.t.Helper()
+	for range 2 {
+		check(d.t, d.DecideTopics(d.t.Context()))
+		for who, since := range want {
+			if got := d.topic(who.Member); !got.Equal(since) {
+				d.t.Errorf("%s: topic since %v, want %v", who.Name, got, since)
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if d.t.Failed() {
+		d.t.FailNow()
+	}
+}
+
 func TestDecideTopics(t *testing.T) {
 	d := newDesk(t)
 	owner, manager := d.people()
-	members := map[string]team.Subject{}
-	for _, name := range []string{"written to", "unread", "read", "only the Manager", "archived", "dropped"} {
-		check(t, d.write(func(tx *store.Tx) (err error) {
-			choice, _, _, err := team.Assignment(tx, d.member.Agent)
-			if err != nil {
-				return err
-			}
-			members[name], err = d.Team.CreateMember(tx, manager, team.NewMember{Name: name, Machine: id.New[id.Machine](), Choice: choice})
+	archive := func(who team.Subject) { // In the previous release.
+		t.Helper()
+		check(t, d.write(func(tx *store.Tx) error {
+			_, err := tx.Exec(`UPDATE members SET archived=1 WHERE id=?`, who.Member)
 			return err
 		}))
 	}
-	to := func(name string) string { return string(members[name].Member) }
-	d.send(manager, to("written to"), "a")
-	first := d.send(owner, to("written to"), "b")
-	d.send(owner, to("written to"), "c")
-	unread := d.send(members["unread"], "human", "d")
-	read := d.send(members["read"], "human", "e")
-	d.send(manager, to("only the Manager"), "f")
-	d.send(owner, to("archived"), "g")
-	d.send(members["archived"], "human", "h")
-	d.send(owner, to("dropped"), "i")
+	written, unread, read, quiet, archived := d.newcomer("written to"), d.newcomer("unread"), d.newcomer("read"), d.newcomer("only the Manager"), d.newcomer("archived")
+	d.previous(manager, string(written.Member), "a")
+	first := d.previous(owner, string(written.Member), "b")
+	d.previous(owner, string(written.Member), "c")
+	news := d.previous(unread, "human", "d")
+	old := d.previous(read, "human", "e")
+	check(t, d.write(func(tx *store.Tx) error { return d.Messages.MarkRead(tx, old.Member, old.Number) }))
+	d.previous(manager, string(quiet.Member), "f")
+	d.previous(owner, string(archived.Member), "g")
+	d.previous(archived, "human", "h")
+	archive(archived)
+	d.previous(owner, string(manager.Member), "i")
+	d.starts(map[team.Subject]time.Time{written: first.At, unread: news.At, read: {}, quiet: {}, archived: {}, manager: {}})
+
+	// The owner takes one off without reading it, and the Manager reopens another.
 	check(t, d.write(func(tx *store.Tx) error {
-		if err := d.Messages.MarkRead(tx, read.Member, read.Number); err != nil {
-			return err
-		}
-		if err := d.Team.SetArchived(tx, members["archived"].Agent, true); err != nil {
-			return err
-		}
-		// As a release without topics leaves them.
-		if _, err := tx.Exec(`UPDATE members SET topic_since=NULL`); err != nil {
-			return err
-		}
-		return d.Team.DropTopic(tx, members["dropped"])
+		gone, err := team.Find(tx, archived.Agent)
+		return errors.Join(err, d.Team.DropTopic(tx, unread), d.Reopen(tx, gone))
 	}))
-	for range 2 { // And the next start.
-		check(t, d.DecideTopics(t.Context()))
-		for name, want := range map[string]time.Time{"written to": first.At, "unread": unread.At, "read": {}, "only the Manager": {}, "archived": {}, "dropped": {}} {
-			if got := d.topic(members[name].Member); !got.Equal(want) {
-				t.Errorf("%s: topic since %v, want %v", name, got, want)
-			}
-		}
-	}
-	if !d.topic(manager.Member).IsZero() {
-		t.Error("the Manager is a topic")
-	}
+	time.Sleep(2 * time.Millisecond)
+	d.starts(map[team.Subject]time.Time{written: first.At, unread: {}, read: {}, quiet: {}, archived: {}})
+
+	// The upgrade fails now, so the previous release goes on for a while.
+	archive(written)
+	d.previous(owner, string(read.Member), "j")
+	d.previous(owner, string(read.Member), "k")
+	hired := d.newcomer("hired meanwhile")
+	hello := d.previous(hired, "human", "l")
+	d.previous(manager, string(quiet.Member), "m")
+	d.starts(map[team.Subject]time.Time{written: {}, unread: {}, read: old.At, quiet: {}, archived: {}, hired: hello.At})
+	back := d.previous(unread, "human", "n")
+	d.starts(map[team.Subject]time.Time{unread: back.At})
 }

@@ -311,20 +311,28 @@ func (m Mail) deliver(tx *store.Tx, d messages.Draft, routed *team.Recipient, ch
 	return sent, err
 }
 
-// DecideTopics looks for topics among the members from a release that did not know
-// them. Call it before Core takes requests.
+// DecideTopics makes up for what a release without topics has left: before the first
+// upgrade, and after a failed one, when the previous release has worked for a while. Call
+// it before Core takes requests. Without such a release it changes nothing, because then
+// every message since a member was taken off has made it a topic already.
 func (m Mail) DecideTopics(ctx context.Context) error {
 	return m.DB.Write(ctx, func(tx *store.Tx) error {
-		all, err := team.Undecided(tx)
+		all, err := team.TopicStates(tx)
 		if err != nil {
 			return err
 		}
-		for _, who := range all {
-			since, err := messages.OwnerSince(tx, who.Member)
-			if err == nil && !since.IsZero() && !who.Archived {
-				err = m.Team.AddTopic(tx, who, since)
-			} else if err == nil {
-				err = m.Team.DropTopic(tx, who)
+		for _, st := range all {
+			if st.Archived && st.Topic {
+				if err := m.Team.DropTopic(tx, st.Subject); err != nil {
+					return err
+				}
+			}
+			if st.Archived || st.Topic {
+				continue
+			}
+			since, err := messages.OwnerSince(tx, st.Member, st.Dropped)
+			if err == nil && !since.IsZero() {
+				err = m.Team.AddTopic(tx, st.Subject, since)
 			}
 			if err != nil {
 				return err

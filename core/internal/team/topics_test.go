@@ -70,26 +70,21 @@ func TestTopics(t *testing.T) {
 	for _, who := range []Subject{f.manager, f.helper, f.person} {
 		want(t, add(who, first), problem.Denied)
 	}
-	// A release without topics leaves the column empty.
+	// A release without topics archives it, but leaves the rest.
+	check(t, add(f.member, first))
 	check(t, f.write(t, func(tx *store.Tx) error {
-		if all, err := Undecided(tx); err != nil || len(all) != 0 {
-			t.Error("undecided", all, err)
-		}
-		if _, err := tx.Exec(`UPDATE members SET topic_since=NULL WHERE id IN (?, ?)`, f.manager.Member, f.member.Member); err != nil {
-			return err
-		}
-		all, err := Undecided(tx)
-		if len(all) != 1 || all[0] != f.member {
-			t.Error("undecided", all)
-		}
+		_, err := tx.Exec(`UPDATE members SET archived=1 WHERE id=?`, f.member.Member)
 		return err
 	}))
-	is(time.Time{})
-	drop(f.member)
 	check(t, f.db.Read(t.Context(), func(tx *store.Tx) error {
-		all, err := Undecided(tx)
-		if len(all) != 0 {
-			t.Error("undecided", all)
+		all, err := TopicStates(tx)
+		if len(all) != 3 {
+			t.Error("the Managers are not members", all)
+		}
+		for _, st := range all {
+			if is := st.Member == f.member.Member; st.Topic != is || st.Archived != is || st.Role != Member || st.Dropped.After(first) != is {
+				t.Error(st)
+			}
 		}
 		return err
 	}))
