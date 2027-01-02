@@ -10,7 +10,7 @@ const toggle = "Control+Shift+Backslash";
 async function workspace(viewport = desktop) {
   const fake = await start();
   fake.projects = [fakeProject("pr-one", "Acorn"), fakeProject("pr-two", "Willow", 2)];
-  fakeChat(fake).add("pr-two", "Librarian");
+  fakeChat(fake);
   for (const { id, manager } of fake.projects) fake.routes.set(`GET /v1/projects/${id}/members/${manager}/ports`, () => []);
   const p = await paired(fake, { viewport });
   await button(p, "Open right pane").waitFor();
@@ -103,23 +103,24 @@ test("overlays narrow workspaces and releases chat on Escape, shade and toggle",
   await button(p, "Open right pane").click();
   await button(p, "Terminal").waitFor();
   assert.ok(await inert());
+  assert.equal(await p.locator("#right").evaluate(el => el.clientWidth), phone.width);
+  assert.equal(await p.getByText("Ctrl Shift B").isVisible(), false);
   await shot(p, "pane-phone");
   await p.keyboard.press("Escape");
-  await button(p, "Open right pane").click();
-  await p.locator(".pane-shade").click({ position: { x: 4, y: 170 } });
   await button(p, "Open right pane").click();
   await button(p, "Close right pane").click();
   assert.ok(!(await inert()));
   // The frame, not the full viewport, determines overlay mode.
   await p.setViewportSize({ width: 940, height: 800 });
   await button(p, "Open right pane").click();
-  await p.locator(".pane-shade").waitFor();
+  await p.locator(".pane-shade").click({ position: { x: 4, y: 170 } });
+  await button(p, "Open right pane").click();
   await p.setViewportSize(desktop);
   await p.getByRole("separator", { name: "Resize right pane" }).waitFor();
   assert.ok(!(await inert()));
 });
 
-test("only the Manager has a pane; no tab carries over to another screen or project", async () => {
+test("separate panes for different projects; settings only hides them", async () => {
   const p = await workspace();
   const begin = async () => {
     await button(p, "Open right pane").click();
@@ -136,9 +137,5 @@ test("only the Manager has a pane; no tab carries over to another screen or proj
   await p.waitForURL("**/settings");
   await p.locator("#right").waitFor({ state: "detached" });
   await p.goBack();
-  await begin();
-  await button(p, "Librarian").click();
-  await p.locator("#right").waitFor({ state: "detached" });
-  await p.goBack();
-  await begin();
+  await p.getByRole("tab", { name: "Browser" }).waitFor();
 });

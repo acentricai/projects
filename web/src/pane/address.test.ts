@@ -4,7 +4,7 @@ import { address, visitAddress } from "./address.ts";
 
 const app = "https://projects.example";
 
-test("addresses identify a Manager port or a dotted HTTPS host", () => {
+test("addresses identify a Machine port or a dotted HTTPS host", () => {
   for (const local of ["8080", "localhost:8080", "HTTP://LOCALHOST:8080", "127.0.0.1:8080", "0.0.0.0:8080", "[::1]:8080"]) {
     assert.equal(address(` ${local}/test%2Fpage?a=1#name `, app), "http://localhost:8080/test%2Fpage?a=1#name");
   }
