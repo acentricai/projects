@@ -222,3 +222,50 @@ func TestAddress(t *testing.T) {
 		t.Fatal("wrong host address")
 	}
 }
+
+type failedStop struct {
+	session
+	err error
+}
+
+func (s failedStop) Stop(context.Context, wire.Ref) error { return s.err }
+
+func TestRestartBeforeStop(t *testing.T) {
+	ctx := t.Context()
+	c := new(standIn)
+	var failure error
+	p := &Place{dial: func(context.Context) (session, error) {
+		if failure != nil {
+			return failedStop{c, failure}, nil
+		}
+		return c, nil
+	}}
+	r := places.Ref{Key: "key"}
+	_, err := p.Create(ctx, r, places.Options{Folder: "work"})
+	must(t, err)
+	for _, refusal := range []error{link.ErrDenied, link.ErrNotFound, link.ErrConflict} {
+		failure = refusal
+		if step, err := p.Restart(ctx, r, ""); step != "" || !errors.Is(err, problem.Conflict) {
+			t.Fatalf("stop refused: %q, %v", step, err)
+		}
+	}
+	failure = link.ErrOffline
+	step, err := p.Restart(ctx, r, "")
+	if step == "" || !errors.Is(err, problem.Offline) {
+		t.Fatalf("away: %q, %v", step, err)
+	}
+	failure = link.ErrUnavailable
+	step, err = p.Restart(ctx, r, step)
+	if step == "" || !errors.Is(err, problem.Unavailable) {
+		t.Fatalf("unavailable: %q, %v", step, err)
+	}
+	failure = nil
+	step, err = p.Restart(ctx, r, step)
+	must(t, err)
+	if state, err := p.State(ctx, r); state != places.Asleep || err != nil {
+		t.Fatalf("retry skipped stop: %q, %v", state, err)
+	}
+	if step, err = p.Restart(ctx, r, step); step != "" || err != nil {
+		t.Fatalf("resume: %q, %v", step, err)
+	}
+}

@@ -217,9 +217,14 @@ func (p *Place) Restart(ctx context.Context, r places.Ref, step string) (string,
 		return "", err
 	}
 	switch step {
-	case "":
+	case "", "begin":
 		if err := p.call(ctx, func(s wire.Service) error { return s.Stop(ctx, wire.Ref(r.Key)) }); err != nil {
-			return "", err
+			// Conflict ends a restart before any stop. A lost answer or an
+			// unreachable computer needs a saved step to retry the stop.
+			if errors.Is(err, problem.Denied) || errors.Is(err, problem.NotFound) || errors.Is(err, problem.Conflict) {
+				return "", problem.Conflict
+			}
+			return "begin", err
 		}
 		return "stopped", nil
 	case "stopped":
