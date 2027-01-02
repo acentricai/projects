@@ -33,12 +33,3 @@ func SandboxSize(tx *store.Tx, p id.Project) (string, error) {
 	}
 	return size, err
 }
-
-// Creator says who has added a member: Human or Manager.
-func Creator(tx *store.Tx, m id.Member) (by Role, err error) {
-	err = tx.QueryRow(`SELECT creator FROM members WHERE id=?`, m).Scan(&by)
-	if errors.Is(err, sql.ErrNoRows) {
-		err = problem.NotFound.Errorf("there is no such member")
-	}
-	return by, err
-}

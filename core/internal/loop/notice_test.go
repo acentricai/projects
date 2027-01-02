@@ -95,8 +95,9 @@ func TestManagerHearsOfStops(t *testing.T) {
 	hears("a subagent, a paused or an archived member", 0)
 }
 
-// Nothing piles up for a Manager that cannot work.
-func TestStoppedManagerHearsNothing(t *testing.T) {
+// What nobody else continues waits for a Manager that cannot work. Limits end without it,
+// so they do not pile up.
+func TestStoppedManager(t *testing.T) {
 	for name, stop := range map[string]func(*world){
 		"paused":  func(w *world) { w.pause(w.manager) },
 		"stopped": func(w *world) { w.halt(w.manager, AuthenticationRequired) },
@@ -106,20 +107,41 @@ func TestStoppedManagerHearsNothing(t *testing.T) {
 			w := newWorld(t, nil)
 			w.resume(w.manager)
 			stop(w)
+			before := w.status(w.manager)
+			var stuck []team.Subject
 			for range 3 {
 				a, b := w.member(), w.member()
+				stuck = append(stuck, a)
 				w.use(b, w.second, true)
+				w.halt(a, AuthenticationRequired)
 				w.halt(a, AuthenticationRequired)
 				w.hit(b, provider.UsageLimit, soon(time.Hour))
 			}
-			if all := w.notices(); len(all) != 0 {
+			w.write(func(tx *store.Tx) error {
+				return w.loop.TellManager(tx, stuck[0], "has a Machine that failed during setup.")
+			})
+			all := w.notices()
+			if len(all) != 4 || !strings.Contains(all[3], "has a Machine") {
 				t.Fatalf("%q", all)
 			}
+			for i, a := range stuck {
+				if !strings.Contains(all[i], string(a.Member)) || !strings.Contains(all[i], string(AuthenticationRequired)) {
+					t.Fatalf("not about %s: %q", a.Member, all[i])
+				}
+			}
+			now := w.status(w.manager)
+			if now.Inputs != 4 || now.Paused != before.Paused || now.Problem != before.Problem || now.Waiting != before.Waiting {
+				t.Fatalf("a notice has continued the Manager: %+v, before %+v", now, before)
+			}
+			// All of them arrive with its next turn.
 			w.resume(w.manager)
-			w.halt(w.member(), AuthenticationRequired)
-			if all := w.notices(); len(all) != 1 {
-				t.Fatalf("%q", all)
+			w.start()
+			x := receive(t, w.turns)
+			if n := strings.Count(x.Request.Input, "See tools member get"); n != 4 {
+				t.Fatal(n, x.Request.Input)
 			}
+			x.Finish("done")
+			w.settled(w.manager)
 		})
 	}
 }
