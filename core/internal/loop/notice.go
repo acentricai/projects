@@ -17,8 +17,10 @@ import (
 // A Manager that is stopped itself hears nothing, or notices would pile up that are
 // old when it reads them. It also hears nothing of its own limit, which ends for both.
 func (s *Service) tellManager(tx *store.Tx, who team.Subject, text string, w *wait) error {
-	if who.Role != team.Member || who.Archived {
-		return nil
+	// Who may be from before the turn, and the member was archived meanwhile.
+	who, err := team.Find(tx, who.Agent)
+	if err != nil || who.Role != team.Member || who.Archived {
+		return err
 	}
 	if paused, err := isPaused(tx, who.Agent); err != nil || paused {
 		return err // Somebody has stopped it already.
@@ -41,10 +43,11 @@ func (s *Service) tellManager(tx *store.Tx, who team.Subject, text string, w *wa
 		}
 		if used.Account == w.account {
 			// With another model it may still work. If it does not, this is the only notice
-			// that waits for it.
+			// that waits for it, also after its turn is rolled back.
 			waiting := used.Model == w.model
 			if !waiting {
-				err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inputs WHERE agent=? AND run IS NULL AND key LIKE ? || '%')`, manager.Agent, key).Scan(&waiting)
+				err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inputs WHERE agent=?1 AND key BETWEEN ?2 AND ?2 || '~'
+ AND (run IS NULL OR run IN (SELECT run FROM turns WHERE agent=?1 AND state IN ('active', 'uncertain'))))`, manager.Agent, key).Scan(&waiting)
 			}
 			if err != nil || waiting {
 				return err

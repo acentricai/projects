@@ -89,8 +89,8 @@ func TestManagerHearsOfStops(t *testing.T) {
 	w.pause(c)
 	w.halt(c, ReconciliationRequired)
 	d := w.member()
+	// The turn that fails now has read d before that.
 	w.write(func(tx *store.Tx) error { return w.team.SetArchived(tx, d.Agent, true) })
-	d.Archived = true
 	w.halt(d, ReconciliationRequired)
 	hears("a subagent, a paused or an archived member", 0)
 }
@@ -149,13 +149,24 @@ func TestManagerSharesLimit(t *testing.T) {
 	if all := w.notices(); len(all) != 1 {
 		t.Fatalf("with another model it may still work: %q", all)
 	}
-	// It has read that one, so it can work.
-	w.write(func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM inputs WHERE agent=?`, w.manager.Agent)
-		return err
-	})
+	// Its turn with that notice is refused too, so the notice waits again.
+	x, _, err := w.begin(w.manager, "refused")
+	check(t, err)
+	w.hit(other(), provider.UsageLimit, soon(time.Hour))
+	w.write(func(tx *store.Tx) error { return w.loop.uncertain(tx, x) })
+	w.hit(other(), provider.UsageLimit, soon(time.Hour))
+	w.rollback(x)
 	w.hit(other(), provider.UsageLimit, soon(time.Hour))
 	if all := w.notices(); len(all) != 1 {
-		t.Fatalf("%q", all)
+		t.Fatalf("they pile up behind its own turn: %q", all)
+	}
+	// The next one works.
+	x, _, err = w.begin(w.manager, "fine")
+	check(t, err)
+	check(t, w.record(x, 1, provider.AssistantMessage{Text: "done"}, batch{}))
+	check(t, w.commit(x, provider.RunCheckpoint{FinalSequence: 1}))
+	w.hit(other(), provider.UsageLimit, soon(time.Hour))
+	if all := w.notices(); len(all) != 2 {
+		t.Fatalf("it has read the first one: %q", all)
 	}
 }
