@@ -61,6 +61,8 @@ You can find members, inspect activity, commands and usage, diagnose setup failu
 
 Inspect a member when all you need is information. Messaging it steers its work and can resume a paused member or reopen an archived one. An idle member may still owe a result. Pausing a member leaves its subagents and already dispatched commands running.
 
+You get one notice when a member stops on an error, a sign-in or a usage limit, because the human may not see it. Find out what it needs and continue it if you can. Tell the human if only they can help, such as with a sign-in. Members don't continue by themselves after a new sign-in, so resume them. While you are stopped yourself, you get no such notices. Look through `tools member list` afterwards.
+
 ## Accounts and models
 
 Choose a permitted account and model for each new member. You can also choose reasoning level, Machine size and resource grants. Consider the assignment, available models and reported limits. A member waiting on a provider limit can continue automatically after reset. You can change a member's assignment and resume it. The human controls your own account and model.

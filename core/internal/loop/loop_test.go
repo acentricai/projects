@@ -125,6 +125,7 @@ func newWorld(t *testing.T, play func(*scripted.Turn)) *world {
 			Manager: team.NewMember{Machine: id.New[id.Machine](), Choice: w.choice()}})
 		return err
 	})
+	w.pause(w.manager) // Or it would hear of each member that stops, and have a turn.
 	return w
 }
 
