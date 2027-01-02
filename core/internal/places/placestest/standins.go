@@ -15,12 +15,13 @@ import (
 
 // Computer stands in for somebody's computer. Use NewComputer.
 type Computer struct {
-	mu       sync.Mutex
-	info     places.Info
-	machines map[string]*machine // By key.
-	lose     bool
-	away     bool
-	refused  bool
+	mu                     sync.Mutex
+	info                   places.Info
+	machines               map[string]*machine // By key.
+	lose                   bool
+	away                   bool
+	refused                bool
+	rejectStop, loseResume bool
 }
 
 type machine struct {
@@ -51,13 +52,13 @@ func NewSandboxes() *Sandboxes {
 
 // Setup is for the tests that every place passes.
 func (c *Computer) Setup() Setup {
-	s := Setup{Service: c, Count: c.Count, Running: c.Running, Lose: c.Lose, Sleep: c.Sleep, Cut: c.Cut}
+	s := Setup{Service: c, Count: c.Count, Running: c.Running, Lose: c.Lose, Sleep: c.Sleep, Cut: c.Cut, RejectStop: c.RejectStop, LoseResume: c.LoseResume}
 	s.Options = func(key string) places.Options { return places.Options{Folder: "project/" + key} }
 	return s
 }
 
 func (s *Sandboxes) Setup() Setup {
-	return Setup{Service: s, Count: s.Count, Running: s.Running, Lose: s.Lose, Sleep: s.Sleep, Refuse: s.Refuse}
+	return Setup{Service: s, Count: s.Count, Running: s.Running, Lose: s.Lose, Sleep: s.Sleep, Refuse: s.Refuse, RejectStop: s.RejectStop, LoseResume: s.LoseResume}
 }
 
 func (c *Computer) Count() int {
@@ -238,18 +239,32 @@ func (c *Computer) Delete(ctx context.Context, r places.Ref) error {
 	return err
 }
 
+func (c *Computer) RejectStop() { c.set(func() { c.rejectStop = true }) }
+func (c *Computer) LoseResume() { c.set(func() { c.loseResume = true }) }
+
 func (c *Computer) Restart(ctx context.Context, r places.Ref, step string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	m, err := c.find(ctx, r)
 	if err != nil {
+		if step == "" {
+			step = "begin"
+		}
 		return step, err
 	}
-	if step == "" {
+	if step == "" || step == "begin" {
+		if c.rejectStop {
+			c.rejectStop = false
+			return "", problem.Conflict
+		}
 		m.state = places.Asleep
 		return "stopped", nil
 	}
 	m.state = places.Awake
+	if c.loseResume {
+		c.loseResume = false
+		return "", problem.Unavailable
+	}
 	return "", nil
 }
 

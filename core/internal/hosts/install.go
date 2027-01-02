@@ -101,37 +101,36 @@ sh ./install-host.sh ./host %s %s %s %s %s %s %s`,
 		quote(r.digest), quote(r.version+" "+r.platform), quote(s.Root), quote(s.Name), quote(s.Scope), quote(key), quote(s.Mode), quote(s.Address), quote(token))
 }
 
-// InstallBound verifies the artifact before transferring it, and the authenticated
-// running service before retiring the backup. It checkpoints the returned Host identity before Core accepts its
-// registration. A rejected binding aborts the installation and rolls it back.
-func (d *Deployer) InstallBound(ctx context.Context, run Run, s Spec, bind func(Registration) error) (status Status, err error) {
+// Deploy verifies and runs the installer, keeping the previous service
+// until accept has checked the new one. It does not enroll the Host.
+func (d *Deployer) Deploy(ctx context.Context, run Run, s Spec, accept func(context.Context, Registration) error) (err error) {
 	if err = s.Validate(); err != nil {
-		return status, err
+		return err
 	}
-	if run == nil || d.Core == nil || d.Dir == "" {
-		return status, problem.Invalid.Errorf("incomplete Host installer")
+	if accept == nil || run == nil || d.Core == nil || d.Dir == "" {
+		return problem.Invalid.Errorf("incomplete Host installer")
 	}
 	slot := [2]string{s.Target, s.Root}
 	if _, ok := d.busy.LoadOrStore(slot, true); ok {
-		return status, problem.Conflict.Errorf("Host installation in progress")
+		return problem.Conflict.Errorf("Host installation in progress")
 	}
 	defer d.busy.Delete(slot)
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	uname, err := run(ctx, "uname -sm", nil)
 	if err != nil {
-		return status, &Failure{"could not detect Host platform", err}
+		return &Failure{"could not detect Host platform", err}
 	}
 	platform, err := Platform(string(uname))
 	if err != nil {
-		return status, problem.Invalid.Errorf("unsupported Host platform")
+		return problem.Invalid.Errorf("unsupported Host platform")
 	}
 	if strings.HasPrefix(platform, "darwin-") && s.Scope != "user" {
-		return status, problem.Invalid.Errorf("macOS requires a user installation")
+		return problem.Invalid.Errorf("macOS requires a user installation")
 	}
 	pkg, err := load(d.Dir, s.Version, platform)
 	if err != nil {
-		return status, &Failure{"could not select or verify Host release", err}
+		return &Failure{"could not select or verify Host release", err}
 	}
 	token := rand.Text()
 	finish := func(ctx context.Context, action string) error {
@@ -139,7 +138,7 @@ func (d *Deployer) InstallBound(ctx context.Context, run Run, s Spec, bind func(
 		return err
 	}
 	var reg Registration
-	var created, accepted bool
+	var accepted bool
 	defer func() {
 		if err == nil || accepted {
 			return
@@ -148,39 +147,25 @@ func (d *Deployer) InstallBound(ctx context.Context, run Run, s Spec, bind func(
 		// independent deadline and never remove a pre-existing grant.
 		recoverCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 		defer stop()
-		var revoke error
-		if created {
-			revoke = d.Core.Revoke(recoverCtx, reg.ID)
-		}
-		if recovery := errors.Join(revoke, finish(recoverCtx, "rollback")); recovery != nil {
+		if recovery := finish(recoverCtx, "rollback"); recovery != nil {
 			err = &Failure{"Host rollback could not be confirmed, retry installation", errors.Join(err, recovery)}
 		}
 	}()
 	key := base64.StdEncoding.EncodeToString(d.Core.PublicKey())
 	out, err := run(ctx, pkg.prepare(s, key, token), pkg.archive)
 	if err != nil {
-		return status, &Failure{"Host package installation failed", err}
+		return &Failure{"Host package installation failed", err}
 	}
 	if len(out) > 16<<10 || json.Unmarshal(out, &reg, json.RejectUnknownMembers(true)) != nil || reg.Mode != s.Mode || reg.Address != s.Address || reg.Endpoint != "" {
-		return status, &Failure{"invalid Host installer registration", nil}
+		return &Failure{"invalid Host installer registration", nil}
 	}
 	peer, err := identity.PeerFromKey(reg.PublicKey)
 	if err != nil || reg.ID != id.Host(peer.MachineID()) {
-		return status, &Failure{"invalid Host identity", nil}
+		return &Failure{"invalid Host identity", nil}
 	}
 	reg.Endpoint = s.Endpoint
-	if bind != nil {
-		if err = bind(reg); err != nil {
-			return status, &Failure{"could not bind installed Host", err}
-		}
-	}
-	created, err = d.Core.RegisterInstall(ctx, reg)
-	if err != nil {
-		return status, &Failure{"could not register installed Host", err}
-	}
-	status, err = d.Core.confirm(ctx, reg.ID, pkg.version, 35*time.Second)
-	if err != nil {
-		return status, err
+	if err = accept(ctx, reg); err != nil {
+		return err
 	}
 	// The commit response can be lost after the backup was retired.
 	// Never revoke a healthy Machine on an ambiguous commit. Finalization
@@ -190,10 +175,28 @@ func (d *Deployer) InstallBound(ctx context.Context, run Run, s Spec, bind func(
 		retry, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		defer stop()
 		if err = finish(retry, "commit"); err != nil {
-			return status, &Failure{"Host healthy but commit unconfirmed, retry installation", err}
+			return &Failure{"Host healthy but commit unconfirmed, retry installation", err}
 		}
 	}
-	return status, nil
+	return nil
+}
+
+// Accept registers the new pin and probes the running service. A failed
+// probe may undo this registration, never a pre-existing grant.
+func (s *Service) Accept(ctx context.Context, reg Registration, version string) (Status, error) {
+	created, err := s.RegisterInstall(ctx, reg)
+	if err != nil {
+		return Status{}, &Failure{"could not register installed Host", err}
+	}
+	status, err := s.confirm(ctx, reg.ID, version, 35*time.Second)
+	if err != nil && created {
+		recoverCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
+		defer stop()
+		if revoke := s.Revoke(recoverCtx, reg.ID); revoke != nil {
+			return status, &Failure{"Host rollback could not be confirmed, retry installation", errors.Join(err, revoke)}
+		}
+	}
+	return status, err
 }
 
 // confirm requires the requested release to be ready and answer a tools ping

@@ -40,7 +40,7 @@ func (h *installedHost) Exec(ctx context.Context, program string, args []string,
 	return h.Machine.Exec(ctx, program, args, opts)
 }
 
-func TestInstallBound(t *testing.T) {
+func TestDeploy(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		existing    bool
@@ -120,12 +120,15 @@ func TestInstallBound(t *testing.T) {
 				}
 			}
 			bound := false
-			status, err := d.InstallBound(ctx, run, spec, func(got Registration) error {
+			var status Status
+			err = d.Deploy(ctx, run, spec, func(ctx context.Context, got Registration) error {
 				if got.ID != reg.ID || !bytes.Equal(got.PublicKey, reg.PublicKey) || got.Endpoint != spec.Endpoint || (svc.binding(reg.ID) != nil) != tc.existing {
 					t.Fatal("incorrect binding or registered too soon")
 				}
 				bound = true
-				return nil
+				var err error
+				status, err = svc.Accept(ctx, got, "v1.2.3")
+				return err
 			})
 			if !bound || host.Starts() != 1 || (err != nil) != tc.wantError || strings.Join(actions, " ") != tc.wantActions {
 				t.Fatalf("binding %t, probes %d, actions %v, error %v", bound, host.Starts(), actions, err)
@@ -159,10 +162,10 @@ func TestInstallCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	rolledBack := false
-	_, err := d.InstallBound(ctx, func(ctx context.Context, script string, stdin []byte) ([]byte, error) {
+	err := d.Deploy(ctx, func(ctx context.Context, script string, stdin []byte) ([]byte, error) {
 		switch {
 		case script == "uname -sm":
-			_, err := d.InstallBound(ctx, func(context.Context, string, []byte) ([]byte, error) { t.Fatal("overlapping install"); return nil, nil }, spec, nil)
+			err := d.Deploy(ctx, func(context.Context, string, []byte) ([]byte, error) { t.Fatal("overlapping install"); return nil, nil }, spec, func(context.Context, Registration) error { return problem.Conflict })
 			if !errors.Is(err, problem.Conflict) {
 				t.Fatal(err)
 			}
@@ -175,7 +178,7 @@ func TestInstallCancellation(t *testing.T) {
 			rolledBack = true
 		}
 		return nil, nil
-	}, spec, nil)
+	}, spec, func(context.Context, Registration) error { return problem.Conflict })
 	if !errors.Is(err, context.Canceled) || !rolledBack {
 		t.Fatal(err, rolledBack)
 	}
@@ -194,7 +197,7 @@ func TestRejectedRegistration(t *testing.T) {
 			reg.ID = id.New[id.Host]()
 		}
 		var rolledBack, binding bool
-		_, err := d.InstallBound(t.Context(), func(_ context.Context, script string, stdin []byte) ([]byte, error) {
+		err := d.Deploy(t.Context(), func(_ context.Context, script string, stdin []byte) ([]byte, error) {
 			if script == "uname -sm" {
 				return []byte("Linux amd64"), nil
 			}
@@ -203,7 +206,7 @@ func TestRejectedRegistration(t *testing.T) {
 			}
 			rolledBack = strings.HasPrefix(script, "sh -s -- rollback ")
 			return nil, nil
-		}, spec, func(Registration) error { binding = true; return problem.Conflict })
+		}, spec, func(context.Context, Registration) error { binding = true; return problem.Conflict })
 		if err == nil || binding != (reason == "binding") || !rolledBack || len(d.Core.List()) != 0 {
 			t.Fatal(reason, err, binding, rolledBack)
 		}

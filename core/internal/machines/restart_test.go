@@ -8,39 +8,56 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
 
-type restartBoat struct {
-	provider
-	st             boat.PowerStatus
+// The previous release checkpoints these fields separately. Fail on any
+// change to the opaque step between a crash and its next submission.
+type restartPlace struct {
+	places.Service
 	stops, resumes int
 	fail           bool
 }
 
-func (b *restartBoat) Inspect(context.Context, string, string) (boat.PowerStatus, error) {
-	return b.st, nil
-}
-func (b *restartBoat) Stop(context.Context, string, string) (boat.StopOperation, error) {
-	b.st.Stop = boat.StopOperation{ID: "new", Status: "completed"}
-	b.st.State = "asleep"
-	b.stops++
-	if b.fail {
-		b.st.Stop.Status = "failed"
-		b.st.State = "awake"
+func (b *restartPlace) Restart(ctx context.Context, r places.Ref, step string) (string, error) {
+	const stop = `{"Step":"stop","Stop":"old","After":0,"Unconfirmed":false}`
+	const resume = `{"Step":"resume","Stop":"new","After":0,"Unconfirmed":false}`
+	switch step {
+	case "":
+		return stop, nil
+	case stop:
+		if b.stops == 0 {
+			fault.Point("machines/restart/before-stop")
+			if ctx.Err() != nil {
+				return step, ctx.Err()
+			}
+			b.stops++
+			fault.Point("machines/restart/after-stop")
+		}
+		if b.fail {
+			return "", problem.Conflict
+		}
+		return resume, nil
+	case resume:
+		if b.resumes != 0 {
+			return "", problem.Unavailable
+		}
+		fault.Point("machines/restart/before-resume")
+		if ctx.Err() != nil {
+			return step, ctx.Err()
+		}
+		b.resumes++
+		fault.Point("machines/restart/after-resume")
+		return "", nil
 	}
-	return boat.StopOperation{ID: "new", Status: "pending"}, nil
-}
-func (b *restartBoat) FreshResume(context.Context, string, string) (bool, error) {
-	b.st.State = "awake"
-	b.resumes++
-	return true, nil
+	return step, problem.Invalid
 }
 
 func TestRestartRecovery(t *testing.T) {
@@ -49,12 +66,12 @@ func TestRestartRecovery(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
 			dir := storetest.Dir(t)
-			b := &restartBoat{fail: point == "failed", st: boat.PowerStatus{State: "awake", Stop: boat.StopOperation{ID: "old", Status: "completed"}}}
+			b := &restartPlace{fail: point == "failed"}
 			open := func() *Service {
 				db, err := store.Open(ctx, dir, events.Schema, Schema)
 				check(t, err)
 				s := New(db, events.New(), registry{&linktest.Machine{}})
-				s.boat = b
+				s.place = b
 				check(t, s.Start(ctx, Handlers{}))
 				return s
 			}
@@ -99,33 +116,33 @@ func TestRestartRecovery(t *testing.T) {
 			check(t, s.db.Write(ctx, func(tx *store.Tx) error { return s.Restart(tx, m, "same") }))
 			check(t, s.db.Read(ctx, func(tx *store.Tx) error {
 				view, err := s.Health(tx, m)
-				if view.State != "ready" || !view.Restartable || strings.Contains(view.Reason, "Nothing was forced") != b.fail {
+				if view.State != "ready" || !view.Restartable || strings.Contains(view.Reason, "Nothing was forced") != b.fail || strings.Contains(view.Reason, "fresh start") != (point == "after-resume") {
 					t.Error(view)
 				}
 				return err
 			}))
-			if b.stops != 1 || b.st.State != "awake" || b.fail && b.resumes != 0 || !b.fail && b.resumes != 1 {
+			if b.stops != 1 || b.fail && b.resumes != 0 || !b.fail && b.resumes != 1 {
 				t.Fatalf("unexpected calls: %+v", b)
 			}
 		})
 	}
 }
 
-type renewingBoat struct {
-	*restartBoat
+type renewingPlace struct {
+	*restartPlace
 	renewal *controlledPower
 }
 
-func (b renewingBoat) Maintain(ctx context.Context, env, token string, active bool, idle int) error {
-	return b.renewal.Maintain(ctx, env, token, active, idle)
+func (b renewingPlace) KeepAwake(ctx context.Context, r places.Ref, d time.Duration, active bool) error {
+	return b.renewal.KeepAwake(ctx, r, d, active)
 }
 
 func TestRestartDrainsWake(t *testing.T) {
 	db := storetest.Open(t, events.Schema, Schema)
 	s := New(db, events.New(), registry{&linktest.Machine{}})
 	p := &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)}
-	b := &restartBoat{st: boat.PowerStatus{State: "awake"}}
-	s.boat = renewingBoat{b, p}
+	b := &restartPlace{}
+	s.place = renewingPlace{b, p}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	check(t, s.Start(ctx, Handlers{}))

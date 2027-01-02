@@ -341,7 +341,7 @@ func (s *Service) cleanup(r record) {
 		}
 	}
 	if r.token != "" && r.started != 0 {
-		if s.boat.Delete(ctx, r.Environment, r.token, time.UnixMilli(r.started)) != nil {
+		if s.place.Delete(ctx, r.ref()) != nil {
 			return
 		}
 	}

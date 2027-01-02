@@ -3,15 +3,16 @@ package machines
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json/v2"
 	"errors"
 	"time"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
-	"github.com/acentricai/projects/internal/link"
 )
 
 // Restart records the owner's intent and fences old leases in the same
@@ -27,7 +28,7 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 	if err != nil {
 		return err
 	}
-	if r.token == "" {
+	if _, ok := s.place.(places.Restarter); !ok || r.token == "" {
 		return problem.Invalid.Errorf("Only Boat sandboxes can be restarted")
 	}
 	if r.updating || r.State != Attached || r.Environment == "" {
@@ -79,7 +80,7 @@ func (s *Service) restart(r record) {
 	}
 	for {
 		ctx, cancel := context.WithTimeout(s.life, 90*time.Second)
-		next, stop, issue := s.restartStep(ctx, r)
+		next, stop, issue, after := s.restartStep(ctx, r)
 		cancel()
 		if s.life.Err() != nil {
 			return
@@ -91,13 +92,8 @@ func (s *Service) restart(r record) {
 		if next == "" {
 			state = Attached
 		}
-		// An accepted resume is asynchronous. A stale archived view is not
-		// a reason to submit it again on the next poll (or Core restart).
-		if next == "verify" && r.restartStep != "verify" {
-			r.resumeAfter = time.Now().Add(2 * time.Minute).UnixMilli()
-		}
 		err := s.db.Write(s.life, func(tx *store.Tx) error {
-			result, err := tx.Exec(`UPDATE machines SET state=?,restart_step=?,stop_id=?,restart_issue=?,resume_after=? WHERE id=? AND generation=? AND state='restarting'`, state, next, stop, issue, r.resumeAfter, r.ID, r.generation)
+			result, err := tx.Exec(`UPDATE machines SET state=?,restart_step=?,stop_id=?,restart_issue=?,resume_after=? WHERE id=? AND generation=? AND state='restarting'`, state, next, stop, issue, after, r.ID, r.generation)
 			if err != nil {
 				return err
 			}
@@ -120,81 +116,45 @@ func (s *Service) restart(r record) {
 		if err != nil || state == Attached || next == r.restartStep {
 			return
 		}
-		r.restartStep, r.stopID, r.restartIssue = next, stop, issue
+		r.restartStep, r.stopID, r.restartIssue, r.resumeAfter = next, stop, issue, after
 	}
 }
 
-// Checkpoint the old operation ID before submitting. If Core loses the
-// reply, the new ID on the sandbox identifies the same operation, even if
-// it has already failed. Once ready to resume, never go back to stop.
-func (s *Service) restartStep(ctx context.Context, r record) (next, stop, issue string) {
-	retry := func(err error) (string, string, string) {
-		if (r.restartStep == "inspect" || r.restartStep == "stop") && (errors.Is(err, link.ErrNotFound) || errors.Is(err, link.ErrDenied) || errors.Is(err, link.ErrConflict)) {
-			return "", "", "stop_failed"
-		}
-		return r.restartStep, r.stopID, "restart_retry"
+// Keep the previous release's four columns readable in both directions until
+// the schema stores the place's step verbatim. The first call gets no step.
+func (s *Service) restartStep(ctx context.Context, r record) (next, stop, issue string, after int64) {
+	type checkpoint struct {
+		Step, Stop  string
+		After       int64
+		Unconfirmed bool
 	}
-	st, err := s.boat.Inspect(ctx, r.Environment, r.token)
-	if err != nil {
-		return retry(err)
-	}
-	op := st.Stop
-	switch r.restartStep {
+	step := r.restartStep
+	switch step {
 	case "inspect":
-		if op.ID != "" && (op.Status == "pending" || op.Status == "failing" || st.State == "asleep" && op.Status == "completed") {
-			return "wait", op.ID, ""
-		}
-		return "stop", op.ID, ""
-	case "stop":
-		if op.ID == r.stopID || op.ID == "" {
-			fault.Point("machines/restart/before-stop")
-			op, err = s.boat.Stop(ctx, r.Environment, r.token)
-			fault.Point("machines/restart/after-stop")
-			if err != nil {
-				return retry(err)
-			}
-		}
-		return "wait", op.ID, ""
-	case "wait":
-		if op.ID == "" {
-			return retry(link.ErrUnavailable)
-		}
-		if op.ID != r.stopID || op.Forced || op.Status == "failed" || op.Status == "superseded" {
-			return "", "", "stop_failed"
-		}
-		if op.Status == "completed" && st.State == "asleep" {
-			return "resume", op.ID, ""
-		}
-		return "wait", op.ID, ""
-	case "resume":
-		if st.State == "awake" {
-			return "", "", "resume_unconfirmed"
-		}
-		if st.State != "asleep" {
-			return "resume", r.stopID, ""
-		}
-		fault.Point("machines/restart/before-resume")
-		fresh, err := s.boat.FreshResume(ctx, r.Environment, r.token)
-		fault.Point("machines/restart/after-resume")
-		if err != nil {
-			return retry(err)
-		}
-		if !fresh {
-			return "verify", r.stopID, "resume_unconfirmed"
-		}
-		return "verify", r.stopID, ""
-	case "verify":
-		if r.restartIssue == "resume_unconfirmed" {
-			issue = r.restartIssue
-		}
-		if st.State == "awake" {
-			s.refreshRoute(ctx, r.ID, r.Environment, r.token)
-			return "", "", issue
-		}
-		if st.State == "asleep" && time.Now().UnixMilli() >= r.resumeAfter {
-			return "resume", r.stopID, ""
-		}
-		return "verify", r.stopID, issue
+		step = ""
+	case "stop", "wait", "resume", "verify":
+		data, _ := json.Marshal(checkpoint{r.restartStep, r.stopID, r.resumeAfter, r.restartIssue == "resume_unconfirmed"})
+		step = string(data)
 	}
-	return retry(link.ErrUnavailable)
+	out, err := s.place.(places.Restarter).Restart(ctx, r.ref(), step)
+	if out == "" {
+		if errors.Is(err, problem.Conflict) {
+			return "", "", "stop_failed", 0
+		}
+		s.refreshRoute(ctx, r.ID, r.Environment, r.token)
+		if err != nil {
+			issue = "resume_unconfirmed"
+		}
+		return "", "", issue, 0
+	}
+	var c checkpoint
+	if json.Unmarshal([]byte(out), &c) != nil || c.Step == "" {
+		c = checkpoint{Step: out}
+	}
+	if c.Unconfirmed {
+		issue = "resume_unconfirmed"
+	} else if err != nil {
+		issue = "restart_retry"
+	}
+	return c.Step, c.Stop, issue, c.After
 }

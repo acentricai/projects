@@ -18,7 +18,7 @@ func TestRemoveProjectSandbox(t *testing.T) {
 	s := New(db, events.New(), nil)
 	// Startup restores the sandbox's power lease. Neither a missing Host
 	// installer nor an unconfirmed remote delete should hold up the project.
-	s.boat = &sandbox{t: t}
+	s.place = newSandbox(t)
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,project,hostname,command_holds) VALUES
 		 ('sandbox','a','token','box','project','one',1), ('computer','b',NULL,NULL,'project','two',0)`)
@@ -79,7 +79,7 @@ func TestRemoveProjectWithLeasedTemplate(t *testing.T) {
 		check(t, err)
 		s := templateService(db, b)
 		s.life = ctx
-		s.handlers.Installer = &sandbox{t: t}
+		s.handlers.Installer = newSandbox(t)
 		s.handlers.Template = activeTemplate
 		return s
 	}
@@ -97,7 +97,7 @@ func TestRemoveProjectWithLeasedTemplate(t *testing.T) {
 		return s.Provision(tx, m)
 	}))
 	from := make(chan string, 1)
-	s.boat = watchAllocation{b, from}
+	s.place = watchAllocation{b, from}
 	s.resume(m) // fails after persisting the allocation attempt
 	r, err := s.read(ctx, m)
 	check(t, err)

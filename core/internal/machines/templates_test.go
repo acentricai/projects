@@ -11,7 +11,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -19,7 +20,7 @@ import (
 )
 
 type templateProvider struct {
-	provider
+	places.Service
 	notices              []string
 	failNotice           bool
 	runs, deleted, saves int
@@ -27,11 +28,11 @@ type templateProvider struct {
 	failCleanup          bool
 }
 
-func (b *templateProvider) Allocate(_ context.Context, key string, o boat.Options, _ time.Time) (string, error) {
+func (b *templateProvider) Create(_ context.Context, r places.Ref, o places.Options) (string, error) {
 	if o.Size != "small" {
-		return "", link.ErrInvalid
+		return "", problem.Invalid
 	}
-	return "bx_" + key, nil
+	return "bx_" + r.Key, nil
 }
 func (b *templateProvider) RunBuild(_ context.Context, _, _, script string, env map[string]string, output func(string) error) error {
 	b.runs++
@@ -67,12 +68,12 @@ func (b *templateProvider) DeleteSnapshot(_ context.Context, name string) error 
 	b.snap = boat.SavedSnapshot{}
 	return nil
 }
-func (b *templateProvider) Delete(ctx context.Context, _ string, _ string, _ time.Time) error {
+func (b *templateProvider) Delete(ctx context.Context, _ places.Ref) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
 	if b.failCleanup {
-		return link.ErrUnavailable
+		return problem.Unavailable
 	}
 	b.deleted++
 	return nil
@@ -82,7 +83,7 @@ const sampleProject id.Project = "pr-aaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func templateService(db *store.DB, b *templateProvider) *Service {
 	s := New(db, events.New(), nil)
-	s.boat = b
+	s.place = b
 	s.keys.env = "test"
 	s.handlers.Templates = TemplateHandlers{
 		Project:     func(*store.Tx, id.Project) (string, error) { return "small", nil },
@@ -146,7 +147,7 @@ func TestTemplateLifecycle(t *testing.T) {
 	change("update", "another script", problem.Conflict)
 	run := func() error { return s.runTemplate(ctx, sampleProject) }
 	b.failCleanup = true
-	if err := run(); !errors.Is(err, link.ErrUnavailable) {
+	if err := run(); !errors.Is(err, problem.Unavailable) {
 		t.Fatal(err)
 	}
 	b.failCleanup = false
@@ -278,9 +279,9 @@ type watchAllocation struct {
 	from chan string
 }
 
-func (b watchAllocation) Allocate(_ context.Context, _ string, o boat.Options, _ time.Time) (string, error) {
-	b.from <- o.From
-	return "", link.ErrUnavailable
+func (b watchAllocation) Create(_ context.Context, _ places.Ref, o places.Options) (string, error) {
+	b.from <- o.Template
+	return "", problem.Unavailable
 }
 
 func TestAllocationWaitsForClear(t *testing.T) {
@@ -305,8 +306,8 @@ func TestAllocationWaitsForClear(t *testing.T) {
 	}))
 	editDraft(t, s, readDraft(t, s).Revision, "clear", "", "clear", nil)
 	waiting, from := make(chan struct{}, 1), make(chan string, 1)
-	s.boat = watchAllocation{b, from}
-	s.handlers.Installer = &sandbox{t: t}
+	s.place = watchAllocation{b, from}
+	s.handlers.Installer = newSandbox(t)
 	s.handlers.Template = func(tx *store.Tx, m id.Machine, p id.Project) (string, error) {
 		name, err := activeTemplate(tx, m, p)
 		if errors.Is(err, errClearing) {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -13,7 +14,7 @@ import (
 )
 
 type accountProvider struct {
-	provider
+	places.Service
 	live   string
 	verify func(string) (string, error)
 }
@@ -26,14 +27,14 @@ func TestBoatSettings(t *testing.T) {
 	db := storetest.Open(t, events.Schema, Schema)
 	p := &accountProvider{verify: func(key string) (string, error) { return key, nil }}
 	s := New(db, events.New(), nil)
-	s.boat = p
+	s.place = p
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	must(s.LoadBoat(ctx, ""))
+	must(s.loadAccount(ctx, ""))
 	a, err := s.CheckBoat(ctx)
 	must(err)
 	if a.State != "disconnected" || a.Managed || a.Revision == "" {
@@ -73,12 +74,12 @@ func TestBoatSettings(t *testing.T) {
 		t.Fatal("failed rotation")
 	}
 	again := New(db, events.New(), nil)
-	again.boat = p
-	if err := again.LoadBoat(ctx, "mismatch"); err == nil {
+	again.place = p
+	if err := again.loadAccount(ctx, "mismatch"); err == nil {
 		t.Fatal("conflicting environment accepted")
 	}
 	p.live = ""
-	must(again.LoadBoat(ctx, ""))
+	must(again.loadAccount(ctx, ""))
 	if p.live != "next" {
 		t.Fatal("key not restored")
 	}
@@ -92,8 +93,8 @@ func TestServerManagedBoat(t *testing.T) {
 	db := storetest.Open(t, events.Schema, Schema)
 	p := &accountProvider{verify: func(string) (string, error) { return "same", nil }}
 	s := New(db, events.New(), nil)
-	s.boat = p
-	if err := s.LoadBoat(ctx, "managed"); err != nil {
+	s.place = p
+	if err := s.loadAccount(ctx, "managed"); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.CheckBoat(ctx)
@@ -119,8 +120,8 @@ func TestConcurrentBoatConnection(t *testing.T) {
 	release := make(chan struct{})
 	p := &accountProvider{verify: func(string) (string, error) { entered <- struct{}{}; <-release; return "user", nil }}
 	s := New(db, events.New(), nil)
-	s.boat = p
-	if err := s.LoadBoat(ctx, ""); err != nil {
+	s.place = p
+	if err := s.loadAccount(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
 	a, err := s.CheckBoat(ctx)
