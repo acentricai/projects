@@ -702,6 +702,7 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   const member = chat.add("pr-one", "Night shift");
   const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
   await heading(p, "Night shift");
+  const room = p.getByRole("region", { name: "Member", exact: true });
   const reason = "The Machine has not answered for 5 minutes.";
   for (const [state, reason] of [
     ["starting", undefined],
@@ -717,10 +718,10 @@ test("says that a Machine hangs, and restarts it only after a question", async (
     assert.equal(await p.locator(".chat-problem").count(), 0, state);
   }
   chat.set(member, { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: true, retryable: false } });
-  await p.getByText("The setup script ended with an error.").waitFor();
+  await room.getByText("The setup script ended with an error.").waitFor();
   assert.equal(await button(p, "Restart").count(), 0); // A restart would not repeat the setup.
   chat.set(member, { machine: { state: "not_answering", reason, restartable: false, retryable: false } });
-  await p.getByText(reason).waitFor(); // An own Machine: nobody can restart it from here.
+  await room.getByText(reason).waitFor(); // An own Machine: nobody can restart it from here.
   assert.equal(await button(p, "Restart").count(), 0);
   chat.set(member, { machine: { state: "not_answering", reason, restartable: true, retryable: false } });
   await button(p, "Restart").click();
@@ -737,12 +738,12 @@ test("says that a Machine hangs, and restarts it only after a question", async (
   await button(p, "Restart Machine").click();
   await p.getByText("Can’t reach your core. Try again.").first().waitFor();
   await button(p, "Restart Machine").click();
-  await p.getByText("Restarting the Machine…").waitFor();
+  await room.getByText("Restarting the Machine…").waitFor();
   assert.equal(await p.getByRole("dialog").count(), 0);
   assert.equal(chat.restarts.length, 1);
   fake.silent = false;
   chat.set(member, { machine: { state: "ready", restartable: true, retryable: false } });
-  await p.getByText("Restarting the Machine…").waitFor({ state: "detached" });
+  await room.getByText("Restarting the Machine…").waitFor({ state: "detached" });
   await button(p, "Manager").click();
   await p.getByText("Start your work in Default").waitFor();
 });
