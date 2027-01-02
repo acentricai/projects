@@ -2,6 +2,7 @@ package release_test
 
 import (
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -59,33 +60,68 @@ func TestReadRefuses(t *testing.T) {
 	}
 }
 
+// edit returns a copy of a list with a change for one system.
+func edit(l release.List, system string, change func(*release.Build)) release.List {
+	l.Systems = maps.Clone(l.Systems)
+	b := l.Systems[system]
+	b.Programs = maps.Clone(b.Programs)
+	change(&b)
+	l.Systems[system] = b
+	return l
+}
+
 func TestWriteRefuses(t *testing.T) {
 	valid := releasetest.NewSite(t).Publish(t, "stable", "v1.2.3", 2, programs)
-	for name, change := range map[string]func(*release.List){
-		"channel": func(l *release.List) { l.Channel = "" },
-		"version": func(l *release.List) { l.Version = "1.2" },
-		"commit":  func(l *release.List) { l.Commit = "main" },
-		"data":    func(l *release.List) { l.Data = 0 },
-		"system":  func(l *release.List) { delete(l.Systems, "darwin-arm64") },
-		"http": func(l *release.List) {
-			b := l.Systems["linux-amd64"]
-			b.Archive.URL = "http://example.test/file"
-			l.Systems["linux-amd64"] = b
-		},
-		"program": func(l *release.List) {
-			b := l.Systems["linux-amd64"]
-			b.Programs = map[string]runtimes.Program{"claude": {Entry: "claude"}}
-			l.Systems["linux-amd64"] = b
-		},
+	type change = func(*release.List)
+	build := func(f func(*release.Build)) change {
+		return func(l *release.List) { *l = edit(*l, "linux-amd64", f) }
+	}
+	pin := func(f func(*runtimes.Program, *runtimes.Archive)) change {
+		return build(func(b *release.Build) {
+			p := b.Programs["claude"]
+			a := p.Archives[0]
+			p.Archives = []runtimes.Archive{a}
+			f(&p, &p.Archives[0])
+			b.Programs["claude"] = p
+		})
+	}
+	for name, change := range map[string]change{
+		"channel":          func(l *release.List) { l.Channel = "" },
+		"version":          func(l *release.List) { l.Version = "1.2" },
+		"commit":           func(l *release.List) { l.Commit = "main" },
+		"data":             func(l *release.List) { l.Data = 0 },
+		"system":           func(l *release.List) { l.Systems = maps.Clone(l.Systems); delete(l.Systems, "darwin-arm64") },
+		"HTTP address":     build(func(b *release.Build) { b.Archive.URL = "http://example.test/file" }),
+		"archive checksum": build(func(b *release.Build) { b.Archive.SHA256 = "abc" }),
+		"provider":         build(func(b *release.Build) { delete(b.Programs, "node") }),
+		"all providers":    build(func(b *release.Build) { b.Programs = nil }),
+		"pin: entry":       pin(func(p *runtimes.Program, _ *runtimes.Archive) { p.Entry = "../claude" }),
+		"pin: no archive":  pin(func(p *runtimes.Program, _ *runtimes.Archive) { p.Archives = nil }),
+		"pin: checksum":    pin(func(_ *runtimes.Program, a *runtimes.Archive) { a.Checksum = strings.Repeat("z", 64) }),
+		"pin: short sum":   pin(func(_ *runtimes.Program, a *runtimes.Archive) { a.Checksum = "abcd" }),
+		"pin: size":        pin(func(_ *runtimes.Program, a *runtimes.Archive) { a.Size = 0 }),
+		"pin: address":     pin(func(_ *runtimes.Program, a *runtimes.Archive) { a.URL = "ftp://example.test/x" }),
+		"pin: source":      pin(func(_ *runtimes.Program, a *runtimes.Archive) { a.Source = "" }),
+		"pin: target":      pin(func(_ *runtimes.Program, a *runtimes.Archive) { a.Target = "../bin" }),
 	} {
 		l := valid
-		l.Systems = make(map[string]release.Build)
-		for system, b := range valid.Systems {
-			l.Systems[system] = b
-		}
 		change(&l)
 		if _, err := release.Write(l); err == nil {
 			t.Errorf("wrote a list with a wrong %s", name)
+		}
+	}
+	if _, err := release.Write(valid); err != nil {
+		t.Fatal("a case changed the original", err)
+	}
+}
+
+// What the stand-in publishes can be loaded.
+func TestProviderPrograms(t *testing.T) {
+	l := releasetest.NewSite(t).Publish(t, "stable", "v1.2.3", 2, programs)
+	root := t.TempDir()
+	for name, p := range l.Systems["linux-amd64"].Programs {
+		if err := p.Ensure(t.Context(), root, nil); err != nil || !p.Installed(root) {
+			t.Error(name, err)
 		}
 	}
 }

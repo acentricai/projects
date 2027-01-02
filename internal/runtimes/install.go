@@ -16,6 +16,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,28 @@ type Archive struct {
 	Checksum string `json:"checksum"` // SHA-256 or SHA-512, in hex
 	Source   string `json:"source"`
 	Target   string `json:"target"`
+}
+
+// Validate checks that Ensure has all it needs, before anything is loaded.
+func (p Program) Validate() error {
+	if !fs.ValidPath(p.Entry) || p.Entry == "." || len(p.Archives) == 0 {
+		return errors.New("a program needs an entry and an archive")
+	}
+	for _, a := range p.Archives {
+		sum, err := hex.DecodeString(a.Checksum)
+		u, uerr := url.Parse(a.URL)
+		switch {
+		case err != nil || len(sum) != sha256.Size && len(sum) != sha512.Size:
+			return fmt.Errorf("the checksum of %q is neither SHA-256 nor SHA-512", a.URL)
+		case uerr != nil || u.Host == "" || u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1"): // HTTP is for tests.
+			return fmt.Errorf("%q is no address to load a program from", a.URL)
+		case a.Size <= 0:
+			return fmt.Errorf("the size of %q is missing", a.URL)
+		case !fs.ValidPath(strings.TrimSuffix(a.Source, "/")) || !fs.ValidPath(a.Target):
+			return fmt.Errorf("%q has no valid source and target", a.URL)
+		}
+	}
+	return nil
 }
 
 func (p Program) Size() int64 {

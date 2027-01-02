@@ -22,16 +22,21 @@ import (
 	"aead.dev/minisign"
 
 	"github.com/acentricai/projects/internal/release"
+	"github.com/acentricai/projects/internal/runtimes"
 )
 
 // Run tests what a build has published at this address, such as
-// https://example.test/stable.json. It loads every archive.
+// https://example.test/stable.json. It loads every archive of ours, and checks the
+// instructions for loading the programs of the providers.
 func Run(t *testing.T, address, key, channel string) {
 	t.Helper()
 	data, signature := get(t, address), get(t, address+".minisig")
 	l, err := release.Read(key, channel, data, signature)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, err := release.Write(l); err != nil {
+		t.Fatal(err) // Read lets a system or a provider be missing.
 	}
 	for _, system := range release.Systems {
 		t.Run(system, func(t *testing.T) { archive(t, l.Systems[system].Archive) })
@@ -121,27 +126,14 @@ func (s *Site) URL(channel string) string { return s.server.URL + "/" + channel 
 // Publish nothing while somebody loads something.
 func (s *Site) Publish(t testing.TB, channel, version string, data int, programs map[string]string) release.List {
 	t.Helper()
-	var file bytes.Buffer
-	z := gzip.NewWriter(&file)
-	w := tar.NewWriter(z)
-	for _, name := range slices.Sorted(maps.Keys(programs)) {
-		err := w.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0755, Size: int64(len(programs[name]))})
-		if _, werr := io.WriteString(w, programs[name]); err != nil || werr != nil {
-			t.Fatal(err, werr)
-		}
-	}
-	if err := errors.Join(w.Close(), z.Close()); err != nil {
-		t.Fatal(err)
-	}
-	sum := sha256.Sum256(file.Bytes())
 	name := "/" + version + ".tar.gz"
-	s.files[name] = file.Bytes()
+	size, sum := s.file(name, pack(t, programs))
 	l := release.List{
 		Channel: channel, Version: version, Commit: strings.Repeat("0", 40), Published: time.Now().UTC(), Data: data,
 		Systems: make(map[string]release.Build),
 	}
 	for _, system := range release.Systems {
-		l.Systems[system] = release.Build{Archive: release.Archive{URL: s.server.URL + name, Size: int64(file.Len()), SHA256: hex.EncodeToString(sum[:])}}
+		l.Systems[system] = release.Build{Archive: release.Archive{URL: s.server.URL + name, Size: size, SHA256: sum}, Programs: s.providers(t)}
 	}
 	list, err := release.Write(l)
 	if err != nil {
@@ -149,6 +141,41 @@ func (s *Site) Publish(t testing.TB, channel, version string, data int, programs
 	}
 	s.files["/"+channel+".json"], s.files["/"+channel+".json.minisig"] = list, minisign.Sign(s.private, list)
 	return l
+}
+
+// pack returns a .tar.gz with executable files.
+func pack(t testing.TB, contents map[string]string) []byte {
+	t.Helper()
+	var file bytes.Buffer
+	z := gzip.NewWriter(&file)
+	w := tar.NewWriter(z)
+	for _, name := range slices.Sorted(maps.Keys(contents)) {
+		err := w.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0755, Size: int64(len(contents[name]))})
+		if _, werr := io.WriteString(w, contents[name]); err != nil || werr != nil {
+			t.Fatal(err, werr)
+		}
+	}
+	if err := errors.Join(w.Close(), z.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return file.Bytes()
+}
+
+// providers can really be loaded from here. Each is a script that does nothing.
+func (s *Site) providers(t testing.TB) map[string]runtimes.Program {
+	all := make(map[string]runtimes.Program)
+	for _, name := range release.Providers {
+		path := "/programs/" + name + ".tar.gz"
+		size, sum := s.file(path, pack(t, map[string]string{"package/" + name: "#!/bin/sh\n"}))
+		all[name] = runtimes.Program{Entry: "bin/" + name, Archives: []runtimes.Archive{{URL: s.server.URL + path, Size: size, Checksum: sum, Source: "package/", Target: "bin"}}}
+	}
+	return all
+}
+
+func (s *Site) file(path string, data []byte) (size int64, sum string) {
+	s.files[path] = data
+	digest := sha256.Sum256(data)
+	return int64(len(data)), hex.EncodeToString(digest[:])
 }
 
 // Damage changes a published file, as if somebody else had written it.

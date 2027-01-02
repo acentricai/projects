@@ -32,7 +32,7 @@ type List struct {
 	// Data is the newest data that Core of this version can read, as printed by "core
 	// data". A database with a higher number keeps a computer from going back to it.
 	Data int `json:"data"`
-	// Systems has one entry for each of Systems.
+	// Systems has an entry for each system that the version is built for.
 	Systems map[string]Build `json:"systems"`
 }
 
@@ -58,6 +58,9 @@ var Systems = []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm
 // Programs are in every archive. "projects" is the launcher, and also the command
 // that people use.
 var Programs = []string{"projects", "core", "host"}
+
+// Providers are the names in Build.Programs. Claude needs Node.
+var Providers = []string{"antigravity", "claude", "codex", "node"}
 
 var (
 	versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
@@ -88,6 +91,9 @@ func Newer(a, b string) bool {
 // Read checks the signature of a list before it looks at anything else. It wants
 // the list of this channel. Whether its version is newer is up to the caller: an
 // old list stays signed, and somebody in between could send it again.
+//
+// A system or a provider may be missing, because a later version can end one, and
+// the launchers of today must still be able to update to it.
 func Read(key, channel string, data, signature []byte) (List, error) {
 	var public minisign.PublicKey
 	if err := public.UnmarshalText([]byte(key)); err != nil {
@@ -100,7 +106,7 @@ func Read(key, channel string, data, signature []byte) (List, error) {
 	if err := json.Unmarshal(data, &l); err != nil {
 		return List{}, fmt.Errorf("the list of versions: %w", err)
 	}
-	if err := l.check(); err != nil {
+	if err := l.check(false); err != nil {
 		return List{}, fmt.Errorf("the list of versions: %w", err)
 	}
 	if l.Channel != channel {
@@ -110,9 +116,9 @@ func Read(key, channel string, data, signature []byte) (List, error) {
 }
 
 // Write returns the file that a build signs. It fails on everything that Read would
-// refuse.
+// refuse, and if a system or a provider of today is missing.
 func Write(l List) ([]byte, error) {
-	if err := l.check(); err != nil {
+	if err := l.check(true); err != nil {
 		return nil, err
 	}
 	var out bytes.Buffer
@@ -120,7 +126,7 @@ func Write(l List) ([]byte, error) {
 	return append(out.Bytes(), '\n'), err
 }
 
-func (l List) check() error {
+func (l List) check(complete bool) error {
 	switch {
 	case !channelPattern.MatchString(l.Channel):
 		return fmt.Errorf("%q is no channel", l.Channel)
@@ -133,29 +139,22 @@ func (l List) check() error {
 	case l.Data < 1:
 		return errors.New("the number of the data is missing")
 	}
-	for _, system := range Systems {
-		b, ok := l.Systems[system]
-		if !ok {
-			return fmt.Errorf("there is no build for %s", system)
-		}
-		if err := b.check(); err != nil {
-			return fmt.Errorf("%s: %w", system, err)
+	if complete {
+		for _, system := range Systems {
+			for _, name := range Providers {
+				if _, ok := l.Systems[system].Programs[name]; !ok {
+					return fmt.Errorf("%s: the program of %s is missing", system, name)
+				}
+			}
 		}
 	}
-	return nil
-}
-
-func (b Build) check() error {
-	if b.Archive.Size <= 0 || !sumPattern.MatchString(b.Archive.SHA256) || !address(b.Archive.URL) {
-		return errors.New("the archive needs an address, a size and a checksum")
-	}
-	for name, p := range b.Programs {
-		if p.Entry == "" || len(p.Archives) == 0 {
-			return fmt.Errorf("the program of %s is not complete", name)
+	for system, b := range l.Systems {
+		if b.Archive.Size <= 0 || !sumPattern.MatchString(b.Archive.SHA256) || !address(b.Archive.URL) {
+			return fmt.Errorf("%s: the archive needs an address, a size and a checksum", system)
 		}
-		for _, a := range p.Archives {
-			if a.Size <= 0 || a.Checksum == "" || !address(a.URL) {
-				return fmt.Errorf("a download of %s needs an address, a size and a checksum", name)
+		for name, p := range b.Programs {
+			if err := p.Validate(); err != nil {
+				return fmt.Errorf("%s, %s: %w", system, name, err)
 			}
 		}
 	}
