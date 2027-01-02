@@ -2,6 +2,7 @@ package messages
 
 import (
 	"fmt"
+	"os"
 	"slices"
 	"testing"
 
@@ -21,7 +22,8 @@ import (
 func TestNumbersFromBefore(t *testing.T) {
 	dir := storetest.Dir(t)
 	below := []store.Schema{events.Schema, accounts.Schema, hosts.Schema, machines.Schema, team.Schema, loop.Schema}
-	db, err := store.Open(t.Context(), dir, append(below, storetest.Until(t, Schema, 1))...)
+	before, after := append(slices.Clone(below), storetest.Until(t, Schema, 1)), append(slices.Clone(below), Schema)
+	db, err := store.Open(t.Context(), dir, before...)
 	check(t, err)
 	write := func(db *store.DB, statements ...string) {
 		t.Helper()
@@ -40,19 +42,29 @@ func TestNumbersFromBefore(t *testing.T) {
 	}
 	write(db,
 		`INSERT INTO accounts(id,provider,name,created) VALUES('a-1','scripted','x',1)`,
-		`INSERT INTO projects(id,name,timezone,created) VALUES('pr-a','A','UTC',1),('pr-b','B','UTC',1)`,
-		`INSERT INTO members(id,project,role,name,creator,machine,account,created) VALUES('mb-a','pr-a','manager','M','human','m-a','a-1',1),('mb-b','pr-b','manager','M','human','m-b','a-1',1)`,
+		`INSERT INTO projects(id,name,timezone,created) VALUES('pr-a','A','UTC',1),('pr-b','B','UTC',1),('pr-d','D','UTC',1)`,
+		`INSERT INTO members(id,project,role,name,creator,machine,account,created) VALUES('mb-a','pr-a','manager','M','human','m-a','a-1',1),('mb-b','pr-b','manager','M','human','m-b','a-1',1),('mb-d','pr-d','manager','M','human','m-d','a-1',1)`,
 		`INSERT INTO agents(id,member,model,reasoning,persistent,instructions,cwd,created) VALUES('ag-a','mb-a','m','',0,'','',1)`,
-		message(1, "a", "manager", "NULL"), message(2, "b", "manager", "NULL"), message(3, "a", "manager", "1"), message(4, "b", "manager", "NULL"),
-		`DELETE FROM messages WHERE number=4`,
+		message(1, "a", "manager", "NULL"), message(2, "b", "manager", "NULL"), message(3, "a", "manager", "1"), message(4, "b", "manager", "NULL"), message(5, "d", "manager", "NULL"),
+		`DELETE FROM messages WHERE number>3`,
 		`INSERT INTO reads(member,number) VALUES('mb-a',3)`,
 		`INSERT INTO deliveries(message,number,agent) VALUES('msg-3',3,'ag-a')`,
 		`INSERT INTO attachments(id,project,name,kind,size,message,position,delivery,expires) VALUES
  ('att-1','pr-a','one','file',1,3,0,'msg-3',0),('att-2','pr-a','two','file',2,3,1,'msg-3',0),('att-3','pr-b','unused','file',3,NULL,0,NULL,99),('att-4',NULL,'orphan','file',4,NULL,0,'msg-3',0)`)
 	check(t, db.Close())
 
-	check(t, store.Try(t.Context(), dir, append(below, Schema)...))
-	db, err = store.Open(t.Context(), dir, append(below, Schema)...)
+	// As an upgrade does it: first on a copy, while the previous version goes on.
+	trial := storetest.Dir(t)
+	check(t, os.CopyFS(trial, os.DirFS(dir)))
+	check(t, store.Try(t.Context(), trial, after...))
+	db, err = store.Open(t.Context(), dir, before...)
+	check(t, err)
+	check(t, db.Close())
+	if db, err := store.Open(t.Context(), trial, before...); err == nil {
+		db.Close()
+		t.Fatal("the previous version opened the changed copy")
+	}
+	db, err = store.Open(t.Context(), dir, after...)
 	check(t, err)
 	t.Cleanup(func() { db.Close() })
 	rows := func(query string) (out []string) {
@@ -86,7 +98,8 @@ func TestNumbersFromBefore(t *testing.T) {
 		"att-1 pr-a one 1 msg-3 0 msg-3 0", "att-2 pr-a two 2 msg-3 1 msg-3 0", "att-3 pr-b unused 3 - 0 - 99", "att-4 - orphan 4 - 0 msg-3 0")
 	expect(`SELECT number FROM reads`, "3")
 
-	// m4 is gone, but somebody may remember it. A new project starts at the beginning.
+	// m4 and m5 are gone, but somebody may remember them, also in a project that has no
+	// other messages. A new project starts at the beginning.
 	next := func(p id.Project, member id.Member) int64 {
 		t.Helper()
 		m := Message{ID: id.New[id.Message](), Project: p, Member: member, From: "human", To: "manager", Delivery: team.Direct, Content: "new"}
@@ -95,8 +108,8 @@ func TestNumbersFromBefore(t *testing.T) {
 	}
 	write(db, `INSERT INTO projects(id,name,timezone,created) VALUES('pr-c','C','UTC',1)`,
 		`INSERT INTO members(id,project,role,name,creator,machine,account,created) VALUES('mb-c','pr-c','manager','M','human','m-c','a-1',1)`)
-	got := []int64{next("pr-a", "mb-a"), next("pr-b", "mb-b"), next("pr-c", "mb-c"), next("pr-a", "mb-a"), next("pr-c", "mb-c")}
-	if !slices.Equal(got, []int64{5, 5, 1, 6, 2}) {
+	got := []int64{next("pr-a", "mb-a"), next("pr-b", "mb-b"), next("pr-c", "mb-c"), next("pr-d", "mb-d"), next("pr-a", "mb-a"), next("pr-c", "mb-c")}
+	if !slices.Equal(got, []int64{6, 6, 1, 6, 7, 2}) {
 		t.Fatal(got)
 	}
 
@@ -104,6 +117,6 @@ func TestNumbersFromBefore(t *testing.T) {
 	write(db, `DELETE FROM messages WHERE id='msg-3'`)
 	expect(`SELECT concat_ws(' ',id,coalesce(message,'-'),coalesce(delivery,'-')) FROM attachments WHERE id<'att-3' ORDER BY id`, "att-1 - msg-3", "att-2 - msg-3")
 	write(db, `DELETE FROM projects WHERE id='pr-a'`)
-	expect(`SELECT DISTINCT project FROM messages ORDER BY 1`, "pr-b", "pr-c")
-	expect(`SELECT project FROM message_numbers ORDER BY 1`, "pr-b", "pr-c")
+	expect(`SELECT DISTINCT project FROM messages ORDER BY 1`, "pr-b", "pr-c", "pr-d")
+	expect(`SELECT project FROM message_numbers ORDER BY 1`, "pr-b", "pr-c", "pr-d")
 }

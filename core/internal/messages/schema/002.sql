@@ -9,8 +9,7 @@ CREATE TABLE message_numbers (
 ) STRICT, WITHOUT ROWID;
 -- An existing project goes on after the highest number of all projects. The newest of
 -- its own may be deleted already, and an agent may still remember its reference.
-INSERT INTO message_numbers(project, number)
- SELECT DISTINCT project, (SELECT seq FROM sqlite_sequence WHERE name = 'messages') FROM messages;
+INSERT INTO message_numbers(project, number) SELECT id, (SELECT coalesce(max(seq), 0) FROM sqlite_sequence WHERE name = 'messages') FROM projects;
 
 CREATE TABLE messages_by_project (
  project TEXT NOT NULL REFERENCES projects (id) ON DELETE CASCADE,

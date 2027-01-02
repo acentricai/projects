@@ -80,7 +80,7 @@ return_from() {
     stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
     cp -a "$previous/." "$stage/"
     printf '%040d\n' 3 > "$stage/commit"
-    echo 2 > "$stage/data"
+    echo "$newer_data" > "$stage/data"
     { printf '#!/usr/bin/python3 -I\nchange = """%s"""\n' "$1"; cat <<'CORE'; } > "$stage/core"
 import signal, sqlite3, sys
 from pathlib import Path
@@ -102,7 +102,8 @@ CORE
     [[ $(readlink "$root/current") = "$previous" && $(readlink "$root/accepted") = "$previous" ]]
     bash "$previous/manage.sh" healthy
 }
-return_from 'sqlite3.connect(db).execute("PRAGMA user_version=2")'
+newer_data=$(($(cat "$root/accepted/data") + 1))
+return_from "sqlite3.connect(db).execute('PRAGMA user_version=$newer_data')"
 assert_running
 newer=(/var/lib/projects-core.*)
 if runuser -u projects-core -- "$release/core" -state "${newer[0]}" -client /run/none 2>"$work/refused"; then fail 'Opened newer data'; fi
