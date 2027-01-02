@@ -184,7 +184,7 @@ Nobody sees the final response of a turn, but some models put their answer there
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.
 - On a personal Machine, Core reports an outdated Host, and the owner runs the install command again. Core never changes a program there by itself.
 
-**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
+**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. `provider.ProgramsFor` combines the platform downloads in `programs.json` and the Claude lock file with `sizes.json`. `internal/runtimes` uses only this release data, not Core or accounts. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
 
 ## 6. Repository and checks
 
@@ -193,6 +193,7 @@ core/api/             routes with audiences, request and response types, error c
 core/cmd/             core and core-dev
 core/internal/        the modules of section 3
 gateway/  host/       the other two programs
+internal/runtimes/    download and verify pinned provider programs, independent of accounts
 internal/link/        identity, transport and messages shared by core and host
 web/                  React client; src/api/generated.ts is made from core/api
 deploy/               release build, installer, Caddy, systemd, backup

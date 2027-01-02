@@ -21,7 +21,7 @@ var modules = map[string]module{
 
 	"store":       {},
 	"events":      {"store"},
-	"provider":    {},
+	"provider":    {"internal/runtimes"},
 	"accounts":    {"store events provider provider/codex provider/claude provider/antigravity"},
 	"hosts":       {"store link"},
 	"machines":    {"store events link hosts"},
@@ -62,6 +62,7 @@ var programs = []struct{ part, uses string }{
 	{"gateway", "core/api"},
 	{"host", "internal/link"},
 	{"internal/link", ""},
+	{"internal/runtimes", ""},
 	{"test", "core/api internal/link"},
 	{"dev", "core/api"},
 }
