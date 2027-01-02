@@ -42,7 +42,7 @@ func TestRejectUnsafeState(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{"relative", link, link + "/"} {
-		if f, err := lockState(dir); err == nil {
+		if f, err := LockState(dir); err == nil {
 			f.Close()
 			t.Errorf("allowed %s", dir)
 		}
@@ -50,7 +50,7 @@ func TestRejectUnsafeState(t *testing.T) {
 	if err := os.Chmod(private, 0755); err != nil {
 		t.Fatal(err)
 	}
-	if f, err := lockState(private); err == nil {
+	if f, err := LockState(private); err == nil {
 		f.Close()
 		t.Fatal("allowed shared state")
 	}
@@ -137,7 +137,7 @@ func TestOneCoreOneIdentity(t *testing.T) {
 			t.Fatal("startup allowed")
 		}
 	}
-	lock, err := lockState(dir)
+	lock, err := LockState(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

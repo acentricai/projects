@@ -178,6 +178,10 @@ Nobody sees the final response of a turn, but some models put their answer there
 - The previous release must be able to read and write what the new one leaves behind. New tables, new indexes, and new columns that are nullable or have a default are fine. Anything else needs two releases: removing, renaming, a stricter constraint, or a new kind of value in a column that the previous release reads. The first release handles both forms, the second makes the change.
 - JSON in a column follows the same rule: a field may be added, but not renamed, removed or given another meaning. This holds for all stored Go types: transcript events, inputs, the state of commands and Hosts, templates, automations.
 
+**On a shared computer,** the connection (`host/internal/connection`, in the same binary) supervises one Host per member. The local user allows a Core on this computer; each Host still trusts just its own Core. Separate folders, keys and command records prevent mix-ups, not access: all processes run as the same user. The connection keeps its own state, separate from a standalone Host installation.
+
+The active set is recorded before launching. A Host crash restarts that Host. A connection crash leaves the Hosts running until the new connection replaces them. Replacement leaves durable command supervisors alone; quitting or revoking a Core also stops its supervised commands, not programs deliberately detached from them.
+
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.

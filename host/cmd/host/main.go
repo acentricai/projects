@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/acentricai/projects/host/internal/connection"
 	"github.com/acentricai/projects/host/internal/daemon"
 	"github.com/acentricai/projects/host/internal/host"
 )
@@ -46,6 +47,9 @@ func fail(err error) {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) == 2 && args[0] == "__member" {
+		return connection.RunMember(ctx, args[1])
+	}
 	if len(args) == 1 && args[0] == "version" {
 		fmt.Println(daemon.Version, runtime.GOOS+"-"+runtime.GOARCH)
 		return nil
@@ -79,14 +83,5 @@ func run(ctx context.Context, args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(reg)
 	}
-	if err := host.PrepareEnvironment(ctx); err != nil {
-		return err
-	}
-	if err := os.Setenv("TOOLS_SOCKET", filepath.Join(*state, "tools.sock")); err != nil {
-		return err
-	}
-	if err := os.Setenv("PROJECT_PROXY", "socks5h://localhost"+filepath.Join(*state, "network.sock")); err != nil {
-		return err
-	}
-	return host.Run(ctx, *state, os.Stdout)
+	return host.Service(ctx, *state, os.Stdout)
 }
