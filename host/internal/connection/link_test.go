@@ -31,19 +31,27 @@ func contract(t *testing.T, ctx context.Context, c computer.Service) {
 			t.Fatal("accepted invalid reference", err)
 		}
 	}
-	arg := computer.Start{Ref: "machine_1-A"}
+	arg := computer.Start{Ref: "machine_1-A", Folder: t.TempDir(), For: time.Minute}
 	if _, err := c.State(ctx, arg.Ref); !errors.Is(err, link.ErrNotFound) {
 		t.Fatal("unknown reference", err)
 	}
 	h, err := c.Start(ctx, arg)
 	check(t, err)
+	if h.Folder != arg.Folder || h.CanRemoveFolder || h.Port == 0 {
+		t.Fatal("wrong folder or ports")
+	}
+	conflict := arg
+	conflict.Folder = t.TempDir()
+	if _, err := c.Start(ctx, conflict); !errors.Is(err, link.ErrConflict) {
+		t.Fatal("accepted different folder", err)
+	}
 	if !h.Running || h.Ref != arg.Ref {
 		t.Fatal("not started")
 	}
 	for range 2 {
 		again, err := c.Start(ctx, arg)
 		check(t, err)
-		if !bytes.Equal(h.PublicKey, again.PublicKey) || !again.Running {
+		if !bytes.Equal(h.PublicKey, again.PublicKey) || !again.Running || h.Port != again.Port {
 			t.Fatal("Host not stable")
 		}
 		check(t, c.Stop(ctx, arg.Ref))

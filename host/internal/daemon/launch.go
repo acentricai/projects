@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -125,6 +126,16 @@ func (d *Daemon) launch(ctx context.Context, j job, lock *os.File, req invocatio
 	cmd := exec.Command(d.binary, "__supervise")
 	cmd.Dir = string(j)
 	cmd.ExtraFiles = []*os.File{lock, ready}
+	if d.folder != "" {
+		hold, err := Activity(filepath.Dir(d.root), false)
+		if err != nil {
+			ready.Close()
+			return nil, machines.ErrOffline
+		}
+		defer hold.Close()
+		cmd.Args = append(cmd.Args, "--active")
+		cmd.ExtraFiles = append(cmd.ExtraFiles, hold)
+	}
 	cmd.Stdin = &payload
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	err = cmd.Start()

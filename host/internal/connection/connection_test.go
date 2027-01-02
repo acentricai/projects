@@ -22,6 +22,7 @@ import (
 	"github.com/acentricai/projects/host/internal/daemon"
 	"github.com/acentricai/projects/host/internal/host"
 	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/computer"
 	"github.com/acentricai/projects/internal/link/identity"
 	"github.com/acentricai/projects/internal/link/remote"
 	"github.com/acentricai/projects/internal/link/transport"
@@ -29,6 +30,16 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "__serve" {
+		port := os.Getenv("PORT")
+		ln, err := net.Listen("tcp4", "127.0.0.1:"+port)
+		if err != nil {
+			os.Exit(1)
+		}
+		fmt.Print("ready")
+		_ = http.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, port) }))
+		return
+	}
 	if handled, err := daemon.RunHelper(); handled {
 		if err != nil {
 			os.Exit(1)
@@ -52,6 +63,7 @@ func check(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
 func open(t *testing.T, ctx context.Context, dir string) *Connection {
 	t.Helper()
 	c, err := Open(ctx, dir)
@@ -59,21 +71,24 @@ func open(t *testing.T, ctx context.Context, dir string) *Connection {
 	t.Cleanup(func() { check(t, c.Close()) })
 	return c
 }
+
 func core(t *testing.T) *identity.Identity {
 	t.Helper()
 	id, err := identity.Open(t.TempDir())
 	check(t, err)
 	return id
 }
+
 func start(t *testing.T, ctx context.Context, c *Connection, id *identity.Identity, ref string) *member {
 	t.Helper()
-	m, err := c.start(ctx, id.Peer(), ref)
+	m, err := c.start(ctx, id.Peer(), computer.Start{Ref: computer.Ref(ref)})
 	check(t, err)
 	if _, _, err = m.child.wait(ctx); err != nil {
 		t.Fatal("waiting for Host:", err)
 	}
 	return m
 }
+
 func connect(t *testing.T, ctx context.Context, id *identity.Identity, reg host.Registration, socket string) *remote.Client {
 	t.Helper()
 	peer, err := identity.PeerFromKey(reg.PublicKey)
@@ -93,6 +108,7 @@ func connect(t *testing.T, ctx context.Context, id *identity.Identity, reg host.
 	t.Cleanup(func() { client.Close() })
 	return client
 }
+
 func client(t *testing.T, ctx context.Context, id *identity.Identity, m *member) *remote.Client {
 	t.Helper()
 	socket, _, err := m.child.wait(ctx)
@@ -110,7 +126,7 @@ func TestMembers(t *testing.T) {
 		t.Fatal("two connections in one state")
 	}
 	a, b := core(t), core(t)
-	if _, err := c.start(ctx, a.Peer(), "same"); !errors.Is(err, link.ErrDenied) {
+	if _, err := c.start(ctx, a.Peer(), computer.Start{Ref: "same"}); !errors.Is(err, link.ErrDenied) {
 		t.Fatal("unapproved Core", err)
 	}
 	check(t, c.Allow(ctx, a.Peer(), "first"))
@@ -166,7 +182,7 @@ func TestMembers(t *testing.T) {
 	}
 	check(t, c.Close())
 	c = open(t, ctx, dir)
-	if _, err := c.start(ctx, a.Peer(), "same"); !errors.Is(err, link.ErrDenied) {
+	if _, err := c.start(ctx, a.Peer(), computer.Start{Ref: "same"}); !errors.Is(err, link.ErrDenied) {
 		t.Fatal("revocation lost")
 	}
 	if start(t, ctx, c, b, "same").Host.ID != members[2].Host.ID {
