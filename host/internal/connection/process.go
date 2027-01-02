@@ -34,7 +34,15 @@ func RunMember(ctx context.Context, dir string) error {
 		_, _ = io.ReadFull(pipe, b[:])
 		cancel()
 	}()
-	return host.Service(ctx, dir, os.Stdout)
+	data, err := os.ReadFile(filepath.Join(dir, record))
+	if err != nil {
+		return err
+	}
+	var m member
+	if err = json.Unmarshal(data, &m); err != nil {
+		return err
+	}
+	return host.Service(ctx, dir, os.Stdout, m.Folder, m.Port)
 }
 
 // Called under the connection lock before any children are started.
@@ -153,3 +161,5 @@ func (p *process) wait(ctx context.Context) (string, int, error) {
 		}
 	}
 }
+
+func (p *process) address() string { p.mu.Lock(); defer p.mu.Unlock(); return p.socket }

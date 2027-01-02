@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"syscall"
 	"time"
 )
 
@@ -16,6 +17,12 @@ import (
 func RunHelper() (handled bool, err error) {
 	if len(os.Args) == 2 && os.Args[1] == "__probe" {
 		return true, nil
+	}
+	if len(os.Args) == 3 && os.Args[1] == "__supervise" && os.Args[2] == "--active" {
+		// A managed command holds fd 5, never its detached descendants.
+		syscall.CloseOnExec(5)
+		defer os.NewFile(5, "activity").Close()
+		return true, Supervise()
 	}
 	if len(os.Args) == 2 && os.Args[1] == "__supervise" {
 		return true, Supervise()

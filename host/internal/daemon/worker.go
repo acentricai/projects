@@ -77,6 +77,9 @@ func runWorker(ready *os.File) error {
 		}
 	}
 	cwd := req.Cwd
+	if cwd == "" {
+		cwd = req.DefaultCwd
+	}
 	if cwd == "" || cwd == "~" || strings.HasPrefix(cwd, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {

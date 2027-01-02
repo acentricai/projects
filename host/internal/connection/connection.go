@@ -12,17 +12,26 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/acentricai/projects/host/internal/daemon"
 	"github.com/acentricai/projects/host/internal/host"
 	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/computer"
 	"github.com/acentricai/projects/internal/link/identity"
+	"github.com/acentricai/projects/internal/link/transport"
 )
 
 // A reference is opaque and private to one Core. Neither a reference nor
 // a future working directory is used as a path to the Host's private state.
 type member struct {
+	Folder  string    `json:"folder"`
+	Owner   *owner    `json:"owner,omitempty"`
+	Port    uint16    `json:"port"`
+	Until   time.Time `json:"until,omitzero"`
+	timer   *time.Timer
 	Core    identity.Peer     `json:"core"`
 	Ref     string            `json:"ref"`
 	Host    host.Registration `json:"host"`
@@ -38,11 +47,14 @@ func key(core identity.PeerID, ref string) string {
 const record = "member.json"
 
 type Connection struct {
-	mu      sync.Mutex
-	lock    *os.File
-	local   *identity.Identity
-	root    string
-	members map[string]*member
+	awake    bool
+	release  func()
+	mu       sync.Mutex
+	lock     *os.File
+	local    *identity.Identity
+	root     string
+	members  map[string]*member
+	sessions map[*transport.Session]identity.PeerID
 }
 
 // Open replaces survivors of a connection crash with this version of the
@@ -52,11 +64,23 @@ func Open(ctx context.Context, dir string) (*Connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Connection{lock: lock, root: filepath.Join(dir, "hosts"), members: make(map[string]*member)}
+	c := &Connection{lock: lock, root: filepath.Join(dir, "hosts"), sessions: make(map[*transport.Session]identity.PeerID), members: make(map[string]*member)}
 	if err = c.restore(ctx, dir); err != nil {
 		c.Close()
 		return nil, err
 	}
+	if err = c.readSetting(); err != nil {
+		c.Close()
+		return nil, err
+	}
+	c.mu.Lock()
+	for _, m := range c.members {
+		if m.child != nil {
+			c.schedule(m)
+		}
+	}
+	c.power()
+	c.mu.Unlock()
 	return c, nil
 }
 
@@ -74,6 +98,12 @@ func (c *Connection) restore(ctx context.Context, dir string) error {
 		return err
 	}
 	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".removed") {
+			if err := os.RemoveAll(filepath.Join(c.root, entry.Name())); err != nil {
+				return err
+			}
+			continue
+		}
 		m := &member{dir: filepath.Join(c.root, entry.Name())}
 		data, err := os.ReadFile(filepath.Join(m.dir, record))
 		if errors.Is(err, os.ErrNotExist) { // Interrupted before first start.
@@ -101,7 +131,25 @@ func (c *Connection) restore(ctx context.Context, dir string) error {
 			if err = m.stop(ctx); err != nil {
 				return err
 			}
-		} else {
+		}
+	}
+	// Migrate only after reading all existing port assignments. Older records
+	// started in HOME and never gave the connection ownership of it.
+	for _, m := range c.members {
+		if m.Port == 0 {
+			m.Folder, err = folderPath("")
+			if err != nil {
+				return err
+			}
+			m.Port, err = c.allocate()
+			if err != nil {
+				return err
+			}
+			if err = host.WriteState(m.dir, record, m); err != nil {
+				return err
+			}
+		}
+		if m.Running {
 			m.child = supervise(m.dir)
 		}
 	}
@@ -126,19 +174,29 @@ func (c *Connection) Deny(ctx context.Context, id identity.PeerID) error {
 	if err := c.local.RevokeClient(ctx, id); err != nil {
 		return err
 	}
+	for session, owner := range c.sessions {
+		if owner == id {
+			session.Close()
+		}
+	}
+	defer c.power()
 	return c.stopAll(ctx, id)
 }
 
-func (c *Connection) start(ctx context.Context, core identity.Peer, ref string) (*member, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+// start is called under the connection lock. Waiting for the child happens outside it.
+func (c *Connection) start(ctx context.Context, core identity.Peer, arg computer.Start) (*member, error) {
+	ref := string(arg.Ref)
 	if c.lock == nil {
 		return nil, os.ErrClosed
 	}
-	if ref == "" || core.Validate() != nil {
+	if !arg.Ref.Valid() || arg.For < 0 || core.Validate() != nil {
 		return nil, link.ErrInvalid
 	}
 	if err := c.local.AuthorizeClient(ctx, core.PublicKey); err != nil {
+		return nil, err
+	}
+	folder, err := folderPath(arg.Folder)
+	if err != nil {
 		return nil, err
 	}
 	name := key(core.ID, ref)
@@ -152,21 +210,50 @@ func (c *Connection) start(ctx context.Context, core identity.Peer, ref string) 
 		if err = retire(ctx, dir); err != nil {
 			return nil, err
 		}
-		m = &member{Core: core, Ref: ref, Host: reg, dir: dir}
-	}
-	if m.child == nil {
-		m.Running = true
-		if err := host.WriteState(m.dir, record, m); err != nil {
-			m.Running = false
+		port, err := c.allocate()
+		if err != nil {
 			return nil, err
 		}
-		c.members[name] = m
-		m.child = supervise(m.dir)
+		owner, err := createFolder(folder)
+		if err != nil {
+			return nil, err
+		}
+		m = &member{Core: core, Ref: ref, Host: reg, dir: dir, Port: port, Folder: folder, Owner: owner}
+	} else if folder != m.Folder {
+		return nil, link.ErrConflict
+	} else if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		return nil, link.ErrUnavailable
+	}
+	until := m.Until
+	if arg.For > 0 {
+		if end := time.Now().Add(arg.For); end.After(until) {
+			until = end
+		}
+	}
+	if m.child == nil || m.Until != until {
+		previous := m.Until
+		m.Until = until
+		m.Running = true
+		if err := host.WriteState(m.dir, record, m); err != nil {
+			m.Until = previous
+			m.Running = m.child != nil
+			return nil, err
+		}
+		if m.child == nil {
+			c.members[name] = m
+			m.child = supervise(m.dir)
+			c.power()
+		}
+		c.schedule(m)
 	}
 	return m, nil
 }
 
 func (m *member) stop(ctx context.Context) error {
+	if m.timer != nil {
+		m.timer.Stop()
+	}
+	m.Until = time.Time{}
 	m.Running = false
 	err := host.WriteState(m.dir, record, m)
 	if m.child != nil {
@@ -224,6 +311,18 @@ func (c *Connection) Close() error {
 }
 
 func (c *Connection) close() error {
+	if c.release != nil {
+		c.release()
+		c.release = nil
+	}
+	for _, m := range c.members {
+		if m.timer != nil {
+			m.timer.Stop()
+		}
+	}
+	for session := range c.sessions {
+		session.Close()
+	}
 	err := c.lock.Close()
 	c.lock = nil
 	return err

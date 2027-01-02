@@ -19,6 +19,7 @@ import (
 // callers. Call Close to end its interactive sessions on shutdown.
 type Daemon struct {
 	root      string
+	folder    string
 	binary    string
 	info      machines.Info
 	identity  *identity.Identity

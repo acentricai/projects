@@ -185,12 +185,20 @@ Nobody sees the final response of a turn, but some models put their answer there
 
 The active set is recorded before launching. A Host crash restarts that Host. A connection crash leaves the Hosts running until the new connection replaces them. Replacement leaves durable command supervisors alone; quitting or revoking a Core also stops its supervised commands, not programs deliberately detached from them.
 
+One loopback listener serves `/connection` and `/hosts/{machine}`. A WebSocket carrying a browser Origin is never accepted. `internal/link/computer` uses authenticated transport streams and its own protocol version for Core’s control requests. References are opaque and local to the authenticated Core. The connection forwards Host streams to private sockets without terminating Host encryption. Only the local `connection.sock` in the private state directory accepts grants and revocations.
+
+The member folder is the default working directory; `HOME` and `~` still refer to the person’s home. A Machine keeps its folder and ten consecutive ports while stopped; `PORT` names the first. Only listeners attributable to its commands or terminals appear in its list. Removal deletes a folder only when it was created by this connection, is still identifiable without following symlinks, and is not shared. Otherwise removal leaves the folder alone.
+
+Starting an existing Host extends its lease. The connection retires it after expiry when neither commands nor terminals hold its activity lock. A local `awake on` preference asks the operating system to inhibit sleep while there are active Hosts. The default is off.
+
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.
 - On a personal Machine, Core reports an outdated Host, and the owner runs the install command again. Core never changes a program there by itself.
 
 **Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. `provider.ProgramsFor` combines the platform downloads in `programs.json` and the Claude lock file with `sizes.json`. `internal/runtimes` uses only this release data, not Core or accounts. `accounts` asks it to install a missing program before creating a sign-in profile. The download belongs to the login, not to an open page. Only the initiating client sees progress. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
+
+**The list of a version** (`internal/release`) is what a build publishes and what the launcher reads: one file for each channel, signed with `minisign`. It has the archive and the provider programs for each system, with addresses, sizes and checksums, and the newest data that the version can read. Nothing of a version runs before the signature and the checksum have been checked. `releasetest.Run` tests a published list, and `releasetest.Site` stands in for one. The installer in `deploy/` does not use it yet.
 
 ## 6. Repository and checks
 
@@ -200,6 +208,7 @@ core/cmd/             core and core-dev
 core/internal/        the modules of section 3
 gateway/  host/       the other two programs
 internal/runtimes/    download and verify pinned provider programs, independent of accounts
+internal/release/     the signed list of a version, between the build and the launcher
 internal/link/        identity, transport and messages shared by core and host
 web/                  React client; src/api/generated.ts is made from core/api
 deploy/               release build, installer, Caddy, systemd, backup

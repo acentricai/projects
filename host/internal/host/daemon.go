@@ -201,7 +201,8 @@ func Initialize(ctx context.Context, dir string, key ed25519.PublicKey, route Ro
 
 // Run serves the Machine API. The service manager starts this
 // process on boot. Power management is external to the Host.
-func Run(ctx context.Context, dir string, ready io.Writer) error {
+func Run(ctx context.Context, dir string, ready io.Writer) error { return run(ctx, dir, ready, "") }
+func run(ctx context.Context, dir string, ready io.Writer, folder string) error {
 	lock, err := LockState(dir)
 	if err != nil {
 		return err
@@ -215,6 +216,7 @@ func Run(ctx context.Context, dir string, ready io.Writer) error {
 	if err != nil {
 		return err
 	}
+	embedded.SetFolder(folder)
 	d := &linkedHost{Daemon: embedded, dir: dir}
 	defer d.Close()
 	clients, err := d.Identity().TrustedClients(ctx)
@@ -258,7 +260,7 @@ func Run(ctx context.Context, dir string, ready io.Writer) error {
 }
 
 // Service prepares this process to run one Host.
-func Service(ctx context.Context, state string, ready io.Writer) error {
+func Service(ctx context.Context, state string, ready io.Writer, folder string, port uint16) error {
 	if err := PrepareEnvironment(ctx); err != nil {
 		return err
 	}
@@ -268,5 +270,13 @@ func Service(ctx context.Context, state string, ready io.Writer) error {
 	if err := os.Setenv("PROJECT_PROXY", "socks5h://localhost"+filepath.Join(state, "network.sock")); err != nil {
 		return err
 	}
-	return Run(ctx, state, ready)
+	if folder != "" {
+		if err := os.Chdir(folder); err != nil {
+			return err
+		}
+		if err := os.Setenv("PORT", strconv.Itoa(int(port))); err != nil {
+			return err
+		}
+	}
+	return run(ctx, state, ready, folder)
 }
