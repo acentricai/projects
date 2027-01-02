@@ -190,7 +190,7 @@ The active set is recorded before launching. A Host crash restarts that Host. A 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.
 - On a personal Machine, Core reports an outdated Host, and the owner runs the install command again. Core never changes a program there by itself.
 
-**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. `provider.ProgramsFor` combines the platform downloads in `programs.json` and the Claude lock file with `sizes.json`. `internal/runtimes` uses only this release data, not Core or accounts. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
+**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. `provider.ProgramsFor` combines the platform downloads in `programs.json` and the Claude lock file with `sizes.json`. `internal/runtimes` uses only this release data, not Core or accounts. `accounts` asks it to install a missing program before creating a sign-in profile. The download belongs to the login, not to an open page. Only the initiating client sees progress. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
 
 ## 6. Repository and checks
 

@@ -23,6 +23,9 @@ export function SignIn({ login, busy, run, card = false, again }: Props) {
   const notify = useToast();
   const place = useRef<HTMLDivElement>(null);
   const { name, site } = login.provider === "github" ? { name: "GitHub", site: "GitHub" } : providers[login.provider];
+  const download = login.provider !== "github" && login.status === "starting" && login.download_size
+    ? { size: login.download_size, done: login.downloaded ?? 0 }
+    : null;
   const waiting = login.status === "starting" || login.status === "checking";
   const failed = login.status === "failed";
   const invalid = login.problem === "invalid_code";
@@ -55,16 +58,21 @@ export function SignIn({ login, busy, run, card = false, again }: Props) {
     await run(() => cancelLogin(login));
   }
 
+  const guidance: Record<string, string> = {
+    download_offline: "Check your internet connection and try again.",
+    download_space: "There isn’t enough space on this computer.",
+    download_failed: "Wait a moment and try again.",
+  };
+  const advice = failed && guidance[login.problem ?? ""];
   const failures: Record<string, string> = {
     expired: "Sign-in expired",
     declined: "Access declined",
     wrong_github: "Sign in with " + (again ? "@" + again : "the original GitHub account"),
   };
-  const title = failed
-    ? (failures[login.problem ?? ""] ?? "Couldn’t connect to " + name)
-    : again
-      ? "Reconnect @" + again
-      : "Connect " + name;
+  let title = again ? "Reconnect @" + again : "Connect " + name;
+  if (download) title = (download.done === download.size ? "Installing " : "Downloading ") + name;
+  if (failed) title = failures[login.problem ?? ""] ?? "Couldn’t connect to " + name;
+  if (advice) title = "Couldn’t download " + name;
   const Form = card ? "form" : WelcomeForm;
   const form = (
     <Form
@@ -74,6 +82,7 @@ export function SignIn({ login, busy, run, card = false, again }: Props) {
         submit();
       }}
     >
+      {advice && <span className="sign-in-advice">{advice}</span>}
       {!failed && login.user_code && <output className="shown-code">{login.user_code}</output>}
       {!failed && takesCode && login.status !== "starting" && (
         <Input
@@ -91,17 +100,21 @@ export function SignIn({ login, busy, run, card = false, again }: Props) {
           }}
         />
       )}
-      <Button type="submit" kind="primary" busy={busy || waiting}>
-        {failed
-          ? "Try again"
-          : waiting
-            ? "Connecting"
-            : login.user_code
-              ? "Copy code and open " + site
-              : pasted
-                ? "Connect"
-                : "Open " + site}
-      </Button>
+      {download ? (
+        <Download name={name} {...download} />
+      ) : (
+        <Button type="submit" kind="primary" busy={busy || waiting}>
+          {failed
+            ? "Try again"
+            : waiting
+              ? "Connecting"
+              : login.user_code
+                ? "Copy code and open " + site
+                : pasted
+                  ? "Connect"
+                  : "Open " + site}
+        </Button>
+      )}
       <Button kind="ghost" disabled={busy} onClick={() => void cancel()}>
         Cancel
       </Button>
@@ -121,5 +134,16 @@ export function SignIn({ login, busy, run, card = false, again }: Props) {
     <Welcome title={title} state={waiting || (opened && login.user_code && !failed) ? "busy" : undefined}>
       {form}
     </Welcome>
+  );
+}
+
+function Download({ name, done, size }: { name: string; done: number; size: number }) {
+  return (
+    <div className="sign-in-download">
+      <span>{Math.round(done / 1e6)} of {Math.round(size / 1e6)} MB</span>
+      <span>{Math.floor((100 * done) / size)}%</span>
+      <progress aria-label={name + " download"} value={done} max={size} />
+      <span className="sign-in-advice">The download continues if you leave this page.</span>
+    </div>
   );
 }

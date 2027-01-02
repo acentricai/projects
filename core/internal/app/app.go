@@ -39,7 +39,7 @@ type Config struct {
 	MachineOrigin, HostReleases string
 	// Only core-dev supplies a scripted account.
 	OpenAccounts func(context.Context, *store.DB, *events.Log, string) (*accounts.Service, error)
-	Providers    string // Bundled provider runtimes. Empty uses the source tree.
+	Providers    string // Bundled provider runtimes. Empty installs on first sign-in.
 	Inbound      string // Optional loopback IP:port behind Caddy.
 	State        string // Private directory with the database and operator.sock.
 	Client       string // Path of client.sock. Its directory decides who can reach it.

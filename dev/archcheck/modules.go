@@ -22,7 +22,7 @@ var modules = map[string]module{
 	"store":       {},
 	"events":      {"store"},
 	"provider":    {"internal/runtimes"},
-	"accounts":    {"store events provider provider/codex provider/claude provider/antigravity"},
+	"accounts":    {"store events provider provider/codex provider/claude provider/antigravity internal/runtimes"},
 	"hosts":       {"store link"},
 	"places":      {"link"},
 	"machines":    {"store events link hosts"},

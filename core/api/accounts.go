@@ -99,15 +99,17 @@ type AccountCode struct {
 
 // AccountLogin disappears on success or cancellation. Only code flow takes input.
 type AccountLogin struct {
-	ID        string             `json:"id"`
-	Provider  AccountProvider    `json:"provider"`
-	Account   id.Account         `json:"account,omitempty"`
-	Flow      AccountFlow        `json:"flow"`
-	Status    AccountLoginStatus `json:"status"`
-	URL       string             `json:"url,omitempty"`
-	UserCode  string             `json:"user_code,omitempty"`
-	ExpiresAt time.Time          `json:"expires_at,omitzero"`
-	Problem   string             `json:"problem,omitempty"` // invalid_code (try again), expired, runtime_unavailable or sign_in_failed.
+	ID           string             `json:"id"`
+	Provider     AccountProvider    `json:"provider"`
+	Account      id.Account         `json:"account,omitempty"`
+	Flow         AccountFlow        `json:"flow"`
+	Status       AccountLoginStatus `json:"status"`
+	DownloadSize int64              `json:"download_size,omitempty"` // Bytes, only while starting a missing program.
+	Downloaded   int64              `json:"downloaded,omitempty"`
+	URL          string             `json:"url,omitempty"`
+	UserCode     string             `json:"user_code,omitempty"`
+	ExpiresAt    time.Time          `json:"expires_at,omitzero"`
+	Problem      string             `json:"problem,omitempty"` // invalid_code (try again), expired, download_offline, download_space, download_failed, runtime_unavailable or sign_in_failed.
 }
 
 type AccountLoginStatus string

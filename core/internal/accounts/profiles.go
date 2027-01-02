@@ -1,7 +1,6 @@
 package accounts
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"os"
@@ -23,17 +22,34 @@ import (
 type Authenticator func(provider.Profile, provider.SignInFlow) (provider.Authenticator, error)
 
 // Open runs under Core's exclusive state lock. It starts no providers. An
-// empty providers directory argument uses the adapter's development defaults.
+// empty providers argument installs programs on first sign-in.
 func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers string) (*Service, error) {
 	var opts claude.Options
 	var agy, codexCLI string
-	if providers != "" {
+	var paths *programs
+	if providers == "" {
+		if !private(state) {
+			return nil, errProfile
+		}
+		var err error
+		paths, err = nativePrograms(filepath.Join(state, "runtimes"))
+		if err != nil {
+			return nil, err
+		}
+		codexCLI = paths.binary("codex")
+		agy = paths.binary("antigravity")
+		opts.NodePath = paths.binary("node")
+		opts.SDKDir, err = claude.SDKDir(paths.pins["claude"].Dir(paths.root))
+		if err != nil {
+			return nil, err
+		}
+	} else {
 		codexCLI = filepath.Join(providers, "codex", "codex")
 		agy = filepath.Join(providers, "agy", "agy")
 		opts.SDKDir = filepath.Join(providers, "claude")
 		opts.NodePath = filepath.Join(providers, "node", "bin", "node")
 	}
-	return OpenWith(ctx, db, log, state, map[string]Factory{
+	s, err := OpenWith(ctx, db, log, state, map[string]Factory{
 		"codex": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 			return codex.New(ctx, codex.Options{Profile: p, BinaryPath: codexCLI})
 		},
@@ -49,7 +65,7 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 		"codex": func(p provider.Profile, flow provider.SignInFlow) (provider.Authenticator, error) {
 			// The authenticator itself defers opening the CLI until the first
 			// request. Distinguish a missing installation from a failed login.
-			binary, err := exec.LookPath(cmp.Or(codexCLI, "codex"))
+			binary, err := exec.LookPath(codexCLI)
 			if err != nil {
 				return nil, errRuntime
 			}
@@ -64,6 +80,11 @@ func Open(ctx context.Context, db *store.DB, log *events.Log, state, providers s
 			return claude.NewAuthenticator(o)
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.programs = paths
+	return s, nil
 }
 
 // OpenWith is Open with other providers and sign-ins. Besides Open, only

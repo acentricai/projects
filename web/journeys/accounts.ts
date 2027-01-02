@@ -127,7 +127,7 @@ export function withAccounts(fake: Fake) {
 
   routes.set("POST /v1/account-logins", ({ body }) => {
     const { provider, account } = body as AccountSignIn;
-    if (accounts.login) throw new Failure("conflict");
+    if (accounts.login && accounts.login.status !== "failed") throw new Failure("conflict");
     const id = "login-" + ++logins;
     accounts.login =
       provider === "codex"
