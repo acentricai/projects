@@ -95,6 +95,17 @@ func (g Grants) check(c Choice) (Choice, *ModelGrant, error) {
 	return c, rule, nil
 }
 
+// Allows says whether the grants leave a choice possible. The provider may still refuse it.
+func (g Grants) Allows(c Choice) bool {
+	_, _, err := g.check(c)
+	return err == nil
+}
+
+// SameRule says whether two grants of a model allow the same.
+func SameRule(a, b *ModelGrant) bool {
+	return a != nil && b != nil && a.DisablePersistent == b.DisablePersistent && slices.Equal(a.DisabledReasoning, b.DisabledReasoning)
+}
+
 // resolve compares a choice with what the provider offers now.
 func (g *ModelGrant) resolve(ctx context.Context, p provider.Provider, c Choice) (Choice, error) {
 	m, err := g.model(ctx, p, c.Model, false)

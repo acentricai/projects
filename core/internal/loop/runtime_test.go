@@ -199,6 +199,41 @@ func TestRevocation(t *testing.T) {
 	w.settled(b)
 }
 
+// Grants give a stopped agent another chance only if they change something for it.
+func TestGrantsForStoppedAgent(t *testing.T) {
+	low := []provider.Reasoning{provider.ReasoningLow}
+	type rules = map[string]*accounts.ModelGrant
+	for _, tc := range []struct {
+		what          string
+		choice        accounts.Choice
+		before, after rules
+		again         bool
+	}{
+		{"its model is allowed again", accounts.Choice{}, rules{}, rules{scripted.Model: {}}, true},
+		{"its model is still not allowed", accounts.Choice{}, rules{"other": {}}, rules{}, false},
+		{"another model", accounts.Choice{}, rules{scripted.Model: {}}, rules{scripted.Model: {}, "other": {}}, false},
+		{"its level is allowed again", accounts.Choice{Reasoning: provider.ReasoningLow}, rules{scripted.Model: {DisabledReasoning: low}}, rules{scripted.Model: {}}, true},
+		{"another level", accounts.Choice{Reasoning: provider.ReasoningLow}, rules{scripted.Model: {DisabledReasoning: low, DisablePersistent: true}}, rules{scripted.Model: {DisabledReasoning: low}}, false},
+	} {
+		for _, p := range []Problem{SelectionDenied, ModelUnavailable, AuthenticationRequired} {
+			w := newWorld(t, nil)
+			a := w.member()
+			w.write(func(tx *store.Tx) error {
+				_, err := tx.Exec(`UPDATE agents SET reasoning=? WHERE id=?`, tc.choice.Reasoning, a.Agent)
+				return err
+			})
+			w.halt(a, p)
+			w.write(func(tx *store.Tx) error {
+				return w.loop.GrantsChanged(tx, []id.Agent{a.Agent}, accounts.Grants{w.account: tc.before}, accounts.Grants{w.account: tc.after})
+			})
+			again := tc.again && p != AuthenticationRequired
+			if got := w.status(a).Problem; (got == "") != again || got != "" && got != p {
+				t.Errorf("%s: %s became %q", tc.what, p, got)
+			}
+		}
+	}
+}
+
 func TestStillAllowed(t *testing.T) {
 	grants := func(g *accounts.ModelGrant) accounts.Grants { return accounts.Grants{"a": {"m": g}} }
 	low := []provider.Reasoning{provider.ReasoningLow}

@@ -14,10 +14,6 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 )
 
-func sameRule(a, b *accounts.ModelGrant) bool {
-	return a != nil && b != nil && a.DisablePersistent == b.DisablePersistent && slices.Equal(a.DisabledReasoning, b.DisabledReasoning)
-}
-
 // CheckGrantChanges asks for a fresh catalog only when granting access or
 // editing a rule. The owner can always revoke or retain an unavailable model.
 func CheckGrantChanges(ctx context.Context, ac *accounts.Service, k id.Account, before, inactive, next map[string]*accounts.ModelGrant) error {
@@ -30,12 +26,12 @@ func CheckGrantChanges(ctx context.Context, ac *accounts.Service, k id.Account, 
 			return accounts.ErrInvalid
 		}
 		old := before[key]
-		if sameRule(old, rule) {
+		if accounts.SameRule(old, rule) {
 			continue
 		}
 		if old == nil {
 			old = inactive[key]
-			if old != nil && !sameRule(old, rule) {
+			if old != nil && !accounts.SameRule(old, rule) {
 				return accounts.ErrDenied
 			}
 		}
@@ -109,10 +105,10 @@ func EditGrants(ctx context.Context, db *store.DB, ac *accounts.Service, group *
 	if err := db.Read(ctx, load); err != nil {
 		return current, err
 	}
-	if !maps.EqualFunc(current.Grants[k], in.Before, sameRule) {
+	if !maps.EqualFunc(current.Grants[k], in.Before, accounts.SameRule) {
 		return current, problem.Conflict
 	}
-	if maps.EqualFunc(in.Before, in.Next, sameRule) {
+	if maps.EqualFunc(in.Before, in.Next, accounts.SameRule) {
 		return current, nil
 	}
 	revision := current.Revision
