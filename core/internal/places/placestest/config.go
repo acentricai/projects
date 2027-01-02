@@ -3,6 +3,7 @@ package placestest
 import (
 	"crypto/sha256"
 	"fmt"
+
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
 )
@@ -13,5 +14,8 @@ func Config() *places.Registry {
 		s := NewSandboxes()
 		s.info.Owner = fmt.Sprintf("owner-%x", sha256.Sum256([]byte(key)))
 		return s
-	}, Enrollment: "personal", Enrolled: func(id.Machine, id.Host) places.Service { return NewComputer() }}
+	}, Enrollment: "personal", Enrolled: func(id.Machine, id.Host) places.Service {
+		// An enrolled computer does not offer a remote restart.
+		return struct{ places.Service }{NewComputer()}
+	}}
 }
