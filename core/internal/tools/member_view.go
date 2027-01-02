@@ -93,6 +93,7 @@ func machineState(st machines.Status, err error) (string, *failure) {
 type overview struct {
 	ID         id.Member `json:"id"`
 	Name       string    `json:"name"`
+	Topic      bool      `json:"topic"`  // The human works with it directly.
 	Active     []string  `json:"active"` // What works now, see the help of member list.
 	Paused     bool      `json:"paused"`
 	Archived   bool      `json:"archived"`
@@ -142,7 +143,7 @@ func inBackground(tx *store.Tx, agents []id.Agent) (map[id.Agent]bool, error) {
 // most, then that of the first agent.
 func (a activity) overview(p team.Family, broken *failure) (overview, *failure) {
 	st := a.loops[p.Agent]
-	v := overview{ID: p.Member, Name: p.Name, Active: []string{}, Paused: st.Paused, Archived: p.Archived, WaitingFor: waitingFor(st)}
+	v := overview{ID: p.Member, Name: p.Name, Topic: !p.Topic.IsZero(), Active: []string{}, Paused: st.Paused, Archived: p.Archived, WaitingFor: waitingFor(st)}
 	if broken == nil {
 		broken = agentFailure(st)
 	}
