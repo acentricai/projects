@@ -297,7 +297,49 @@ func (m Mail) deliver(tx *store.Tx, d messages.Draft, routed *team.Recipient, ch
 		}
 		to.Archived = false
 	}
-	return m.Messages.AppendTo(tx, d, to)
+	sent, err := m.Messages.AppendTo(tx, d, to)
+	if err != nil {
+		return messages.Message{}, err
+	}
+	// Whoever writes with the owner is one of the owner's topics.
+	switch {
+	case d.From.Role == team.Human && to.Role == team.Member:
+		err = m.Team.AddTopic(tx, to.Subject, sent.At)
+	case d.From.Role == team.Member && to.Role == team.Human:
+		err = m.Team.AddTopic(tx, d.From, sent.At)
+	}
+	return sent, err
+}
+
+// DecideTopics makes up for what a release without topics has left: before the first
+// upgrade, and after a failed one, when the previous release has worked for a while. Call
+// it before Core takes requests. Without such a release it changes nothing, because then
+// every message since a member was taken off has made it a topic already.
+func (m Mail) DecideTopics(ctx context.Context) error {
+	return m.DB.Write(ctx, func(tx *store.Tx) error {
+		all, err := team.TopicStates(tx)
+		if err != nil {
+			return err
+		}
+		for _, st := range all {
+			if st.Archived && st.Topic {
+				if err := m.Team.DropTopic(tx, st.Subject); err != nil {
+					return err
+				}
+			}
+			if st.Archived || st.Topic {
+				continue
+			}
+			since, err := messages.OwnerSince(tx, st.Member, st.Dropped)
+			if err == nil && !since.IsZero() {
+				err = m.Team.AddTopic(tx, st.Subject, since)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Reopen continues an archived member, or one subagent. A subagent that was archived

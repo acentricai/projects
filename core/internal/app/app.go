@@ -111,6 +111,9 @@ func Run(ctx context.Context, c Config) (err error) {
 	post := workflows.Mail{DB: db, Log: log, Accounts: ac, Team: group, Loop: engine, Messages: mail,
 		Automations: automations.New(db, log, mail, jobs, ms.Ready)}
 	members := workflows.Members{Mail: post, Machines: ms}
+	if err := post.DecideTopics(ctx); err != nil {
+		return err
+	}
 	native := &tools.Native{DB: db, Jobs: jobs, Bash: bash.New(jobs), Loop: engine, Mail: post, Machines: ms}
 	provision := workflows.Provisioning{Log: log, Machines: ms, Loop: engine}
 	callbacks := commands.Handlers{

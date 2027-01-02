@@ -21,6 +21,7 @@ type Family struct {
 	Creator   Role // Human or Manager.
 	Created   time.Time
 	Updated   time.Time // Its name, choice or archive, or with a new subagent.
+	Topic     time.Time // Since when it is a topic of the owner. Zero if it is none.
 	Subagents []Subject // The oldest first.
 }
 
@@ -54,7 +55,7 @@ func FindMember(tx *store.Tx, p id.Project, m id.Member) (Family, error) {
 func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 	rows, err := tx.Query(`SELECT CASE WHEN a.parent IS NULL THEN m.role ELSE 'subagent' END, m.project, m.id, a.id, coalesce(a.parent, ''),
  CASE WHEN a.parent IS NULL THEN m.name ELSE coalesce(a.name, '') END, m.machine, a.cwd, a.archived OR m.archived,
- m.account, a.model, a.reasoning, a.persistent, m.revision, m.creator, m.created, m.updated FROM agents a JOIN members m ON m.id = a.member
+ m.account, a.model, a.reasoning, a.persistent, m.revision, m.creator, m.created, m.updated, coalesce(m.topic_since, 0) FROM agents a JOIN members m ON m.id = a.member
  WHERE m.project=? AND (?='' OR m.id=?) ORDER BY m.role <> 'manager', m.created, m.id, a.parent IS NOT NULL, a.created, a.id`, p, m, m)
 	if err != nil {
 		return nil, err
@@ -63,10 +64,10 @@ func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 	var all []Family
 	for rows.Next() {
 		var x Family
-		var created, updated int64
+		var created, updated, topic int64
 		s := &x.Subject
 		if err := rows.Scan(&s.Role, &s.Project, &s.Member, &s.Agent, &s.Parent, &s.Name, &s.Machine, &s.Cwd, &s.Archived,
-			&x.Choice.Account, &x.Choice.Model, &x.Choice.Reasoning, &x.Choice.Persistent, &x.Revision, &x.Creator, &created, &updated); err != nil {
+			&x.Choice.Account, &x.Choice.Model, &x.Choice.Reasoning, &x.Choice.Persistent, &x.Revision, &x.Creator, &created, &updated, &topic); err != nil {
 			return nil, err
 		}
 		if s.Role == Subagent {
@@ -75,6 +76,9 @@ func families(tx *store.Tx, p id.Project, m id.Member) ([]Family, error) {
 			continue
 		}
 		x.Created, x.Updated = time.UnixMilli(created).UTC(), time.UnixMilli(updated).UTC()
+		if topic > 0 {
+			x.Topic = time.UnixMilli(topic).UTC()
+		}
 		all = append(all, x)
 	}
 	return all, rows.Err()

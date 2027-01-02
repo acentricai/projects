@@ -29,7 +29,7 @@ browser ──► Caddy ──► gateway ── client.sock ──► core ─�
 
 Machines and webhooks do not pass through Gateway, so they keep working while it restarts. With Gateway and the web client stopped, agents, timers and GitHub keep working too.
 
-**Terms.** A *Machine* is a computer that agents work on, a sandbox from Boat or a personal computer. The *Host* is our program on it. A *turn* is one run of a model until it stops. An *input* is something waiting for an agent: a message, a finished command, an alarm. *Steering* adds an input to a running turn. A *grant* allows a project to use an account and model, or a member to use a resource.
+**Terms.** A *Machine* is a computer that agents work on, a sandbox from Boat or a personal computer. The *Host* is our program on it. A *turn* is one run of a model until it stops. An *input* is something waiting for an agent: a message, a finished command, an alarm. *Steering* adds an input to a running turn. A *grant* allows a project to use an account and model, or a member to use a resource. A *topic* is a member that the owner works with directly. It becomes one when the two write to each other, and the state is the same on all devices.
 
 ## 2. Core's API
 
@@ -79,7 +79,7 @@ Core turns this into a `team.Caller`. Its zero value is refused everywhere, and 
 | `hosts` | Enrolled Hosts, their keys and live sessions, Host packages, install links |
 | `machines` with `boat` | Reserving, setting up, waking, updating and removing Machines. Templates. |
 | `commands` with `bash` | Running a command at most once and delivering its result |
-| `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants |
+| `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants. Which members are topics. |
 | `loop` | An agent's inputs, turns, waits and transcript |
 | `messages` | Conversations, attachments, read marks |
 | `resources` | External tool servers and who may use them. The Manager may use every resource of its project and grant it to members. The owner's address and credential stay hidden from it. |
@@ -149,7 +149,7 @@ Save the intent, act, save the result. **Only a new record may cause an outside 
 | Removing a Machine, revoking a resource | Repeated until confirmed |
 | GitHub token refresh | The old token works once. If the reply is lost, the owner is asked to reconnect. |
 
-**Startup order:** take the process lock, apply schemas, restore leases for unfinished commands, mark running turns uncertain, install all handlers, then accept connections and start workers. An offline Machine delays only its own work.
+**Startup order:** take the process lock, apply schemas, find the topics among the members that a release without them has left, restore leases for unfinished commands, mark running turns uncertain, install all handlers, then accept connections and start workers. An offline Machine delays only its own work.
 
 ### When an agent forgets to reply
 

@@ -11,6 +11,8 @@ var memberRoutes = []Route{
 	{Method: "GET", Path: "/v1/projects/{project}/members", For: Browser, Response: []Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members", For: Browser, Key: true, Request: CreateMember{}, Response: Member{}},
 	{Method: "POST", Path: "/v1/projects/{project}/members/{member}/resume", For: Browser, Response: Member{}},
+	// Takes it off the owner's topics, see Member.TopicSince. Repeating it is fine.
+	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}/topic", For: Browser},
 	// Continues without a turn of Member.Stuck. "busy" if something of the turn may still
 	// run, or if Core is just looking at it. Nothing changes if it is settled by now, so
 	// repeating the request is fine.
@@ -45,6 +47,13 @@ type Member struct {
 	PhaseSince time.Time `json:"phase_since,omitzero"`
 	// Turns that keep the member or a subagent from working until somebody acts.
 	Stuck []StuckTurn `json:"stuck,omitempty"`
+	// Since when it is one of the owner's topics, which the sidebar lists, the oldest
+	// first. Left out if it is none. A member becomes one when the owner and the member
+	// write to each other, or when the Manager says so. It stops being one when the owner
+	// or the Manager takes it off, or when it is archived. The Manager never is one.
+	TopicSince time.Time `json:"topic_since,omitzero"`
+	// When it or a subagent last did something in a turn. Left out if it never worked.
+	LastActive time.Time `json:"last_active,omitzero"`
 	// How its Machine is. A member can think and answer while it is not ready.
 	Machine MemberMachine `json:"machine"`
 	Unread  int64         `json:"unread"` // Message.Number of the newest unread message to the owner. 0 if there is none.
