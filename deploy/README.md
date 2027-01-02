@@ -142,8 +142,20 @@ serves their scripts to tabs that were open during an upgrade. Once a
 release is deleted, such a tab offers a reload instead.
 
 Rollback **does not rewind state**: that could repeat a command or a paid
-operation. Keep schema changes compatible with the previous release. Never
-edit a schema file already applied to a server you want to keep.
+operation. Never edit a schema file already applied to a server you want to
+keep.
+
+**Some upgrades change the database so that the previous release can't work
+with it any more.** The file `data` in a release is the number of the newest
+data it can read, also shown by `core data`. Every upgrade first makes its
+changes in a copy of the database, while the running release goes on working.
+If that fails, nothing has been stopped or changed. If the new release then still
+fails to start, the installer stops it and looks at the database. Only if the
+previous release can read it, that one starts again. Otherwise both stay stopped,
+and there are two ways on: install a release that fixes it, or return to the
+previous release and the copy from just before the upgrade, with the command that
+the installer prints. Returning loses everything that happened after that copy.
+The state of the failed upgrade is kept beside it, until you delete it.
 
 ### Daily and manual backups
 

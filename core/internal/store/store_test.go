@@ -330,6 +330,89 @@ func TestSchemaFiles(t *testing.T) {
 	}
 }
 
+// A change that the previous version can't work with.
+func TestBreakingSchemaFile(t *testing.T) {
+	first := fstest.MapFS{"schema/001.sql": {Data: []byte(`CREATE TABLE notes (id INTEGER PRIMARY KEY, text TEXT NOT NULL) STRICT;
+CREATE TABLE marks (note INTEGER NOT NULL REFERENCES notes (id) ON DELETE CASCADE) STRICT`)}}
+	with := func(second string) Schema {
+		return Schema{Module: "notes", Files: fstest.MapFS{"schema/001.sql": first["schema/001.sql"], "schema/002.sql": {Data: []byte(second)}}}
+	}
+	dir := privateDir(t)
+	old := Schema{Module: "notes", Files: first}
+	d := open(t, dir, old)
+	check(t, d.Write(t.Context(), func(tx *Tx) error {
+		_, err := tx.Exec(`INSERT INTO notes(id, text) VALUES(1, 'x'); INSERT INTO marks(note) VALUES(1)`)
+		return err
+	}))
+	check(t, d.Close())
+	const replace = `CREATE TABLE new (id INTEGER PRIMARY KEY, words TEXT NOT NULL) STRICT;
+INSERT INTO new SELECT id, text FROM notes%s; DROP TABLE notes; ALTER TABLE new RENAME TO notes`
+
+	// A change that loses a row which something refers to isn't made at all.
+	if err := Try(t.Context(), dir, with("-- data: 2\n"+fmt.Sprintf(replace, " WHERE id=7"))); err == nil || !strings.Contains(err.Error(), "marks") {
+		t.Fatal(err)
+	}
+	check(t, Try(t.Context(), dir, old))
+
+	next := with("-- data: 2\n" + fmt.Sprintf(replace, ""))
+	check(t, Try(t.Context(), dir, next))
+	d = open(t, dir, next)
+	var marks, on int
+	check(t, d.Read(t.Context(), func(tx *Tx) error {
+		return tx.QueryRow(`SELECT count(*) FROM marks m JOIN notes n ON n.id=m.note WHERE n.words='x'`).Scan(&marks)
+	}))
+	check(t, d.write.QueryRow(`PRAGMA foreign_keys`).Scan(&on))
+	if marks != 1 || on != 1 {
+		t.Fatal(marks, on)
+	}
+	check(t, d.Close())
+
+	if _, err := Open(t.Context(), dir, old); !errors.Is(err, ErrNewerData) {
+		t.Fatal("the previous version opened it", err)
+	}
+	check(t, Try(t.Context(), dir, next)) // Nothing was changed by that.
+	if err := Try(t.Context(), privateDir(t), next); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("tried a database that isn't there", err)
+	}
+}
+
+func TestDataNumbers(t *testing.T) {
+	module := func(name string, files ...string) Schema {
+		m := fstest.MapFS{}
+		for i, text := range files {
+			m[fmt.Sprintf("schema/%03d.sql", i+1)] = &fstest.MapFile{Data: []byte(text)}
+		}
+		return Schema{Module: name, Files: m}
+	}
+	for _, c := range []struct {
+		schemas []Schema
+		want    int // 0 if it is refused.
+	}{
+		{[]Schema{module("a", "SELECT 1")}, 1},
+		{[]Schema{module("a", "SELECT 1", "-- data: 3\nSELECT 1"), module("b", "SELECT 1", "-- data: 2\nSELECT 1")}, 3},
+		{[]Schema{module("a", "SELECT 1", "-- data: 2\nSELECT 1"), module("b", "SELECT 1", "-- data: 2\nSELECT 1")}, 0},
+		{[]Schema{module("a", "SELECT 1", "-- data: 3\nSELECT 1")}, 0},
+		{[]Schema{module("a", "SELECT 1", "-- data: 1\nSELECT 1")}, 0},
+		{[]Schema{module("a", "SELECT 1", "SELECT 1; -- data: 2\n")}, 0},
+	} {
+		got, err := Data(c.schemas...)
+		if got != c.want || (err == nil) != (c.want > 0) {
+			t.Errorf("%v: got %d, %v", c, got, err)
+		}
+	}
+
+	// Tests of a module open only what it needs.
+	check(t, open(t, privateDir(t), module("a", "SELECT 1", "-- data: 3\nSELECT 1")).Close())
+
+	// The tables of the store count too.
+	before := own
+	defer func() { own = before }()
+	own = module("store", "SELECT 1", "-- data: 2\nSELECT 1")
+	if got, err := Data(module("a", "SELECT 1")); got != 2 || err != nil {
+		t.Error(got, err)
+	}
+}
+
 func TestSlowWriteIsLogged(t *testing.T) {
 	var log bytes.Buffer
 	old := slog.Default()

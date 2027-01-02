@@ -45,14 +45,23 @@ type Config struct {
 	Client       string // Path of client.sock. Its directory decides who can reach it.
 }
 
+// schemas are in the order in which their tables refer to each other.
+var schemas = []store.Schema{events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
+	team.Schema, resources.Schema, loop.Schema, messages.Schema, automations.Schema}
+
+// Data is the number of the newest data that this version can work with.
+func Data() (int, error) { return store.Data(schemas...) }
+
+// Try makes this version's changes in a copy of the database, and starts nothing.
+func Try(ctx context.Context, dir string) error { return store.Try(ctx, dir, schemas...) }
+
 // Run starts Core and returns after ctx ends and everything has stopped.
 //
 // The order matters: lock and open the database, build the modules from the
 // bottom up, settle what the last run left behind, then accept connections and
 // start the workers. A module's constructor starts nothing.
 func Run(ctx context.Context, c Config) (err error) {
-	db, err := store.Open(ctx, c.State, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
-		team.Schema, resources.Schema, loop.Schema, messages.Schema, automations.Schema)
+	db, err := store.Open(ctx, c.State, schemas...)
 	if err != nil {
 		return err
 	}
