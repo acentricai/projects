@@ -185,19 +185,5 @@ func (s Places) Remove(ctx context.Context, p id.Place) error {
 // Backfill runs alongside Bootstrap and whenever a credential is connected.
 // A draft without credentials cannot give a project a usable place.
 func (s Places) Backfill(tx *store.Tx) error {
-	p, err := s.Registry.First(tx)
-	if errors.Is(err, problem.NotFound) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	c, err := s.Registry.Get(tx, p)
-	if err != nil {
-		return err
-	}
-	if c.State == "disconnected" {
-		return nil
-	}
-	return team.BackfillPlaces(tx, p)
+	return team.BackfillPlaces(tx, s.Registry)
 }

@@ -27,7 +27,7 @@ var modules = map[string]module{
 	"places":      {"store link hosts"},
 	"machines":    {"store events link hosts places"},
 	"commands":    {"store link machines"},
-	"team":        {"store events accounts"},
+	"team":        {"store events accounts places"},
 	"loop":        {"store events provider accounts team"},
 	"messages":    {"store events link team loop machines"},
 	"resources":   {"store events team"},

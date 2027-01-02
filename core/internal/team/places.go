@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )
@@ -52,11 +53,25 @@ func setPlaces(tx *store.Tx, p id.Project, places []id.Place) error {
 
 // BackfillPlaces runs once per old project, after the registry recovers any
 // environment key. An upgrade never opens a computer to members.
-func BackfillPlaces(tx *store.Tx, p id.Place) error {
+func BackfillPlaces(tx *store.Tx, registry *places.Registry) error {
+	p, err := registry.First(tx)
+	if errors.Is(err, problem.NotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c, err := registry.Get(tx, p)
+	if err != nil {
+		return err
+	}
+	if c.State == "disconnected" {
+		return nil
+	}
 	if _, err := tx.Exec(`INSERT INTO project_places(project,place,allowed) SELECT id,?,1 FROM projects WHERE NOT places_set ON CONFLICT(project,place) DO UPDATE SET allowed=1`, p); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`UPDATE projects SET places_set=1 WHERE NOT places_set`)
+	_, err = tx.Exec(`UPDATE projects SET places_set=1 WHERE NOT places_set`)
 	return err
 }
 

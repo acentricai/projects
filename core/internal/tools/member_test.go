@@ -50,6 +50,11 @@ func (offline) Machine(id.Host) (link.Machine, error) { return nil, link.ErrOffl
 
 func newOffice(t *testing.T) *office {
 	t.Helper()
+	return officeAt(t, placestest.Config())
+}
+
+func officeAt(t *testing.T, registry *places.Registry) *office {
+	t.Helper()
 	db := storetest.Open(t, events.Schema, accounts.Schema, places.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	log, o := events.New(), &office{t: t, turns: make(chan *scripted.Turn, 10)}
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(func(x *scripted.Turn) { o.turns <- x }).Open})
@@ -59,7 +64,7 @@ func newOffice(t *testing.T) *office {
 	o.account = string(account.ID)
 	o.loop, err = loop.New(t.Context(), db, log, ac)
 	o.check(err)
-	ms := machines.New(db, log, offline{}, placestest.Config())
+	ms := machines.New(db, log, offline{}, registry)
 	mail, err := messages.Open(t.Context(), db, log, o.loop, ms, storetest.Dir(t))
 	o.check(err)
 	o.Members = Members{Callers{DB: db, Machines: ms}, workflows.Members{Machines: ms,
@@ -165,7 +170,7 @@ func TestMemberCreateCLI(t *testing.T) {
 	for _, args := range [][]string{
 		nil, base[:2], base[:4], base[2:], append(base, "--machine-size", ""), append(base, "--machine-size", "bogus"), append(base, "--speed", "fast"),
 		append(base, "--persistent"), append(base, "--message", ""), append(base, "extra"), append(base, "--idempotency-key", ""), append(base, "--reasoning", "bogus"),
-		append(base, "--resource", ""),
+		append(base, "--resource", ""), append(base, "--place", "bogus"), append(base, "--folder", ""),
 	} {
 		o.call(o.create, problem.Invalid, args...)
 	}
@@ -252,7 +257,7 @@ func TestMemberTopicCLI(t *testing.T) {
 
 // A request without the option is the one that an earlier release has stored.
 func TestNewMemberWithoutTopic(t *testing.T) {
-	if data, err := json.Marshal(workflows.NewMember{}); err != nil || strings.Contains(string(data), "Topic") {
+	if data, err := json.Marshal(workflows.NewMember{}); err != nil || strings.Contains(string(data), "Topic") || strings.Contains(string(data), "Place") || strings.Contains(string(data), "Folder") {
 		t.Fatal(string(data), err)
 	}
 }

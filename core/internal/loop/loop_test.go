@@ -14,6 +14,7 @@ import (
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -143,7 +144,7 @@ func (w *world) runtime(ctx context.Context, p provider.Profile) (provider.Provi
 // open builds the modules as Core does when it starts.
 func (w *world) open() {
 	w.t.Helper()
-	db, err := store.Open(w.t.Context(), w.dir, events.Schema, accounts.Schema, team.Schema, Schema)
+	db, err := store.Open(w.t.Context(), w.dir, events.Schema, accounts.Schema, places.Schema, team.Schema, Schema)
 	check(w.t, err)
 	log := events.New()
 	p := &process{db: db, probes: w.probes, team: team.New(log), accounts: accounts.New(db, log, w.runtimes)}

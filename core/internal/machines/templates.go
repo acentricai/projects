@@ -98,7 +98,7 @@ func (s *Service) saveTemplate(tx *store.Tx, k templateKey, t *templateRecord) e
 func (s *Service) templateConnection(tx *store.Tx, place id.Place) (places.Connection, error) {
 	if place == "" {
 		var err error
-		place, err = s.defaultPlace(tx)
+		place, err = s.First(tx)
 		if errors.Is(err, problem.NotFound) {
 			return places.Connection{}, nil
 		}
@@ -164,7 +164,7 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 	}
 	place := in.Place
 	if place == "" {
-		place, err = s.ensureDefaultPlace(tx)
+		place, err = s.registry.EnsureFirst(tx)
 		if err != nil {
 			return Template{}, err
 		}
@@ -201,7 +201,7 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 		if c.State != "connected" {
 			return Template{}, problem.Unavailable.Errorf("connect a sandbox account before building a template")
 		}
-		t.Size, err = s.size(tx, place, size)
+		t.Size, err = s.Size(tx, place, size)
 		if err != nil {
 			return Template{}, err
 		}

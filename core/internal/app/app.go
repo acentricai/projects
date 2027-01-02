@@ -136,7 +136,8 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
-	engine.IsBoat = ms.IsBoat
+	engine.Environment = connections.Environment
+	placeRegistry.ReadHardware(ctx)
 	mail, err := messages.Open(ctx, db, log, engine, ms, c.State)
 	if err != nil {
 		return err

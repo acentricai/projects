@@ -103,17 +103,21 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 		}
 	} else {
 		if q.Place == "" {
-			q.Place, err = s.ensureDefaultPlace(tx)
+			q.Place, err = s.registry.EnsureFirst(tx)
 			if err != nil {
 				return "", err
 			}
 		}
-		q.Size, err = s.size(tx, q.Place, q.Size)
-		if err != nil {
+		if q.Folder != "" {
+			c, err := s.Place(tx, q.Place)
+			if err != nil {
+				return "", err
+			}
+			if c.Kind != "computer" || c.Machine != "" || q.Size != "" {
+				return "", problem.Invalid.Errorf("choose a folder on a computer or a sandbox size")
+			}
+		} else if q.Size, err = s.Size(tx, q.Place, q.Size); err != nil {
 			return "", err
-		}
-		if q.Folder != "" && q.Size != "" {
-			return "", problem.Invalid.Errorf("choose a folder or a size, not both")
 		}
 		token = rand.Text()
 	}

@@ -17,7 +17,7 @@ func (s *Service) usePlace(t *testing.T, service places.Service) id.Place {
 			return err
 		}
 		var err error
-		p, err = s.defaultPlace(tx)
+		p, err = s.First(tx)
 		return err
 	}); err != nil {
 		t.Fatal(err)

@@ -13,6 +13,7 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/team"
@@ -22,7 +23,7 @@ import (
 // still be that message, and no number may come back.
 func TestNumbersFromBefore(t *testing.T) {
 	dir := storetest.Dir(t)
-	below := []store.Schema{events.Schema, accounts.Schema, hosts.Schema, storetest.Until(t, machines.Schema, 1), team.Schema, loop.Schema}
+	below := []store.Schema{events.Schema, accounts.Schema, hosts.Schema, storetest.Until(t, machines.Schema, 1), places.Schema, team.Schema, loop.Schema}
 	before, after := append(slices.Clone(below), storetest.Until(t, Schema, 1)), append(slices.Clone(below), Schema)
 	db, err := store.Open(t.Context(), dir, before...)
 	check(t, err)

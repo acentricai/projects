@@ -25,7 +25,7 @@ type Members struct {
 func RegisterMembers(r *Registry, m Members) error {
 	add := func(path, args, summary, details string, stdin bool, run func(context.Context, workflows.Who, Call) (any, error)) error {
 		return r.Register(Command{
-			Path: "member " + path, Args: args, Summary: summary, Details: details, Stdin: stdin,
+			Path: path, Args: args, Summary: summary, Details: details, Stdin: stdin,
 			Allowed: func(ctx context.Context, h id.Host) bool {
 				who, err := m.Lookup(ctx, h)
 				return err == nil && who.Role == team.Manager
@@ -46,32 +46,34 @@ func RegisterMembers(r *Registry, m Members) error {
 		})
 	}
 	return errors.Join(
-		add("create", "--name NAME --account ID --model ID [--reasoning LEVEL] [--machine-size SIZE] [--resource NAME]... [--message TEXT] [--attach PATH]... [--topic] [--idempotency-key KEY]",
+		add("place list", "", "Show the places available for members and where you work.",
+			"Use the ID of a place with for_members=true. Computer memory and disk are bytes. Load is the last minute's average in cores. Members and active model turns are from this project only. Model turns run on Core, not on the member's Machine. Inspection does not wake Machines.", false, m.listPlaces),
+		add("member create", "--name NAME --account ID --model ID [--reasoning LEVEL] [--place ID] [--folder PATH] [--machine-size SIZE] [--resource NAME]... [--message TEXT] [--attach PATH]... [--topic] [--idempotency-key KEY]",
 			"Start an independent member on a fresh Machine.",
-			"Choose a granted account and model with tools account list and tools account models ACCOUNT. Reasoning prefers high when available. Use --reasoning persistent where supported. Machine size defaults to the project setting. Override it for this member with small, default, large or xlarge. Repeat --resource to grant resources that you may delegate. Pass the brief with --message or pipe it using --stdin. Omit both for an idle member. Repeat --attach to send files or directories of yours with the brief, by their absolute or ~/ paths. The member gets no prior conversation. Use --topic if the human wants to work with the member directly. Provisioning runs concurrently with inference. Repeat the same request and idempotency key to recover a lost response.",
+			"Choose a granted account and model with tools account list and tools account models ACCOUNT. Reasoning prefers high when available. Use --reasoning persistent where supported. Use tools place list to choose --place when more than one place is granted. On a computer, --folder selects a relative folder under Acentric or an absolute path; omit it for a new folder. For a sandbox, --machine-size overrides the project setting with one of its listed sizes. Repeat --resource to grant resources that you may delegate. Pass the brief with --message or pipe it using --stdin. Omit both for an idle member. Repeat --attach to send files or directories of yours with the brief, by their absolute or ~/ paths. The member gets no prior conversation. Use --topic if the human wants to work with the member directly. Provisioning runs concurrently with inference. Repeat the same request and idempotency key to recover a lost response.",
 			true, m.create),
-		add("list", "[--active] [--paused] [--archived] [--error] [--after CURSOR] [--limit N]",
+		add("member list", "[--active] [--paused] [--archived] [--error] [--after CURSOR] [--limit N]",
 			"List unarchived members or use --archived for archived members only.",
 			"Returns members in creation order. The active array can include agent (primary loop), subagents (child loops) and background_commands. An empty array means idle. A paused member can still have active work. Use --active=false to find idle members. topic says whether the human works with the member directly. --error matches failures, including a subagent or Machine failure. Automatic waits are separate. Combine filters. Pass next_cursor as --after for the next page (default 100, maximum 1000).",
 			false, m.list),
-		add("get", "ID", "Inspect a member's assignment, Machine, subagents and current activity.",
+		add("member get", "ID", "Inspect a member's assignment, Machine, subagents and current activity.",
 			"Includes running Bash command previews, waits and failures when present. waiting_for manual_resume means that the choice has changed since a limit stopped the agent: a message or member resume continues it.", false, m.get),
-		add("usage", "ID", "Show token totals for a member and its subagents, broken down by agent, provider, model and account.",
+		add("member usage", "ID", "Show token totals for a member and its subagents, broken down by agent, provider, model and account.",
 			"Accepts archived members and your own member ID. A null count means no measurements. Missing counts finished turns without that measurement. Pending turns are separate.", false, m.usage),
-		add("update", "ID [--name NAME] [--topic] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
+		add("member update", "ID [--name NAME] [--topic] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
 			"--topic puts the member on the human's list of topics, and --topic=false takes it off. That changes nothing else about the member. Changing accounts requires --model. Subagents keep compatible settings or inherit the member's new selection. A new model prefers high when available. Use --reasoning persistent where supported. Active turns finish on their original selection. Resume separately after a pause or a limit.",
 			false, m.update),
-		add("pause", "ID", "Pause the primary agent. Subagents and dispatched commands continue.", "", false, m.control("paused", true, m.Work.Pause)),
-		add("resume", "ID", "Resume pending work in the primary agent.",
+		add("member pause", "ID", "Pause the primary agent. Subagents and dispatched commands continue.", "", false, m.control("paused", true, m.Work.Pause)),
+		add("member resume", "ID", "Resume pending work in the primary agent.",
 			"Retries a provider wait immediately. If there is no pending work the agent stays idle. A direct message also clears a pause.", false, m.control("paused", false, m.Work.Resume)),
-		add("abandon", "ID --turn RUN", "Continue without a turn that Core cannot settle.",
+		add("member abandon", "ID --turn RUN", "Continue without a turn that Core cannot settle.",
 			"Use the stuck_turn that member get shows for the member or one of its subagents. Its messages are delivered again, and the agent hears what the turn did, so that it can check before it repeats anything. The turn may have finished after all, and then its answer is lost. So wait or fix the account first if you can. Refused while something of the turn may still run.", false, m.abandon),
-		add("archive", "ID", "Interrupt the member and its subagents and suspend automations. Keep the Machine and dispatched commands.",
+		add("member archive", "ID", "Interrupt the member and its subagents and suspend automations. Keep the Machine and dispatched commands.",
 			"", false, m.control("archived", true, m.Work.Archive)),
-		add("unarchive", "ID", "Reopen the member and its automations. Preserve individual pauses and provider waits.",
+		add("member unarchive", "ID", "Reopen the member and its automations. Preserve individual pauses and provider waits.",
 			"", false, m.control("archived", false, m.Work.Reopen)),
-		add("setup logs", "ID", "Read the member's latest setup command output.", "", false, m.setupLogs),
-		add("setup retry", "ID [--latest]", "Retry failed provisioning on the same Machine.",
+		add("member setup logs", "ID", "Read the member's latest setup command output.", "", false, m.setupLogs),
+		add("member setup retry", "ID [--latest]", "Retry failed provisioning on the same Machine.",
 			"Reuse the saved setup script. After a script failure, use --latest to retry with the current project machine-setup script.", false, m.setupRetry),
 	)
 }
@@ -111,12 +113,22 @@ func (m Members) create(ctx context.Context, who workflows.Who, call Call) (any,
 	if err != nil {
 		return nil, err
 	}
-	state, _ := machineState(m.Machines.Status(ctx, member.Machine))
+	st, err := m.Machines.Status(ctx, member.Machine)
+	state, _ := machineState(st, err)
+	// Creation has committed. Even on replay, inspect only the actual
+	// assignment and never turn a failed inspection into a failed hire.
+	var place *placeDetail
+	if st.Place != "" {
+		if details, err := m.placeDetails(ctx, who, st.Place); err == nil && len(details) == 1 {
+			place = &details[0]
+		}
+	}
 	return struct {
-		ID    id.Member `json:"id"`
-		Name  string    `json:"name"`
-		State string    `json:"machine_state"`
-	}{member.Member, member.Name, state}, nil
+		ID    id.Member    `json:"id"`
+		Name  string       `json:"name"`
+		State string       `json:"machine_state"`
+		Place *placeDetail `json:"place,omitempty"`
+	}{member.Member, member.Name, state, place}, nil
 }
 
 func parseNewMember(call Call) (n workflows.NewMember, key string, err error) {
@@ -125,6 +137,8 @@ func parseNewMember(call Call) (n workflows.NewMember, key string, err error) {
 	account := f.String("account", "", "")
 	f.StringVar(&n.Choice.Model, "model", "", "")
 	level := f.String("reasoning", "", "")
+	place := f.String("place", "", "")
+	f.StringVar(&n.Folder, "folder", "", "")
 	f.StringVar(&n.Size, "machine-size", "", "")
 	f.Var((*paths)(&n.Resources), "resource", "")
 	f.StringVar(&n.Message, "message", "", "")
@@ -136,6 +150,12 @@ func parseNewMember(call Call) (n workflows.NewMember, key string, err error) {
 	}
 	if !f.set["name"] || !f.set["account"] || !f.set["model"] || f.set["message"] && call.Stdin != nil {
 		return n, "", errUsage
+	}
+	if f.set["place"] {
+		n.Place, err = id.Parse[id.Place](*place)
+		if err != nil {
+			return n, "", err
+		}
 	}
 	n.Name = strings.TrimSpace(n.Name)
 	n.Choice.Account = id.Account(*account)

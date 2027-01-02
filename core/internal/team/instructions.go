@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/store"
 )
 
@@ -25,9 +26,23 @@ var capabilitiesPrompt string
 //go:embed prompts/turns.md
 var turnsPrompt string
 
+// PlaceSummary is deliberately stable. Load, available resources and
+// other members belong in tools outputs, not the prompt prefix.
+type PlaceSummary struct {
+	ID           id.Place `json:"id"`
+	Name         string   `json:"name"`
+	Kind         string   `json:"kind"`
+	System       string   `json:"system,omitempty"`
+	Cores        int      `json:"cores,omitempty"`
+	Memory       int64    `json:"memory,omitempty"`
+	ForMembers   bool     `json:"for_members"`
+	YouWorkHere  bool     `json:"you_work_here"`
+	CoreRunsHere bool     `json:"core_runs_here"`
+}
+
 // Instructions leaves the saved instructions intact and refreshes the trailing
 // metadata in the same snapshot used to admit this turn, even on session reuse.
-func Instructions(tx *store.Tx, who Subject, now time.Time, boat bool) (string, error) {
+func Instructions(tx *store.Tx, who Subject, now time.Time, sandbox bool, places ...PlaceSummary) (string, error) {
 	var own, member, creator, project, zone string
 	err := tx.QueryRow(`SELECT a.instructions, m.name, m.creator, p.name, p.timezone
  FROM agents a JOIN members m ON m.id=a.member JOIN projects p ON p.id=m.project WHERE a.id=?`, who.Agent).Scan(&own, &member, &creator, &project, &zone)
@@ -41,13 +56,16 @@ func Instructions(tx *store.Tx, who Subject, now time.Time, boat bool) (string, 
 		return "", err
 	}
 	env["current_date"] = now.In(place).Format(time.DateOnly)
-	if boat {
+	if sandbox {
 		env["machine"] = "Linux sandbox with root privileges and internet access"
 	}
 	var role string
 	switch who.Role {
 	case Manager:
 		role = managerPrompt
+		if len(places) > 0 {
+			env["places"] = places
+		}
 		env["project_id"] = string(who.Project)
 		topics, more, err := newestTopics(tx, who.Project)
 		if err != nil {
