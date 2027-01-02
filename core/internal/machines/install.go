@@ -42,6 +42,31 @@ func (d Deployment) Accept(ctx context.Context, reg hosts.Registration, version 
 func (d Deployment) Probe(ctx context.Context, h id.Host) error  { return d.Core.Probe(ctx, h) }
 func (d Deployment) Revoke(ctx context.Context, h id.Host) error { return d.Core.Revoke(ctx, h) }
 
+// A place that manages its own program can change versions between
+// attempts. Ask it again on recovery, even if we already have a Machine.
+func (s *Service) programVersion(ctx context.Context, r record) (string, error) {
+	if r.Folder != "" {
+		service, err := s.connection(ctx, r.Place)
+		if err != nil {
+			return "", err
+		}
+		info, err := service.Check(ctx)
+		if err != nil {
+			return "", err
+		}
+		if info.Version == "" {
+			return "", problem.Invalid.Errorf("the place does not provide a Host for this folder")
+		}
+		return info.Version, nil
+	}
+	// The previous bundle may no longer be present after a Core upgrade.
+	version, err := s.handlers.Installer.Release(r.Version)
+	if errors.Is(err, os.ErrNotExist) && hosts.Newer(s.bundled, r.Version) {
+		return s.bundled, nil
+	}
+	return version, err
+}
+
 // Each external call follows a durable checkpoint. Only fixed stage names
 // can become failure reasons; provider errors may carry private endpoints.
 func (s *Service) prepare(ctx context.Context, r *record) string {
@@ -58,17 +83,16 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 		}
 		return ""
 	}
-	// A retry after a Core upgrade keeps the allocation. Its old release
-	// directory may no longer be present. Only advance to a verified newer
-	// bundle, and checkpoint that choice before using the installer.
-	version, err := installer.Release(r.Version)
-	if errors.Is(err, os.ErrNotExist) && hosts.Newer(s.bundled, r.Version) {
-		version = s.bundled
-		r.Version = version
-		err = s.db.Write(ctx, func(tx *store.Tx) error { return s.save(tx, *r) })
-	}
+	version, err := s.programVersion(ctx, *r)
 	if err != nil {
 		return setupFailure(r.ID, "release", err)
+	}
+	if r.started != 0 && version != r.Version {
+		// Checkpoint the replacement without starting a new allocation.
+		r.Version = version
+		if err := s.db.Write(ctx, func(tx *store.Tx) error { return s.save(tx, *r) }); err != nil {
+			return setupFailure(r.ID, "release", err)
+		}
 	}
 	// Do not consume the lease or start the idempotency window until
 	// an in-flight clear has settled. Never wait inside the writer.
@@ -78,7 +102,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 		next.Version = version
 		next.started = time.Now().UnixMilli()
 		err = s.db.Write(ctx, func(tx *store.Tx) error {
-			if s.handlers.Template != nil && r.Project != "" {
+			if r.usesBundle() && s.handlers.Template != nil && r.Project != "" {
 				snapshot, err := s.handlers.Template(tx, r.ID, r.Project, r.Place)
 				if err != nil {
 					return err
@@ -106,7 +130,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 		if err != nil {
 			return setupFailure(r.ID, "allocation", err)
 		}
-		env, err := service.Create(ctx, r.ref(), places.Options{Size: r.Size, Template: r.snapshot, Folder: r.folder})
+		env, err := service.Create(ctx, r.ref(), places.Options{Size: r.Size, Template: r.snapshot, Folder: r.Folder})
 		if err != nil || env == "" {
 			return setupFailure(r.ID, "allocation", err)
 		}
@@ -188,6 +212,9 @@ func (s *Service) install(ctx context.Context, r *record, version string) error 
 }
 
 func setupFailure(m id.Machine, step string, err error) string {
+	if errors.Is(err, problem.Offline) {
+		step = "offline"
+	}
 	return machineFailure(m, "Machine setup failed", step, err)
 }
 
@@ -202,7 +229,7 @@ func machineFailure(m id.Machine, message, step string, err error) string {
 		attrs = append(attrs, "place", details)
 	} else {
 		kind := fmt.Sprintf("%T", err)
-		for _, known := range []error{context.DeadlineExceeded, context.Canceled, os.ErrNotExist, os.ErrPermission, link.ErrInvalid, link.ErrConflict, link.ErrUnavailable, link.ErrOffline, link.ErrDenied, problem.Invalid, problem.Conflict, problem.Unavailable} {
+		for _, known := range []error{context.DeadlineExceeded, context.Canceled, os.ErrNotExist, os.ErrPermission, link.ErrInvalid, link.ErrConflict, link.ErrUnavailable, link.ErrOffline, link.ErrDenied, problem.Invalid, problem.Conflict, problem.Unavailable, problem.Offline} {
 			if errors.Is(err, known) {
 				kind = known.Error()
 				break

@@ -103,3 +103,11 @@ func (s *Service) DropTemplateRevisions(tx *store.Tx, p id.Place) error {
 	_, err := tx.Exec(`DELETE FROM templates WHERE place=? AND `+clearedTemplate, p)
 	return err
 }
+func (s *Service) Size(tx *store.Tx, p id.Place, size string) (string, error) {
+	return s.size(tx, p, size)
+}
+func (s *Service) Place(tx *store.Tx, p id.Place) (places.Connection, error) {
+	return s.registry.Get(tx, p)
+}
+func (s *Service) First(tx *store.Tx) (id.Place, error)       { return s.defaultPlace(tx) }
+func (s *Service) EnsureFirst(tx *store.Tx) (id.Place, error) { return s.ensureDefaultPlace(tx) }

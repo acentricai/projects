@@ -71,7 +71,9 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 		powerFailed := err != nil
 		if waking && !draining {
 			if powerFailed {
-				err = problem.Unavailable.Errorf("Could not wake the Machine. Try again.")
+				if !errors.Is(err, problem.Offline) {
+					err = problem.Unavailable.Errorf("Could not wake the Machine. Try again.")
+				}
 			} else {
 				// One deadline after power for both route verification and the
 				// live connection. Either can see a minute-long cooldown. Leave

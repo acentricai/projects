@@ -30,6 +30,8 @@ type Who func(*store.Tx) (team.Subject, error)
 
 // NewMember is a request for a member. Its JSON tells a retry from another request.
 type NewMember struct {
+	Place   id.Place `json:",omitempty"`
+	Folder  string   `json:",omitempty"`
 	Name    string
 	Choice  accounts.Choice
 	Prefer  bool            // Core chooses the reasoning. Choice has only an account and a model.
@@ -175,14 +177,27 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 	if err := s.settled(tx, by.Project); err != nil {
 		return team.Subject{}, err
 	}
-	size, setup, err := team.Sandbox(tx, by.Project)
+	place, err := MemberPlace(tx, s.Machines, by.Project, n.Place)
 	if err != nil {
 		return team.Subject{}, err
 	}
-	if n.Size != "" {
-		size = n.Size
+	size, setup, err := team.SandboxAt(tx, by.Project, place)
+	if err != nil {
+		return team.Subject{}, err
 	}
-	machine, err := s.Machines.Reserve(tx, machines.Spec{Project: by.Project, Size: size, SetupScript: setup})
+	project, err := team.ProjectByID(tx, by.Project)
+	if err != nil {
+		return team.Subject{}, err
+	}
+	spec, err := placement(tx, s.Machines, by.Project, place, project.Name, n.Name, n.Size, n.Folder)
+	if err != nil {
+		return team.Subject{}, err
+	}
+	if spec.Folder == "" && spec.Size == "" {
+		spec.Size = size
+	}
+	spec.SetupScript = setup
+	machine, err := s.Machines.Reserve(tx, spec)
 	if err != nil {
 		return team.Subject{}, err
 	}

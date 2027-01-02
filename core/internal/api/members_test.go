@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/v2"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -49,7 +50,8 @@ func TestOwnerMembers(t *testing.T) {
 	check(t, err)
 	engine, err := loop.New(t.Context(), db, log, ac)
 	check(t, err)
-	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config())
+	registry := placestest.Config()
+	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}}, registry)
 	mail, err := messages.Open(t.Context(), db, log, engine, ms, storetest.Dir(t))
 	check(t, err)
 	work := workflows.Members{Machines: ms, Mail: workflows.Mail{DB: db, Log: log, Accounts: ac, Team: team.New(log), Loop: engine, Messages: mail,
@@ -61,12 +63,14 @@ func TestOwnerMembers(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		manager, err = work.Team.CreateProject(tx, team.NewProject{Name: "One", Grants: accounts.Grants{account.ID: {scripted.Model: {}}},
+		manager, err = work.Team.CreateProject(tx, team.NewProject{Name: "One", Places: &[]id.Place{}, Grants: accounts.Grants{account.ID: {scripted.Model: {}}},
 			Manager: team.NewMember{Machine: m, Choice: accounts.Choice{Account: account.ID, Model: scripted.Model}}})
 		return err
 	})
 
 	handlers := Members(work)
+	maps.Copy(handlers, Places(workflows.Places{DB: db, Log: log, Registry: registry, Machines: ms}))
+	maps.Copy(handlers, Projects(db, log, ac, ms, work.Team))
 	var routes []api.Route
 	for _, r := range api.Routes {
 		if handlers[r.Pattern()] != nil {
@@ -98,16 +102,28 @@ func TestOwnerMembers(t *testing.T) {
 
 	choice := api.Choice{Account: account.ID, Model: scripted.Model, Reasoning: "low"}
 	content := "Read the\n report " + strings.Repeat("ä", 60)
+	var place api.Place
+	call(client, "POST", "/v1/places", "place", api.ConnectPlace{Provider: "test", Name: "Work", Key: "test-value"}, 200, &place)
+	create := api.CreateMember{Content: content, Choice: choice, Place: place.ID}
+	call(client, "POST", path, "a", create, 403, nil)
+	var project api.Project
+	base := "/v1/projects/" + string(manager.Project)
+	call(client, "GET", base, "", nil, 200, &project)
+	call(client, "PATCH", base, "", api.EditProject{Revision: project.Revision, Places: &[]id.Place{place.ID}}, 200, nil)
 	var first, again, second api.Member
-	call(client, "POST", path, "a", api.CreateMember{Content: content, Choice: choice}, 200, &first)
+	call(client, "POST", path, "a", create, 200, &first)
+	if first.Place != place.ID {
+		t.Fatal("member did not get the requested place")
+	}
 	if first.Role != api.RoleMember || first.Name != "Read the report "+strings.Repeat("ä", 43)+"…" || first.Choice != choice || !first.Busy || first.Stop != nil || first.Machine != (api.MemberMachine{State: api.MachineStarting}) {
 		t.Fatalf("%+v", first)
 	}
-	call(client, "POST", path, "a", api.CreateMember{Content: content, Choice: choice}, 200, &again)
+	call(client, "POST", path, "a", create, 200, &again)
 	if !reflect.DeepEqual(again, first) {
 		t.Fatalf("created another one: %+v", again)
 	}
-	call(client, "POST", path, "a", api.CreateMember{Content: "other", Choice: choice}, 409, nil)
+	call(client, "POST", path, "a", api.CreateMember{Content: content, Choice: choice}, 409, nil)
+	call(client, "POST", path, "a", api.CreateMember{Content: "other", Choice: choice, Place: place.ID}, 409, nil)
 	if first.TopicSince.IsZero() || !first.LastActive.IsZero() {
 		t.Fatalf("not a topic, or it has worked already: %+v", first)
 	}

@@ -13,16 +13,18 @@ import (
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )
 
-// Project verifies existence and returns the current sandbox size. Notice
-// commits with settlement; it should return nil for a deleted project.
+// Project verifies existence and returns the size at this place and the
+// project setup script. Notice commits with settlement; it should return
+// nil for a deleted project.
 type TemplateHandlers struct {
-	Project     func(*store.Tx, id.Project) (string, error)
+	Project     func(*store.Tx, id.Project, id.Place) (size, setup string, err error)
 	Environment func(context.Context) (map[string]string, error)
-	Notice      func(tx *store.Tx, project id.Project, key, text string) error
+	Notice      func(tx *store.Tx, project id.Project, place id.Place, key, text string) error
 }
 
 type Template struct {
@@ -42,6 +44,7 @@ type TemplateAction struct {
 	Action   string
 	Revision int64
 	Script   *string
+	Place    id.Place `json:",omitzero"` // Omission preserves old request digests.
 }
 
 type templateKey struct {
@@ -90,21 +93,50 @@ func (s *Service) saveTemplate(tx *store.Tx, k templateKey, t *templateRecord) e
 	return s.log.Touch(tx, events.Project, string(k.project))
 }
 
+// A project can keep a draft before connecting its first sandbox account.
+// Discover capabilities from the connection, without contacting the place.
+func (s *Service) templateConnection(tx *store.Tx, place id.Place) (places.Connection, error) {
+	if place == "" {
+		var err error
+		place, err = s.defaultPlace(tx)
+		if errors.Is(err, problem.NotFound) {
+			return places.Connection{}, nil
+		}
+		if err != nil {
+			return places.Connection{}, err
+		}
+	}
+	c, err := s.registry.Get(tx, place)
+	if err != nil {
+		return c, err
+	}
+	if _, ok := c.Service.(places.Templates); !ok {
+		return c, problem.Invalid.Errorf("this place does not support templates")
+	}
+	return c, nil
+}
+
+func (s *Service) SupportsTemplates(tx *store.Tx, place id.Place) bool {
+	_, err := s.templateConnection(tx, place)
+	return err == nil
+}
+
 func (s *Service) Template(tx *store.Tx, p id.Project) (Template, error) {
+	return s.TemplateAt(tx, p, "")
+}
+
+func (s *Service) TemplateAt(tx *store.Tx, p id.Project, place id.Place) (Template, error) {
 	if s.handlers.Templates.Project == nil {
 		return Template{}, problem.Unavailable
 	}
-	if _, err := s.handlers.Templates.Project(tx, p); err != nil {
-		return Template{}, err
-	}
-	place, err := s.defaultPlace(tx)
-	if errors.Is(err, problem.NotFound) {
-		return Template{Revision: 1, State: "idle"}, nil
-	}
+	c, err := s.templateConnection(tx, place)
 	if err != nil {
 		return Template{}, err
 	}
-	t, err := loadTemplate(tx, templateKey{p, place})
+	if _, _, err := s.handlers.Templates.Project(tx, p, c.ID); err != nil {
+		return Template{}, err
+	}
+	t, err := loadTemplate(tx, templateKey{p, c.ID})
 	return t.Template, err
 }
 
@@ -116,25 +148,39 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 		return Template{}, problem.Invalid
 	}
 	req := store.Request{Scope: string(p), Actor: actor, Operation: "templates.change", Key: key, Digest: sha256.Sum256(data)}
-	_, found, err := store.Replay(tx, req)
+	result, found, err := store.Replay(tx, req)
 	if err != nil {
 		return Template{}, err
+	}
+	if found {
+		// Older receipts stored just the project and used the first place.
+		if result == string(p) {
+			return s.Template(tx, p)
+		}
+		return s.TemplateAt(tx, p, id.Place(result))
 	}
 	if s.handlers.Templates.Project == nil {
 		return Template{}, problem.Unavailable
 	}
-	size, err := s.handlers.Templates.Project(tx, p)
+	place := in.Place
+	if place == "" {
+		place, err = s.ensureDefaultPlace(tx)
+		if err != nil {
+			return Template{}, err
+		}
+	}
+	c, err := s.templateConnection(tx, place)
 	if err != nil {
 		return Template{}, err
 	}
-	place, err := s.ensureDefaultPlace(tx)
+	size, _, err := s.handlers.Templates.Project(tx, p, place)
 	if err != nil {
 		return Template{}, err
 	}
 	k := templateKey{p, place}
 	t, err := loadTemplate(tx, k)
-	if err != nil || found {
-		return t.Template, err
+	if err != nil {
+		return Template{}, err
 	}
 	if in.Revision <= 0 || (in.Action == "update") != (in.Script != nil) {
 		return Template{}, problem.Invalid
@@ -152,11 +198,7 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 		if strings.TrimSpace(t.Script) == "" {
 			return Template{}, problem.Invalid.Errorf("expected a nonempty draft")
 		}
-		connected, err := s.Connected(tx)
-		if err != nil {
-			return Template{}, err
-		}
-		if !connected {
+		if c.State != "connected" {
 			return Template{}, problem.Unavailable.Errorf("connect a sandbox account before building a template")
 		}
 		t.Size, err = s.size(tx, place, size)
@@ -182,7 +224,7 @@ func (s *Service) ChangeTemplate(tx *store.Tx, p id.Project, in TemplateAction, 
 	if err := s.saveTemplate(tx, k, &t); err != nil {
 		return Template{}, err
 	}
-	if err := store.Save(tx, req, string(p)); err != nil {
+	if err := store.Save(tx, req, string(place)); err != nil {
 		return Template{}, err
 	}
 	if t.Busy {

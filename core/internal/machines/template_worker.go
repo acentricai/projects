@@ -325,10 +325,10 @@ func (s *Service) finishTemplate(ctx context.Context, k templateKey, t *template
 		if !notify || s.handlers.Templates.Notice == nil {
 			return nil
 		}
-		msg := "Project template built. Future sandboxes will start from it."
+		msg := fmt.Sprintf("Project template built at %s. Future sandboxes there will start from it.", k.place)
 		if t.Error != "" {
-			msg = "Project template build failed. " + t.Error + " See tools project template logs."
+			msg = fmt.Sprintf("Project template build failed. %s See: tools project template logs --place %s", t.Error, k.place)
 		}
-		return s.handlers.Templates.Notice(tx, k.project, fmt.Sprintf("template:%s:%s:%d", k.project, k.place, t.Revision), msg)
+		return s.handlers.Templates.Notice(tx, k.project, k.place, fmt.Sprintf("template:%s:%s:%d", k.project, k.place, t.Revision), msg)
 	})
 }

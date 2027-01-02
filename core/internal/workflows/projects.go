@@ -16,11 +16,32 @@ func CreateProject(tx *store.Tx, ms *machines.Service, group *team.Service, req 
 	if prior, ok, err := store.Replay(tx, req); ok || err != nil {
 		return id.Project(prior), err
 	}
-	if (n.Size == "") == (n.Manager.Machine == "") {
+	if n.ManagerPlace != "" {
+		if n.Manager.Machine != "" {
+			return "", problem.Invalid
+		}
+		c, err := ms.Place(tx, n.ManagerPlace)
+		if err != nil {
+			return "", err
+		}
+		n.Manager.Machine = c.Machine
+		if n.Places == nil {
+			n.Places = &[]id.Place{}
+		}
+	} else if (n.Size == "") == (n.Manager.Machine == "") {
 		return "", problem.Invalid.Errorf("choose a Machine or a sandbox size")
 	}
 	n.ID = id.New[id.Project]()
-	if n.Size == "" {
+	if n.Places != nil {
+		if err := CheckPlaces(tx, ms, *n.Places); err != nil {
+			return "", err
+		}
+	}
+	if n.Manager.Machine != "" {
+		if n.Size != "" || n.Folder != "" {
+			return "", problem.Invalid.Errorf("an existing Machine already has its folder")
+		}
+
 		h, err := ms.Host(tx, n.Manager.Machine)
 		if err != nil {
 			return "", err
@@ -34,13 +55,30 @@ func CreateProject(tx *store.Tx, ms *machines.Service, group *team.Service, req 
 			return "", err
 		}
 	} else {
-		m, err := ms.Reserve(tx, machines.Spec{Size: n.Size, Project: n.ID})
+		spec, err := placement(tx, ms, n.ID, n.ManagerPlace, n.Name, "manager", n.Size, n.Folder)
+		if err != nil {
+			return "", err
+		}
+		m, err := ms.Reserve(tx, spec)
 		if err != nil {
 			return "", err
 		}
 		n.Manager.Machine = m
 		if err := ms.Provision(tx, m); err != nil {
 			return "", err
+		}
+	}
+	if n.Places == nil {
+		connected, err := ms.Connected(tx)
+		if err != nil {
+			return "", err
+		}
+		if connected {
+			first, err := ms.First(tx)
+			if err != nil {
+				return "", err
+			}
+			n.Places = &[]id.Place{first}
 		}
 	}
 	if _, err := group.CreateProject(tx, n); err != nil {

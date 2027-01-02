@@ -22,15 +22,18 @@ var projectRoutes = []Route{
 }
 
 type Project struct {
-	ID          id.Project    `json:"id"`
-	Name        string        `json:"name"`
-	Timezone    string        `json:"timezone"` // Such as "Europe/Berlin". Never empty.
-	Avatar      Avatar        `json:"avatar"`
-	Manager     id.Member     `json:"manager"`
-	MemberCount int           `json:"member_count"`          // Includes archived members. Excludes the Manager and subagents.
-	Revision    int64         `json:"revision"`              // Goes up with every edit.
-	Setup       *ProjectSetup `json:"setup,omitzero"`        // Left out once the Manager's Machine is ready.
-	Description string        `json:"description,omitempty"` // Markdown, only on GET of one project.
+	ID           id.Project    `json:"id"`
+	Name         string        `json:"name"`
+	Timezone     string        `json:"timezone"` // Such as "Europe/Berlin". Never empty.
+	Avatar       Avatar        `json:"avatar"`
+	Manager      id.Member     `json:"manager"`
+	ManagerPlace id.Place      `json:"manager_place"`
+	Folder       string        `json:"folder,omitzero"`       // The Manager's working folder on a computer.
+	Places       []id.Place    `json:"places"`                // Places allowed for new members, independent of the Manager's place.
+	MemberCount  int           `json:"member_count"`          // Includes archived members. Excludes the Manager and subagents.
+	Revision     int64         `json:"revision"`              // Goes up with every edit.
+	Setup        *ProjectSetup `json:"setup,omitzero"`        // Left out once the Manager's Machine is ready.
+	Description  string        `json:"description,omitempty"` // Markdown, only on GET of one project.
 }
 
 // CreateProject makes a project with its Manager. The answer comes before the
@@ -45,8 +48,12 @@ type CreateProject struct {
 	Grants  Grants     `json:"grants"`
 	Manager Choice     `json:"manager"`
 
-	// The Manager's Machine: the size of a new sandbox, or an own Machine of the
-	// owner that is free.
+	// A place for the Manager does not give members access to it.
+	ManagerPlace id.Place    `json:"manager_place,omitzero"`
+	Folder       string      `json:"folder,omitzero"`
+	Places       *[]id.Place `json:"places,omitzero"` // An empty list allows no places for new members.
+
+	// Without ManagerPlace, choose a sandbox size or a free personal Machine.
 	Size    string     `json:"size,omitempty"`
 	Machine id.Machine `json:"machine,omitempty"`
 }
@@ -54,10 +61,11 @@ type CreateProject struct {
 // EditProject changes what is set. Revision is the one that the person saw. If it is
 // not the current one, nothing changes, and Error.Current is the Project.
 type EditProject struct {
-	Revision int64      `json:"revision"`
-	Name     *string    `json:"name,omitzero"`
-	Timezone *string    `json:"timezone,omitzero"`
-	Avatar   *NewAvatar `json:"avatar,omitzero"`
+	Revision int64       `json:"revision"`
+	Name     *string     `json:"name,omitzero"`
+	Timezone *string     `json:"timezone,omitzero"`
+	Avatar   *NewAvatar  `json:"avatar,omitzero"`
+	Places   *[]id.Place `json:"places,omitzero"` // Replaces the list. An empty list clears it.
 }
 
 // DeleteProject repeats the exact name. A mismatch is invalid. All members,
@@ -78,9 +86,10 @@ type ProjectSetup struct {
 }
 
 // MachineDefaults apply only to new sandboxes, not existing reservations.
+// GET and PATCH take ?place= for a place-specific size. The script is shared by the project.
 type MachineDefaults struct {
 	Revision int64  `json:"revision"`
-	Size     string `json:"size"`   // small, default, large or xlarge.
+	Size     string `json:"size"`   // One of the sizes offered by the place.
 	Script   string `json:"script"` // Bash. Empty means no project setup.
 }
 

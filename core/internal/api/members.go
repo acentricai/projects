@@ -198,7 +198,9 @@ func Members(work workflows.Members) Handlers {
 			ctx, cancel := context.WithTimeout(r.Context(), sendLimit)
 			defer cancel()
 			who, err := work.Create(ctx, owner, r.Header.Get(api.KeyHeader), workflows.NewMember{
-				Name: title(in.Content), Choice: choiceOf(in.Choice), Message: in.Content, Uploads: in.Attachments})
+				Name: title(in.Content), Choice: choiceOf(in.Choice), Message: in.Content, Uploads: in.Attachments,
+				Place: in.Place, Folder: in.Folder,
+			})
 			var m api.Member
 			if err == nil {
 				err = db.Read(r.Context(), func(tx *store.Tx) (err error) { m, err = v.member(tx, who); return err })
@@ -288,6 +290,8 @@ func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 			Revision: f.Revision,
 			Choice:   api.Choice{Account: f.Choice.Account, Model: f.Choice.Model, Reasoning: string(f.Choice.Reasoning), Persistent: f.Choice.Persistent},
 			Unread:   unreads[f.Member],
+			Place:    healths[f.Machine].Place,
+			Folder:   healths[f.Machine].Folder,
 
 			TopicSince: f.Topic,
 		}

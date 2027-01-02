@@ -122,7 +122,12 @@ func Run(ctx context.Context, c Config) (err error) {
 	ms := machines.New(db, log, links, placeRegistry)
 	personal := workflows.Personal{DB: db, Hosts: links, Machines: ms, Links: invitations}
 	connections := workflows.Places{DB: db, Log: log, Registry: placeRegistry, Machines: ms, Hosts: links}
-	if err := db.Write(ctx, func(tx *store.Tx) error { return placeRegistry.Bootstrap(tx, key) }); err != nil {
+	if err := db.Write(ctx, func(tx *store.Tx) error {
+		if err := placeRegistry.Bootstrap(tx, key); err != nil {
+			return err
+		}
+		return connections.Backfill(tx)
+	}); err != nil {
 		return err
 	}
 	jobs := commands.New(db, ms)
@@ -267,7 +272,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		Commands: jobs, Interrupt: jobs.InterruptMachine, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,
 		Setup:     provision.Setup,
-		Templates: templateHandlers(git, engine),
+		Templates: templateHandlers(git, engine, ms),
 	}); err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return nil

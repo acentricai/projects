@@ -79,6 +79,9 @@ func Boat(s workflows.Places) Handlers {
 				if err != nil {
 					return err
 				}
+				if err := s.Backfill(tx); err != nil {
+					return err
+				}
 				return s.Log.Touch(tx, "machine", string(e.ID))
 			})
 			reply(w, r, view(e), err)

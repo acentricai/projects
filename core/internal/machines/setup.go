@@ -97,7 +97,7 @@ func (s *Service) PendingSetup(tx *store.Tx, c id.Command) (bool, error) {
 func (s *Service) runSetup(r record) {
 	fault.Point("machines/setup/before-start")
 	script := r.script
-	if r.token != "" {
+	if r.usesBundle() {
 		script = standardTools + script
 	}
 	if strings.TrimSpace(script) == "" {

@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
@@ -33,20 +34,24 @@ import (
 )
 
 type projectTest struct {
-	db    *store.DB
-	log   *events.Log
-	ms    *machines.Service
-	ac    *accounts.Service
-	group *team.Service
-	mux   *http.ServeMux
-	in    api.CreateProject
+	db       *store.DB
+	log      *events.Log
+	ms       *machines.Service
+	registry *places.Registry
+	ac       *accounts.Service
+	group    *team.Service
+	mux      *http.ServeMux
+	in       api.CreateProject
 }
 
 func projectFixture(t *testing.T) *projectTest {
 	t.Helper()
 	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, places.Schema, machines.Schema, network.Schema, team.Schema, loop.Schema, automations.Schema)
-	log := events.New()
-	s := &projectTest{db: db, log: log, mux: http.NewServeMux(), ms: machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config()), group: team.New(log)}
+	log, registry := events.New(), placestest.Config()
+	s := &projectTest{
+		db: db, log: log, mux: http.NewServeMux(), group: team.New(log),
+		registry: registry, ms: machines.New(db, log, commandRegistry{&linktest.Machine{}}, registry),
+	}
 	model := scripted.New(nil)
 	s.ac = accounts.New(db, log, map[string]accounts.Factory{scripted.Model: model.Open})
 	t.Cleanup(s.ac.Close)
@@ -54,6 +59,9 @@ func projectFixture(t *testing.T) *projectTest {
 	check(t, err)
 	s.in = api.CreateProject{Name: "First", Size: "large", Manager: api.Choice{Account: a.ID, Model: scripted.Model}, Grants: api.Grants{a.ID: {scripted.Model: {}}}}
 	for pattern, h := range Projects(db, log, s.ac, s.ms, s.group) {
+		s.mux.HandleFunc(pattern, h)
+	}
+	for pattern, h := range Places(workflows.Places{DB: db, Log: log, Registry: registry, Machines: s.ms}) {
 		s.mux.HandleFunc(pattern, h)
 	}
 	return s
@@ -78,6 +86,79 @@ func (s *projectTest) request(t *testing.T, method, path, key string, body any, 
 		check(t, json.Unmarshal(w.Body.Bytes(), out))
 	}
 	return w.Body.Bytes()
+}
+
+func TestProjectPlaces(t *testing.T) {
+	s := projectFixture(t)
+	connect := func(name string) id.Place {
+		t.Helper()
+		var p api.Place
+		s.request(t, "POST", "/v1/places", name, api.ConnectPlace{Provider: "test", Name: name, Key: "key-" + name}, 200, &p)
+		return p.ID
+	}
+	a, b := connect("A"), connect("B")
+	s.in.Size, s.in.ManagerPlace = "", a
+	var managerOnly api.Project
+	s.request(t, "POST", "/v1/projects", "manager", s.in, 200, &managerOnly)
+	if managerOnly.ManagerPlace != a || len(managerOnly.Places) != 0 {
+		t.Fatal("the Manager's place granted itself to members")
+	}
+	// Omitted and explicitly empty grants are distinct inputs, including on replay.
+	s.in.Places = &[]id.Place{}
+	s.request(t, "POST", "/v1/projects", "manager", s.in, 409, nil)
+
+	s.in.Name, s.in.Places = "Two", &[]id.Place{b}
+	var p api.Project
+	s.request(t, "POST", "/v1/projects", "two", s.in, 200, &p)
+	if p.ManagerPlace != a || !slices.Equal(p.Places, []id.Place{b}) {
+		t.Fatal("wrong Manager or member places")
+	}
+	path := "/v1/projects/" + string(p.ID)
+	defaults := path + "/machines?place="
+	s.request(t, "GET", defaults, "", nil, 400, nil)
+	edit := api.EditMachineDefaults{Revision: p.Revision, Size: new("large")}
+	s.request(t, "PATCH", defaults+string(b)+"&place="+string(a), "", edit, 400, nil)
+	edit.Size = new("unknown")
+	s.request(t, "PATCH", defaults+string(b), "", edit, 400, nil)
+	edit.Size, edit.Script = new("large"), new("echo configured")
+	var saved api.SavedMachineDefaults
+	s.request(t, "PATCH", defaults+string(b), "", edit, 200, &saved)
+	var first, second api.MachineDefaults
+	s.request(t, "GET", defaults+string(a), "", nil, 200, &first)
+	s.request(t, "GET", defaults+string(b), "", nil, 200, &second)
+	if first.Script != *edit.Script || first.Size == *edit.Size || second.Script != *edit.Script || second.Size != *edit.Size {
+		t.Fatal("expected separate sizes and a shared setup script")
+	}
+	clear := api.EditProject{Revision: saved.Revision, Places: &[]id.Place{}}
+	var cleared api.Project
+	s.request(t, "PATCH", path, "", clear, 200, &cleared)
+	var stale struct {
+		Current api.Project `json:"current"`
+	}
+	s.request(t, "PATCH", path, "", api.EditProject{Revision: saved.Revision, Places: &[]id.Place{a}}, 409, &stale)
+	if cleared.Places == nil || len(cleared.Places) != 0 || cleared.ManagerPlace != a || stale.Current.Revision != cleared.Revision || len(stale.Current.Places) != 0 {
+		t.Fatal("clearing member places changed the Manager or was lost on a stale edit")
+	}
+}
+
+func TestProjectComputerFolder(t *testing.T) {
+	s := projectFixture(t)
+	s.registry.Automatic = &places.Automatic{Provider: "local", Name: "Computer", Service: placestest.NewComputer()}
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error { return s.registry.Bootstrap(tx, "") }))
+	var list []api.Place
+	s.request(t, "GET", "/v1/places", "", nil, 200, &list)
+	if len(list) != 1 || list[0].Kind != api.PlaceComputer {
+		t.Fatal("expected one computer")
+	}
+	s.in.Size, s.in.ManagerPlace, s.in.Folder = "", list[0].ID, "work/report"
+	var created, read api.Project
+	s.request(t, "POST", "/v1/projects", "local", s.in, 200, &created)
+	s.request(t, "GET", "/v1/projects/"+string(created.ID), "", nil, 200, &read)
+	for _, p := range []api.Project{created, read} {
+		if p.ManagerPlace != s.in.ManagerPlace || p.Folder != s.in.Folder || len(p.Places) != 0 {
+			t.Fatal("wrong Manager folder or implicit access for members")
+		}
+	}
 }
 
 func TestProjectReservationRecovery(t *testing.T) {
