@@ -27,6 +27,7 @@ import (
 // A reference is opaque and private to one Core. Neither a reference nor
 // a future working directory is used as a path to the Host's private state.
 type member struct {
+	Name    string    `json:"name,omitempty"` // Original folder choice, before expansion.
 	Folder  string    `json:"folder"`
 	Owner   *owner    `json:"owner,omitempty"`
 	Port    uint16    `json:"port"`
@@ -195,13 +196,16 @@ func (c *Connection) start(ctx context.Context, core identity.Peer, arg computer
 	if err := c.local.AuthorizeClient(ctx, core.PublicKey); err != nil {
 		return nil, err
 	}
-	folder, err := folderPath(arg.Folder)
-	if err != nil {
-		return nil, err
-	}
 	name := key(core.ID, ref)
 	m := c.members[name]
 	if m == nil {
+		if arg.Existing || arg.Folder == "" {
+			return nil, link.ErrNotFound
+		}
+		folder, err := folderPath(arg.Folder)
+		if err != nil {
+			return nil, err
+		}
 		dir := filepath.Join(c.root, name)
 		reg, err := host.Initialize(ctx, dir, core.PublicKey, host.Route{Mode: "local"})
 		if err != nil {
@@ -214,21 +218,25 @@ func (c *Connection) start(ctx context.Context, core identity.Peer, arg computer
 		if err != nil {
 			return nil, err
 		}
-		owner, err := createFolder(folder)
+		owner, err := createFolder(folder, arg.Folder)
 		if err != nil {
 			return nil, err
 		}
-		m = &member{Core: core, Ref: ref, Host: reg, dir: dir, Port: port, Folder: folder, Owner: owner}
-	} else if folder != m.Folder {
-		return nil, link.ErrConflict
-	} else if info, err := os.Stat(folder); err != nil || !info.IsDir() {
-		return nil, link.ErrUnavailable
-	}
-	until := m.Until
-	if arg.For > 0 {
-		if end := time.Now().Add(arg.For); end.After(until) {
-			until = end
+		m = &member{Core: core, Ref: ref, Host: reg, dir: dir, Port: port, Folder: folder, Name: arg.Folder, Owner: owner}
+	} else {
+		if arg.Folder != "" && arg.Folder != m.Name && !(m.Name == "" && arg.Folder == m.Folder) {
+			return nil, link.ErrConflict
 		}
+		if arg.Existing && m.child == nil {
+			return m, nil
+		}
+		if info, err := os.Stat(m.Folder); err != nil || !info.IsDir() {
+			return nil, link.ErrUnavailable
+		}
+	}
+	var until time.Time
+	if arg.For > 0 {
+		until = time.Now().Add(arg.For)
 	}
 	if m.child == nil || m.Until != until {
 		previous := m.Until

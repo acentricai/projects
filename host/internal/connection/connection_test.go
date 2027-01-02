@@ -81,7 +81,7 @@ func core(t *testing.T) *identity.Identity {
 
 func start(t *testing.T, ctx context.Context, c *Connection, id *identity.Identity, ref string) *member {
 	t.Helper()
-	m, err := c.start(ctx, id.Peer(), computer.Start{Ref: computer.Ref(ref)})
+	m, err := c.start(ctx, id.Peer(), computer.Start{Ref: computer.Ref(ref), Folder: os.Getenv("HOME")})
 	check(t, err)
 	if _, _, err = m.child.wait(ctx); err != nil {
 		t.Fatal("waiting for Host:", err)

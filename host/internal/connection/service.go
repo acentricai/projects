@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"slices"
 
+	"github.com/acentricai/projects/host/internal/daemon"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/computer"
 	"github.com/acentricai/projects/internal/link/identity"
@@ -43,7 +44,9 @@ func (s service) lookup(ctx context.Context, ref computer.Ref) (*member, error) 
 }
 
 func (m *member) view() computer.Host {
-	return computer.Host{Folder: m.Folder, Port: m.Port, Ref: computer.Ref(m.Ref), PublicKey: m.Host.PublicKey, Running: m.child != nil && m.child.address() != ""}
+	running := m.child != nil && m.child.address() != ""
+	return computer.Host{Folder: m.Folder, Port: m.Port, Ref: computer.Ref(m.Ref), PublicKey: m.Host.PublicKey,
+		Running: running, Starting: m.child != nil && !running}
 }
 
 func (s service) Start(ctx context.Context, arg computer.Start) (computer.Host, error) {
@@ -54,6 +57,12 @@ func (s service) Start(ctx context.Context, arg computer.Start) (computer.Host, 
 		return computer.Host{}, err
 	}
 	child := m.child
+	if child == nil {
+		v := m.view()
+		v.CanRemoveFolder = s.c.deletable(m)
+		s.c.mu.Unlock()
+		return v, nil
+	}
 	s.c.mu.Unlock()
 	if _, _, err = child.wait(ctx); err != nil {
 		return computer.Host{}, err
@@ -136,10 +145,16 @@ func (s service) Info(ctx context.Context) (computer.Info, error) {
 	}
 	s.c.mu.Unlock()
 	slices.SortFunc(v.Hosts, func(a, b computer.Activity) int { return cmp.Compare(a.Ref, b.Ref) })
+	name, err := os.Hostname()
+	if err != nil {
+		return v, err
+	}
+	v.Name, v.Version = name, daemon.Version
 	var stat unix.Statfs_t
 	if err := unix.Statfs(s.c.root, &stat); err != nil {
 		return v, err
 	}
+	v.DiskBytes = uint64(stat.Blocks) * uint64(stat.Bsize)
 	v.FreeDiskBytes = uint64(stat.Bavail) * uint64(stat.Bsize)
 	if err := resources(ctx, &v); err != nil {
 		return v, err
