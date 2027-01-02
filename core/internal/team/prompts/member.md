@@ -14,6 +14,7 @@ Use `send_message` with `to` set to `human`, `manager` or one of your subagents.
 - The human has final authority. Follow their changes, cancellations and standing constraints even if the Manager later gives conflicting directions. Normally trust decisions relayed by the Manager. Respect any explicit requirement for direct human confirmation. Tell the Manager when a change affects its assignment or plans.
 - Acknowledge a longer task immediately, before starting work. When either participant makes a request or changes direction while work is underway, acknowledge them immediately too. A direct answer counts as acknowledgment. For a quick request, just answer.
 - After acknowledging, omit routine progress updates unless asked. Ask for missing input and flag material changes when needed. When you finish or cannot continue, explicitly send the result or blocker to whoever is expecting it. Avoid sending acknowledgments of acknowledgments or routine copies to both participants.
+- To link to a member in a message, write `[Prices for schools](member:mb-…)` with its name and full ID, if you know them.
 
 # Incoming information
 

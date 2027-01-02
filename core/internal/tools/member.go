@@ -46,20 +46,20 @@ func RegisterMembers(r *Registry, m Members) error {
 		})
 	}
 	return errors.Join(
-		add("create", "--name NAME --account ID --model ID [--reasoning LEVEL] [--machine-size SIZE] [--resource NAME]... [--message TEXT] [--attach PATH]... [--idempotency-key KEY]",
+		add("create", "--name NAME --account ID --model ID [--reasoning LEVEL] [--machine-size SIZE] [--resource NAME]... [--message TEXT] [--attach PATH]... [--topic] [--idempotency-key KEY]",
 			"Start an independent member on a fresh Machine.",
-			"Choose a granted account and model with tools account list and tools account models ACCOUNT. Reasoning prefers high when available. Use --reasoning persistent where supported. Machine size defaults to the project setting. Override it for this member with small, default, large or xlarge. Repeat --resource to grant resources that you may delegate. Pass the brief with --message or pipe it using --stdin. Omit both for an idle member. Repeat --attach to send files or directories of yours with the brief, by their absolute or ~/ paths. The member gets no prior conversation. Provisioning runs concurrently with inference. Repeat the same request and idempotency key to recover a lost response.",
+			"Choose a granted account and model with tools account list and tools account models ACCOUNT. Reasoning prefers high when available. Use --reasoning persistent where supported. Machine size defaults to the project setting. Override it for this member with small, default, large or xlarge. Repeat --resource to grant resources that you may delegate. Pass the brief with --message or pipe it using --stdin. Omit both for an idle member. Repeat --attach to send files or directories of yours with the brief, by their absolute or ~/ paths. The member gets no prior conversation. Use --topic if the human wants to work with the member directly. Provisioning runs concurrently with inference. Repeat the same request and idempotency key to recover a lost response.",
 			true, m.create),
 		add("list", "[--active] [--paused] [--archived] [--error] [--after CURSOR] [--limit N]",
 			"List unarchived members or use --archived for archived members only.",
-			"Returns members in creation order. The active array can include agent (primary loop), subagents (child loops) and background_commands. An empty array means idle. A paused member can still have active work. Use --active=false to find idle members. --error matches failures, including a subagent or Machine failure. Automatic waits are separate. Combine filters. Pass next_cursor as --after for the next page (default 100, maximum 1000).",
+			"Returns members in creation order. The active array can include agent (primary loop), subagents (child loops) and background_commands. An empty array means idle. A paused member can still have active work. Use --active=false to find idle members. topic says whether the human works with the member directly. --error matches failures, including a subagent or Machine failure. Automatic waits are separate. Combine filters. Pass next_cursor as --after for the next page (default 100, maximum 1000).",
 			false, m.list),
 		add("get", "ID", "Inspect a member's assignment, Machine, subagents and current activity.",
 			"Includes running Bash command previews, waits and failures when present. waiting_for manual_resume means that the choice has changed since a limit stopped the agent: a message or member resume continues it.", false, m.get),
 		add("usage", "ID", "Show token totals for a member and its subagents, broken down by agent, provider, model and account.",
 			"Accepts archived members and your own member ID. A null count means no measurements. Missing counts finished turns without that measurement. Pending turns are separate.", false, m.usage),
-		add("update", "ID [--name NAME] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
-			"Changing accounts requires --model. Subagents keep compatible settings or inherit the member's new selection. A new model prefers high when available. Use --reasoning persistent where supported. Active turns finish on their original selection. Resume separately after a pause or a limit.",
+		add("update", "ID [--name NAME] [--topic] [--account ID] [--model ID] [--reasoning LEVEL]", "Edit a member or choose its next account and model.",
+			"--topic puts the member on the human's list of topics, and --topic=false takes it off. That changes nothing else about the member. Changing accounts requires --model. Subagents keep compatible settings or inherit the member's new selection. A new model prefers high when available. Use --reasoning persistent where supported. Active turns finish on their original selection. Resume separately after a pause or a limit.",
 			false, m.update),
 		add("pause", "ID", "Pause the primary agent. Subagents and dispatched commands continue.", "", false, m.control("paused", true, m.Work.Pause)),
 		add("resume", "ID", "Resume pending work in the primary agent.",
@@ -129,6 +129,7 @@ func parseNewMember(call Call) (n workflows.NewMember, key string, err error) {
 	f.Var((*paths)(&n.Resources), "resource", "")
 	f.StringVar(&n.Message, "message", "", "")
 	f.Var((*paths)(&n.Attach), "attach", "")
+	f.BoolVar(&n.Topic, "topic", false, "")
 	f.StringVar(&key, "idempotency-key", rand.Text(), "")
 	if err := f.read(call.Args); err != nil {
 		return n, "", err
@@ -155,6 +156,7 @@ func (m Members) update(ctx context.Context, who workflows.Who, call Call) (any,
 	var e workflows.Edit
 	f := newFlags()
 	f.StringVar(&e.Name, "name", "", "")
+	topic := f.Bool("topic", false, "")
 	account := f.String("account", "", "")
 	f.StringVar(&e.Model, "model", "", "")
 	level := f.String("reasoning", "", "")
@@ -162,6 +164,9 @@ func (m Members) update(ctx context.Context, who workflows.Who, call Call) (any,
 		return nil, errUsage
 	}
 	e.Account = id.Account(*account)
+	if f.set["topic"] {
+		e.Topic = topic
+	}
 	if f.set["reasoning"] {
 		e.Reasoning = func(c accounts.Choice) accounts.Choice { return withReasoning(c, *level) }
 	}
@@ -170,10 +175,11 @@ func (m Members) update(ctx context.Context, who workflows.Who, call Call) (any,
 		return nil, err
 	}
 	out := struct {
-		ID   id.Member `json:"id"`
-		Name string    `json:"name,omitempty"`
+		ID    id.Member `json:"id"`
+		Name  string    `json:"name,omitempty"`
+		Topic *bool     `json:"topic,omitempty"`
 		*assignment
-	}{ID: member.Member}
+	}{ID: member.Member, Topic: e.Topic}
 	if f.set["name"] {
 		out.Name = member.Name
 	}

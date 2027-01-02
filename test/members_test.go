@@ -16,7 +16,7 @@ import (
 func TestManagerHiresMember(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
-	hire := fmt.Sprintf(`tools member create --name Worker --account "$(cat %s/scripted/account-id)" --model scripted --message "do the work" --idempotency-key once`, l.dir)
+	hire := fmt.Sprintf(`tools member create --name Worker --account "$(cat %s/scripted/account-id)" --model scripted --message "do the work" --topic --idempotency-key once`, l.dir)
 	scene := func(when, script string) string {
 		command, err := json.Marshal("set -eo pipefail\n" + script)
 		check(t, err)
@@ -27,6 +27,7 @@ func TestManagerHiresMember(t *testing.T) {
 		scene("retry", hire+` >/dev/null
  id=$(tools member list | grep -o 'mb-[a-z0-9]*'); test "$(echo "$id" | wc -l)" = 1
  tools member get "$id" | grep -q '"created_by": *"manager"'
+ tools member list | grep -q '"topic": *true'; tools member update "$id" --topic=false | grep -q '"topic": *false'
  tools member update "$id" --name Senior --reasoning high | grep -q '"reasoning": *"high"'
  tools member pause "$id" >/dev/null; tools member list --paused | grep -q Senior; tools member resume "$id" >/dev/null
  tools member archive "$id" >/dev/null; tools member list --archived | grep -q Senior

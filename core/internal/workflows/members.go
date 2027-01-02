@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/id"
@@ -38,6 +39,10 @@ type NewMember struct {
 	Attach  []string        // Or paths on the Machine of the Manager.
 
 	Resources []string // Names of what it may use from the start.
+
+	// Topic makes it a topic of the owner at once. A request without it looks like one
+	// from before topics, so that a retry after an upgrade is still the same request.
+	Topic bool `json:",omitempty"`
 }
 
 // Create adds a member with a sandbox of its own, and returns before the sandbox is
@@ -188,6 +193,11 @@ func (s Members) create(tx *store.Tx, who Who, r store.Request, revision int64, 
 	if err := resources.InitialGrants(tx, by, member.Member, use); err != nil {
 		return team.Subject{}, err
 	}
+	if n.Topic {
+		if err := s.Team.AddTopic(tx, member, time.Now()); err != nil {
+			return team.Subject{}, err
+		}
+	}
 	if n.Message != "" {
 		first.From, first.To = by, string(member.Member)
 		if _, err := s.Deliver(tx, first); err != nil {
@@ -205,6 +215,7 @@ type Edit struct {
 	Revision int64 // The one that somebody saw, see team.MemberRevision. Zero is any.
 
 	Name    string
+	Topic   *bool      // Whether it is a topic of the owner.
 	Account id.Account // Another account needs a model too.
 	Model   string
 	// Reasoning changes the reasoning of a choice. Without it, another model gets
@@ -265,8 +276,13 @@ func (s Members) Update(ctx context.Context, find Who, e Edit) (member team.Subj
 				return err
 			}
 		}
-		if e.Name == "" {
-			return nil
+		if e.Topic != nil && *e.Topic {
+			err = s.Team.AddTopic(tx, now, time.Now())
+		} else if e.Topic != nil {
+			err = s.Team.DropTopic(tx, now)
+		}
+		if err != nil || e.Name == "" {
+			return err
 		}
 		if err := s.Team.Rename(tx, member.Member, e.Name); err != nil {
 			return err

@@ -57,8 +57,8 @@ func refusalOf(err error) provider.Refusal {
 	return ""
 }
 
-// halt stops an agent with a problem, and tells its parent or the journal. A resume,
-// a direct input or a commit ends it.
+// halt stops an agent with a problem, and tells its parent, or the journal and the
+// Manager. A resume, a direct input or a commit ends it.
 func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem, refusal provider.Refusal) error {
 	var last Problem
 	if err := tx.QueryRow(`SELECT coalesce(max(problem), '') FROM loops WHERE agent=?`, who.Agent).Scan(&last); err != nil {
@@ -78,6 +78,11 @@ func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem, refusal provid
 		}
 		if err := s.log.Record(tx, events.Event{Project: who.Project, Member: who.Member, Type: events.MemberFailed, Data: data}); err != nil {
 			return err
+		}
+		if last == "" {
+			if err := s.tellManager(tx, who, "has stopped with "+string(p)+" and waits for somebody to act.", nil); err != nil {
+				return err
+			}
 		}
 	}
 	return s.touch(tx, who.Project, who.Member)

@@ -1,8 +1,10 @@
 package team
 
 import (
+	"slices"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )
@@ -66,4 +68,34 @@ func TopicStates(tx *store.Tx) (all []TopicState, err error) {
 		all = append(all, st)
 	}
 	return all, rows.Err()
+}
+
+// maxTopics keeps the instructions of a Manager short. The owner decides how many
+// topics there are, and tools member list has all of them.
+const maxTopics = 30
+
+type topic struct {
+	ID   id.Member `json:"id"`
+	Name string    `json:"name"`
+}
+
+// newestTopics returns the topics that a Manager is told about, in the order in which the
+// owner sees them, and how many older ones are missing.
+func newestTopics(tx *store.Tx, p id.Project) (all []topic, more int, err error) {
+	rows, err := tx.Query(`SELECT id, name, count(*) OVER () FROM members WHERE project=? AND topic_since>0 ORDER BY topic_since DESC, id DESC LIMIT ?`, p, maxTopics)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	all = []topic{}
+	total := 0
+	for rows.Next() {
+		var t topic
+		if err := rows.Scan(&t.ID, &t.Name, &total); err != nil {
+			return nil, 0, err
+		}
+		all = append(all, t)
+	}
+	slices.Reverse(all)
+	return all, total - len(all), rows.Err()
 }

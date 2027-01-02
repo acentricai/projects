@@ -10,7 +10,9 @@ import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as Tabs from "@radix-ui/react-tabs";
 import { Globe, PanelRight, Plus, SquareTerminal, X } from "lucide-react";
 import { Button, ChunkBoundary, ScrollFade } from "../ui/index.ts";
-import { BrowserView } from "./BrowserView.tsx";
+import { useMachine } from "./useMachine.ts";
+import { address } from "./address.ts";
+import { BrowserView, type PageHistory } from "./BrowserView.tsx";
 import "./pane.css";
 
 const TerminalView = lazy(() => import("./TerminalView.tsx"));
@@ -20,7 +22,17 @@ const views = {
   Terminal: { icon: SquareTerminal, shortcut: mac ? "⌘J" : "Ctrl J" },
 };
 type View = keyof typeof views;
-type Tab = { id: string; view: View; name: string; url?: string };
+type Tab = { id: string; name: string } & (
+  | { view: "Browser"; history: PageHistory; phone: boolean }
+  | { view: "Terminal"; preferred: { current?: string } }
+);
+type Layout = { visible: boolean; tabs: Tab[]; active: string; wide: boolean };
+
+function pageTitle(history: PageHistory) {
+  const url = history.urls[history.at];
+  return url && new URL(url).host.replace(/^www\./, "");
+}
+
 const choices = Object.keys(views) as View[];
 
 function Option({ view }: { view: View }) {
@@ -29,7 +41,7 @@ function Option({ view }: { view: View }) {
     <>
       <Icon aria-hidden="true" />
       <span className="grow">{view}</span>
-      <span className="pane-key" aria-hidden="true">
+      <span className="pane-key pane-shortcut" aria-hidden="true">
         {shortcut}
       </span>
     </>
@@ -44,24 +56,63 @@ function savedWidth() {
   return null;
 }
 
-/** For the Machine of one member. Mounted only on the Manager screen for now. A blocking dialog hides the panel
- * without closing it: keep existing terminal sessions attached. */
-export function Pane({ project, member, blocked }: { project: string; member: string; blocked: boolean }) {
-  const [visible, show] = useState(false);
-  const [tabs, setTabs] = useState<Tab[]>([]);
-  const [active, select] = useState("");
+/** A round trip between two chats keeps even unsaved input in the active page.
+ * Older chats keep just tab state. No tickets or credentials go into storage. */
+export function Panes({ project, member, blocked }: { project: string; member?: string; blocked: boolean }) {
+  const [layouts] = useState(() => new Map<string, Layout>());
+  const [recent, remember] = useState({ project, member, previous: "" });
+  if (recent.project !== project || recent.member !== member) {
+    const last = recent.member ? layouts.get(recent.project + "/" + recent.member) : undefined;
+    const tab = last?.tabs.find(t => t.id === last.active);
+    const keep = recent.project === project && tab?.view === "Browser" && pageTitle(tab.history);
+    remember({ project, member, previous: keep && recent.member ? recent.member : "" });
+  }
+  if (!member) return null;
+  // Moving an iframe within the DOM would reload it.
+  return [member, recent.previous].filter(Boolean).sort().map(id => {
+    const key = project + "/" + id;
+    return (
+      <Pane
+        key={key}
+        project={project}
+        member={id}
+        blocked={blocked}
+        background={id !== member}
+        initial={layouts.get(key)}
+        save={layout => {
+          if (layout.visible || layout.tabs.length) layouts.set(key, layout);
+          else layouts.delete(key);
+        }}
+      />
+    );
+  });
+}
+
+function Pane({ project, member, blocked, background, initial, save }: {
+  project: string; member: string; blocked: boolean; background: boolean;
+  initial?: Layout; save: (layout: Layout) => void;
+}) {
+  const [visible, show] = useState(initial?.visible ?? false);
+  const [tabs, setTabs] = useState<Tab[]>(initial?.tabs ?? []);
+  const [active, select] = useState(initial?.active ?? "");
   const [preferred, resize] = useState(savedWidth);
-  const [wide, widen] = useState(false);
+  const [wide, widen] = useState(initial?.wide ?? false);
+  useLayoutEffect(() => {
+    save({ visible, tabs, active, wide });
+  }, [visible, tabs, active, wide]);
   const [dragging, drag] = useState(false);
   const [available, measure] = useState(0);
   const panel = useRef<HTMLDivElement>(null);
   const toggle = useRef<HTMLButtonElement>(null);
-  const open = visible && !blocked;
+  const open = visible && !blocked && !background;
   const overlay = available < 720;
   const limit = Math.max(252, available - 440);
   const clamp = (n: number) => Math.min(limit, Math.max(252, Math.round(n)));
   const width = clamp(preferred ?? (wide ? 600 : 344));
   const current = tabs.find((t) => t.id === active);
+
+  const { problem, archived, asleep, wake } = useMachine(project, member, visible && !background, !!current);
+  const archive = archived && <p className="pane-notice">This member is archived. You can still use the Machine.</p>;
 
   useLayoutEffect(() => {
     const frame = panel.current!.parentElement!;
@@ -110,6 +161,7 @@ export function Pane({ project, member, blocked }: { project: string; member: st
   }
   function add(view: View, url?: string) {
     show(true);
+    if (asleep) wake();
     if (view === "Browser") widen(true);
     const same = tabs.filter((t) => t.view === view);
     if (same.length && view === "Terminal") {
@@ -120,10 +172,11 @@ export function Pane({ project, member, blocked }: { project: string; member: st
     const id = crypto.randomUUID();
     let n = 2;
     while (same.some((t) => t.name === view + " " + n)) n++;
-    setTabs([
-      ...tabs,
-      { id, view, url, name: same.length ? view + " " + n : view },
-    ]);
+    const history = { urls: url ? [url] : [], at: 0 };
+    const tab: Tab = view === "Browser"
+      ? { id, view, history, phone: false, name: pageTitle(history) || (same.length ? view + " " + n : view) }
+      : { id, view, name: view, preferred: {} };
+    setTabs([...tabs, tab]);
     select(id);
   }
   function close(id: string) {
@@ -139,11 +192,21 @@ export function Pane({ project, member, blocked }: { project: string; member: st
     }
   }
   useEffect(() => {
+    if (background || blocked) return;
+    const frame = panel.current!.parentElement!;
+    function link(e: MouseEvent) {
+      if (e.defaultPrevented || !(e.target instanceof Element)) return;
+      const href = e.target.closest(".message-body a")?.getAttribute("href");
+      if (!href || !/^http:\/\//i.test(href)) return;
+      const url = address(href);
+      if (!url) return;
+      e.preventDefault();
+      add("Browser", url);
+    }
     function keys(e: KeyboardEvent) {
       const modifier = (e.metaKey || e.ctrlKey) && !e.altKey;
       if (
         (!modifier && e.key !== "Escape") ||
-        blocked ||
         e.defaultPrevented ||
         e.repeat ||
         e.isComposing ||
@@ -162,7 +225,11 @@ export function Pane({ project, member, blocked }: { project: string; member: st
     }
     // Catch pane shortcuts before the terminal forwards them as shell input.
     window.addEventListener("keydown", keys, true);
-    return () => window.removeEventListener("keydown", keys, true);
+    frame.addEventListener("click", link);
+    return () => {
+      frame.removeEventListener("click", link);
+      window.removeEventListener("keydown", keys, true);
+    };
   });
   return (
     <>
@@ -171,11 +238,11 @@ export function Pane({ project, member, blocked }: { project: string; member: st
         ref={panel}
         role="complementary"
         aria-label="Right pane"
-        id="right"
+        id={background ? undefined : "right"}
         className="machine-pane"
         inert={!open}
         // Without its real size it would slide shut each time the page loads.
-        hidden={!available}
+        hidden={background || !available}
         data-overlay={overlay || undefined}
         data-dragging={dragging || undefined}
         style={{ width: overlay ? undefined : open ? width : 0 }}
@@ -222,7 +289,11 @@ export function Pane({ project, member, blocked }: { project: string; member: st
               <>
                 <div className="pane-header" />
                 <div className="pane-options">
-                  {choices.map((view) => (
+                  {archive}
+                  {problem ? <p className="pane-notice" role="status">{problem}</p> : asleep && (
+                    <p className="pane-notice">The Machine is asleep. Open a tab to wake it.</p>
+                  )}
+                  {!problem && choices.map((view) => (
                     <button
                       className="pane-option"
                       key={view}
@@ -312,7 +383,13 @@ export function Pane({ project, member, blocked }: { project: string; member: st
                     </Menu.Portal>
                   </Menu.Root>
                 </div>
-                {tabs.map((t) => (
+                {archive}
+                {problem || asleep ? (
+                  <div className="pane-hint" role="status">
+                    <p>{problem || "The Machine is asleep."}</p>
+                    {!problem && <Button onClick={wake}>Wake Machine</Button>}
+                  </div>
+                ) : tabs.filter(t => !background || t.id === active).map((t) => (
                   <Tabs.Content
                     key={t.id}
                     value={t.id}
@@ -324,15 +401,11 @@ export function Pane({ project, member, blocked }: { project: string; member: st
                       <BrowserView
                         project={project}
                         member={member}
-                        initial={t.url}
                         visible={open && active === t.id}
-                        onTitle={(name) =>
-                          setTabs((list) =>
-                            list.map((v) =>
-                              v.id === t.id ? { ...v, name } : v,
-                            ),
-                          )
-                        }
+                        history={t.history}
+                        phone={t.phone}
+                        setHistory={history => setTabs(list => list.map(v => v.id === t.id ? { ...t, history, name: pageTitle(history) } : v))}
+                        setPhone={phone => setTabs(list => list.map(v => v.id === t.id ? { ...t, phone } : v))}
                       />
                     ) : (
                       <ChunkBoundary title="Couldn’t open the terminal" backLabel="Close" onBack={() => close(t.id)}>
@@ -342,7 +415,8 @@ export function Pane({ project, member, blocked }: { project: string; member: st
                           <TerminalView
                             project={project}
                             member={member}
-                            open={visible}
+                            preferred={t.preferred}
+                            open={visible && !background}
                             active={open && active === t.id}
                             onLink={(url) => add("Browser", url)}
                             onEmpty={() => close(t.id)}
@@ -357,20 +431,22 @@ export function Pane({ project, member, blocked }: { project: string; member: st
           </div>
         </div>
       </div>
-      <div className="pane-toggle flex" inert={blocked}>
-        <Button
-          ref={toggle}
-          kind="ghost"
-          size="icon"
-          aria-label={open ? "Close right pane" : "Open right pane"}
-          aria-controls="right"
-          aria-keyshortcuts="Control+Shift+Backslash Meta+Shift+Backslash"
-          aria-expanded={open}
-          onClick={() => (open ? hide() : show(true))}
-        >
-          <PanelRight aria-hidden="true" />
-        </Button>
-      </div>
+      {!background && (
+        <div className="pane-toggle flex" inert={blocked}>
+          <Button
+            ref={toggle}
+            kind="ghost"
+            size="icon"
+            aria-label={open ? "Close right pane" : "Open right pane"}
+            aria-controls="right"
+            aria-keyshortcuts="Control+Shift+Backslash Meta+Shift+Backslash"
+            aria-expanded={open}
+            onClick={() => (open ? hide() : show(true))}
+          >
+            <PanelRight aria-hidden="true" />
+          </Button>
+        </div>
+      )}
     </>
   );
 }

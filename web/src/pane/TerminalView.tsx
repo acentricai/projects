@@ -219,6 +219,7 @@ export default function TerminalView({
   project,
   member,
   open,
+  preferred,
   active,
   onLink,
   onEmpty,
@@ -226,6 +227,7 @@ export default function TerminalView({
   project: string;
   member: string;
   open: boolean;
+  preferred: { current?: string };
   active: boolean;
   onLink: (url: string) => void;
   onEmpty: () => void;
@@ -235,10 +237,9 @@ export default function TerminalView({
   const [attempt, retry] = useState(0);
   const notify = useToast();
   const attach = open && (active || !!tabs);
-  const preferred = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (tabs) preferred.current = tabs.list.find((s) => s.key === tabs.selected)?.id;
-  }, [tabs]);
+  }, [tabs, preferred]);
   useEffect(() => {
     if (!attach) return;
     failure("");

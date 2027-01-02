@@ -17,7 +17,7 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 | `src/start/` | Setup and "Create project". `useCreation.ts` explains how the first project is created only once. |
 | `src/account/` | Account settings, devices, the sign-in screens and the form for the Boat key |
 | `src/project/` | The four pages of project settings |
-| `src/pane/` | Terminal and browser beside the Manager |
+| `src/pane/` | Terminal and browser beside each chat |
 | `src/app/` | Pairing or product, the frame, the menus, addresses, the current project |
 | `src/pair/` | The pairing screen |
 | `src/api/` | Calls, the change stream, the session |
