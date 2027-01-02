@@ -297,7 +297,41 @@ func (m Mail) deliver(tx *store.Tx, d messages.Draft, routed *team.Recipient, ch
 		}
 		to.Archived = false
 	}
-	return m.Messages.AppendTo(tx, d, to)
+	sent, err := m.Messages.AppendTo(tx, d, to)
+	if err != nil {
+		return messages.Message{}, err
+	}
+	// Whoever writes with the owner is one of the owner's topics.
+	switch {
+	case d.From.Role == team.Human && to.Role == team.Member:
+		err = m.Team.AddTopic(tx, to.Subject, sent.At)
+	case d.From.Role == team.Member && to.Role == team.Human:
+		err = m.Team.AddTopic(tx, d.From, sent.At)
+	}
+	return sent, err
+}
+
+// DecideTopics looks for topics among the members from a release that did not know
+// them. Call it before Core takes requests.
+func (m Mail) DecideTopics(ctx context.Context) error {
+	return m.DB.Write(ctx, func(tx *store.Tx) error {
+		all, err := team.Undecided(tx)
+		if err != nil {
+			return err
+		}
+		for _, who := range all {
+			since, err := messages.OwnerSince(tx, who.Member)
+			if err == nil && !since.IsZero() && !who.Archived {
+				err = m.Team.AddTopic(tx, who, since)
+			} else if err == nil {
+				err = m.Team.DropTopic(tx, who)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // Reopen continues an archived member, or one subagent. A subagent that was archived

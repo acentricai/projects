@@ -78,6 +78,16 @@ func Members(work workflows.Members) Handlers {
 			}
 			answer(w, r, err)
 		},
+		"DELETE " + memberPath + "/topic": func(w http.ResponseWriter, r *http.Request) {
+			err := db.Write(r.Context(), func(tx *store.Tx) error {
+				who, err := ownerMember(tx, r)
+				if err != nil {
+					return err
+				}
+				return work.Team.DropTopic(tx, who)
+			})
+			reply(w, r, nil, err)
+		},
 		"DELETE " + memberPath: func(w http.ResponseWriter, r *http.Request) {
 			err := db.Write(r.Context(), func(tx *store.Tx) error {
 				if _, err := team.Resolve(tx, team.Owner(id.Project(r.PathValue("project")))); err != nil {
@@ -230,14 +240,20 @@ func label(subagent team.Subject) string { return cmp.Or(subagent.Name, string(s
 
 func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 	agents := make([]id.Agent, len(all))
+	var everybody []id.Agent // Also the subagents.
 	memberIDs := make([]id.Member, len(all))
 	machineIDs := make([]id.Machine, len(all))
 	for i, f := range all {
 		agents[i] = f.Agent
 		memberIDs[i] = f.Member
 		machineIDs[i] = f.Machine
+		everybody = append(everybody, f.Agents()...)
 	}
 	states, err := v.loop.Status(tx, agents)
+	if err != nil {
+		return nil, err
+	}
+	worked, err := loop.LastWorked(tx, everybody)
 	if err != nil {
 		return nil, err
 	}
@@ -272,6 +288,13 @@ func (v views) members(tx *store.Tx, all []team.Family) ([]api.Member, error) {
 			Revision: f.Revision,
 			Choice:   api.Choice{Account: f.Choice.Account, Model: f.Choice.Model, Reasoning: string(f.Choice.Reasoning), Persistent: f.Choice.Persistent},
 			Unread:   unreads[f.Member],
+
+			TopicSince: f.Topic,
+		}
+		for _, a := range f.Agents() {
+			if at := worked[a]; at.After(m.LastActive) {
+				m.LastActive = at
+			}
 		}
 		if st.Stuck {
 			m.Stuck = []api.StuckTurn{{Turn: st.Run}}

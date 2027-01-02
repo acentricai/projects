@@ -110,7 +110,7 @@ func (s *Service) insertMember(tx *store.Tx, p id.Project, role, by Role, n NewM
 		return Subject{}, err
 	}
 	m := id.New[id.Member]()
-	if _, err := tx.Exec(`INSERT INTO members(id, project, role, name, creator, machine, account, created) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+	if _, err := tx.Exec(`INSERT INTO members(id, project, role, name, creator, machine, account, created, topic_since) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0)`,
 		m, p, role, strings.TrimSpace(n.Name), by, n.Machine, n.Choice.Account, now()); err != nil {
 		return Subject{}, err
 	}

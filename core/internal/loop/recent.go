@@ -63,19 +63,29 @@ func Recent(tx *store.Tx, agents []id.Agent, start *int64, kind provider.EventKi
 	return out, rows.Err()
 }
 
+// LastWorked says when each agent last did something in a turn. An agent that never had
+// a turn is left out.
+func LastWorked(tx *store.Tx, agents []id.Agent) (map[id.Agent]time.Time, error) {
+	return lastAt(tx, agents, `SELECT a.value, coalesce((SELECT at FROM transcript WHERE agent=a.value ORDER BY position DESC LIMIT 1), 0) FROM json_each(?) a`)
+}
+
 // LastActive says when each agent last received something or did something in a
 // turn. An agent without either is left out.
 func LastActive(tx *store.Tx, agents []id.Agent) (map[id.Agent]time.Time, error) {
+	// Inputs of finished turns are in the transcript.
+	return lastAt(tx, agents, `SELECT a.value, max(
+ coalesce((SELECT at FROM transcript WHERE agent=a.value ORDER BY position DESC LIMIT 1), 0),
+ coalesce((SELECT at FROM inputs WHERE agent=a.value AND run IS NULL ORDER BY arrival DESC LIMIT 1), 0),
+ coalesce((SELECT max(at) FROM inputs WHERE run=(SELECT run FROM turns WHERE agent=a.value AND state IN ('active', 'uncertain'))), 0))
+ FROM json_each(?) a`)
+}
+
+func lastAt(tx *store.Tx, agents []id.Agent, query string) (map[id.Agent]time.Time, error) {
 	list, err := json.Marshal(agents)
 	if err != nil {
 		return nil, err
 	}
-	// Inputs of finished turns are in the transcript.
-	rows, err := tx.Query(`SELECT a.value, max(
- coalesce((SELECT at FROM transcript WHERE agent=a.value ORDER BY position DESC LIMIT 1), 0),
- coalesce((SELECT at FROM inputs WHERE agent=a.value AND run IS NULL ORDER BY arrival DESC LIMIT 1), 0),
- coalesce((SELECT max(at) FROM inputs WHERE run=(SELECT run FROM turns WHERE agent=a.value AND state IN ('active', 'uncertain'))), 0))
- FROM json_each(?) a`, string(list))
+	rows, err := tx.Query(query, string(list))
 	if err != nil {
 		return nil, err
 	}

@@ -471,6 +471,15 @@ export interface Member {
   phase_since?: string;
   /** Turns that keep the member or a subagent from working until somebody acts. */
   stuck?: StuckTurn[];
+  /**
+   * Since when it is one of the owner's topics, which the sidebar lists, the oldest
+   * first. Left out if it is none. A member becomes one when the owner and the member
+   * write to each other, or when the Manager says so. It stops being one when the owner
+   * or the Manager takes it off, or when it is archived. The Manager never is one.
+   */
+  topic_since?: string;
+  /** When it or a subagent last did something in a turn. Left out if it never worked. */
+  last_active?: string;
   /** How its Machine is. A member can think and answer while it is not ready. */
   machine: MemberMachine;
   /** Message.Number of the newest unread message to the owner. 0 if there is none. */
@@ -897,6 +906,7 @@ export interface Routes {
   "POST /v1/projects/{project}/members/{member}/provision": { key: true; request: RetrySetup; response: MemberMachine };
   "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
   "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
+  "DELETE /v1/projects/{project}/members/{member}/topic": { key: false };
   "GET /v1/projects/{project}/members": { key: false; response: Member[] };
   "POST /v1/projects/{project}/members": { key: true; request: CreateMember; response: Member };
   "POST /v1/projects/{project}/provision": { key: true; request: RetryMachineSetup; response: Project };

@@ -6,6 +6,7 @@ DELETE /v1/machine-links/{link}
 DELETE /v1/personal-machines/{machine}
 DELETE /v1/projects/{project}
 DELETE /v1/projects/{project}/manager/terminals/{terminal}
+DELETE /v1/projects/{project}/members/{member}/topic
 DELETE /v1/projects/{project}/resources/{resource}
 GET /v1/accounts
 GET /v1/accounts/{account}
