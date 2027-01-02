@@ -81,7 +81,7 @@ func (s Spec) Validate() error {
 
 func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
 
-func (r release) prepare(s Spec, key, token string) string {
+func (r hostPackage) prepare(s Spec, key, token string) string {
 	return fmt.Sprintf(`set -eu
 umask 077
 tmp=$(mktemp -d /tmp/host.XXXXXXXX)
