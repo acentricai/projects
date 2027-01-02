@@ -85,8 +85,8 @@ func TestAbandonedTurnsPage(t *testing.T) {
 		write(func(tx *store.Tx) error {
 			var n int64
 			key := id.New[id.Message]()
-			err := tx.QueryRow(`INSERT INTO messages(id,project,member,sender,recipient,delivery,content,at,key,digest)
- VALUES(?,?,?,?,?,'direct','x',?,?,x'') RETURNING number`, key, who.Project, who.Member, sender, who.Agent, ms, key).Scan(&n)
+			err := tx.QueryRow(`INSERT INTO messages(number,id,project,member,sender,recipient,delivery,content,at,key,digest)
+ VALUES((SELECT 1+count(*) FROM messages),?,?,?,?,?,'direct','x',?,?,x'') RETURNING number`, key, who.Project, who.Member, sender, who.Agent, ms, key).Scan(&n)
 			if sender == "human" {
 				numbers, sent = append(numbers, n), append(sent, int64(ms))
 			}

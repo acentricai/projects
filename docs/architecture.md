@@ -97,7 +97,7 @@ Below all of them are `id` (typed IDs), `problem` (the few kinds of errors a cal
 **The rules:**
 
 - **Imports go one way.** `dev/archcheck/modules.go` lists what each module and program may import, and no more than it needs.
-- **Every table has one owner.** No other module names it in SQL. Foreign keys may point down.
+- **Every table has one owner.** No other module names it in SQL. Foreign keys may point down. When existing data moves, a schema file may also read tables of a module that its own may import, and add rows to them, because that has to happen in one transaction.
 - **A module gets what it calls when it is constructed, and what calls it back when it starts.** `loop` receives its tools at start, for example. A constructor starts no workers.
 - **Only its own package knows a kind of place.** Everybody else uses the operations of `places.Service` and never asks which kind it is, so another service for sandboxes is one more directory below `places`. What only some kinds can do is an interface of its own there, such as `places.Templates`. While account settings and snapshot receipts still use their original format, `machines` also uses the credential and snapshot operations of `places/boat`.
 - **Authorization is in `team`, below `loop`.** `team.Resolve` answers who is calling, in which project and role. `team.Route` answers whether one may write to the other. Every module can ask, inside its own transaction. The Manager creates members, a member creates subagents, and a subagent creates nobody.
@@ -131,6 +131,12 @@ After any slow step, the code checks the revision or generation again inside the
 **The project journal** holds the 11 public event types that agents and automations see. It is not the screen's list of changes: those would wake automations for the wrong reasons.
 
 **Three records stay separate:** what participants wrote (`messages`), what was delivered to an agent (`inputs`), and what the model saw and did (`transcript`).
+
+**A project can move to another Core one day,** with everything that belongs to it. Nothing does that yet, but three rules keep it possible, and a test in `core/internal/app` checks them for every table:
+
+- **Each table belongs to a project or to Core.** Accounts, computers and settings of the owner belong to Core. Members, messages, files, commands and schedules belong to a project.
+- **Between the two there are only IDs,** which are random. A number means something only on this Core.
+- **Numbers that people and agents use count per project,** such as the m42 of a message. Other numbers only keep the order, so another Core can give them out anew.
 
 **Conventions.** Times are milliseconds since 1970, in columns named after what happened. Paths of Core's own files are not stored, because they follow from IDs.
 

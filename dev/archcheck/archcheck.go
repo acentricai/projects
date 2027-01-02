@@ -277,7 +277,19 @@ func (c *checker) findTables() error {
 
 var references = regexp.MustCompile(`(?i)\bREFERENCES\s+(\w+)`)
 
-// A schema may refer to tables of a module it may use, but not touch them.
+var (
+	// A semicolon in a comment or a string ends no statement.
+	noise = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'`)
+	// A trigger or a view stays in the database. The rest of a schema file runs once.
+	// A trigger ends with an END of its own, which the END of a CASE is not.
+	stays = regexp.MustCompile(`(?is)\bCREATE\s+(?:TEMP\w*\s+)?(?:TRIGGER\b.*?;\s*END|VIEW\b[^;]*)\s*;`)
+	// Everything but reading and new rows.
+	alters = regexp.MustCompile(`(?i)\b(?:UPDATE|UPDATE\s+OR\s+\w+|REPLACE\s+INTO|DELETE\s+FROM|(?:DROP|ALTER)\s+TABLE(?:\s+IF\s+EXISTS)?|INDEX\s+\w+\s+ON)\s+(\w+)`)
+)
+
+// A schema may refer to tables of a module it may use. When existing data moves, a file
+// may also read them and add rows to them. That runs once, in the transaction of the
+// upgrade, where no Go code of that module could.
 func (c *checker) schema(file string) error {
 	name, pkg, ok := moduleOf(file)
 	if !ok {
@@ -290,14 +302,20 @@ func (c *checker) schema(file string) error {
 	if err != nil {
 		return err
 	}
-	text := comments.ReplaceAllString(string(data), "")
+	text := noise.ReplaceAllString(string(data), " ")
 	for _, m := range references.FindAllStringSubmatch(text, -1) {
 		if owner := c.tables[strings.ToLower(m[1])]; owner != "" && owner != name && !modules[name].mayUse(owner) {
 			c.bad(file, "refers to the table %s of %s, which %s may not use", m[1], owner, name)
 		}
 	}
-	for _, t := range tablesIn(anyCase, references.ReplaceAllString(text, "")) {
-		if owner := c.tables[t]; owner != "" && owner != name {
+	text = references.ReplaceAllString(text, "")
+	once := stays.ReplaceAllString(text, "")
+	never := tablesIn(anyCase, strings.Join(stays.FindAllString(text, -1), "\n"))
+	for _, m := range alters.FindAllStringSubmatch(once, -1) {
+		never = append(never, strings.ToLower(m[1]))
+	}
+	for _, t := range slices.Concat(never, tablesIn(anyCase, once)) {
+		if owner := c.tables[t]; owner != "" && owner != name && (slices.Contains(never, t) || !modules[name].mayUse(owner)) {
 			c.bad(file, "uses the table %s of %s", t, owner)
 		}
 	}
