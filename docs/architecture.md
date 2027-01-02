@@ -179,6 +179,10 @@ Nobody sees the final response of a turn, but some models put their answer there
 - **Until the first public version, a file may also break with that,** such as by replacing a table. Then its first line is `-- data: 2`, with the next number over all modules. A version refuses a database with a higher number than it knows. The pull request says what happens to existing data, and a test shows it with rows from before. Foreign keys are off while such a file runs and are checked at its end.
 - JSON in a column follows the same rules: a field may be added. Renaming or removing one, or giving it another meaning, breaks with the previous release. This holds for all stored Go types: transcript events, inputs, the state of commands and Hosts, templates, automations.
 
+**On a shared computer,** the connection (`host/internal/connection`, in the same binary) supervises one Host per member. The local user allows a Core on this computer; each Host still trusts just its own Core. Separate folders, keys and command records prevent mix-ups, not access: all processes run as the same user. The connection keeps its own state, separate from a standalone Host installation.
+
+The active set is recorded before launching. A Host crash restarts that Host. A connection crash leaves the Hosts running until the new connection replaces them. Replacement leaves durable command supervisors alone; quitting or revoking a Core also stops its supervised commands, not programs deliberately detached from them.
+
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.

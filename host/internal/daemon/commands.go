@@ -4,9 +4,11 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"time"
 	"unicode/utf8"
@@ -113,4 +115,52 @@ func (d *Daemon) ForgetCommand(ctx context.Context, id machines.CommandID) error
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+// StopAll stops the durable supervisors after their Host has exited, when
+// no new job can start. The inherited lock covers even a launch that has not
+// published its first record. Detached descendants are not supervised.
+func StopAll(ctx context.Context, stateDir string) error {
+	root := filepath.Join(stateDir, "commands")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	var pending []job
+	for _, entry := range entries {
+		if !entry.IsDir() || len(entry.Name()) != sha256.Size*2 {
+			continue
+		}
+		j := job(filepath.Join(root, entry.Name()))
+		lock, err := j.tryLock()
+		if err != nil {
+			return err
+		}
+		if lock != nil {
+			lock.Close()
+			continue
+		}
+		if err = os.WriteFile(j.path("stop"), nil, 0600); err != nil {
+			return err
+		}
+		pending = append(pending, j)
+	}
+	for _, j := range pending {
+		for {
+			lock, err := j.tryLock()
+			if err != nil {
+				return err
+			}
+			if lock != nil {
+				lock.Close()
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(pollInterval):
+			}
+		}
+	}
+	return nil
 }

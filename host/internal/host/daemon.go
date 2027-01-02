@@ -38,6 +38,9 @@ func validWebSocketPort(u *url.URL) bool {
 }
 
 func (r Route) Validate() error {
+	if r.Mode == "local" && r.Address == "" {
+		return nil
+	}
 	if r.Mode == "reverse-ws" {
 		u, err := url.Parse(r.Address)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || strings.Contains(r.Address, "#") || u.ForceQuery ||
@@ -75,9 +78,9 @@ type config struct {
 
 const configName = "host.json"
 
-// Acquire the lock before opening the embedded daemon. Opening it can
+// LockState takes the process lock before opening the embedded daemon. Opening it can
 // initialize a new identity and start its command retention loop.
-func lockState(dir string) (*os.File, error) {
+func LockState(dir string) (*os.File, error) {
 	if !filepath.IsAbs(dir) || dir != filepath.Clean(dir) {
 		return nil, errors.New("an absolute, clean state directory is required")
 	}
@@ -114,7 +117,10 @@ func load(dir string) (config, error) {
 	return c, c.Validate()
 }
 
-func save(dir string, c config) error {
+func save(dir string, c config) error { return WriteState(dir, configName, c) }
+
+// WriteState atomically replaces a private JSON file under a locked directory.
+func WriteState(dir, name string, c any) error {
 	data, err := json.Marshal(c)
 	if err != nil {
 		return err
@@ -133,7 +139,7 @@ func save(dir string, c config) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, configName))
+	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }
 
 func soleGrant(clients []identity.TrustedPeer, core identity.PeerID) bool {
@@ -151,7 +157,7 @@ func Initialize(ctx context.Context, dir string, key ed25519.PublicKey, route Ro
 	if err = route.Validate(); err != nil {
 		return reg, err
 	}
-	lock, err := lockState(dir)
+	lock, err := LockState(dir)
 	if err != nil {
 		return reg, err
 	}
@@ -196,7 +202,7 @@ func Initialize(ctx context.Context, dir string, key ed25519.PublicKey, route Ro
 // Run serves the Machine API. The service manager starts this
 // process on boot. Power management is external to the Host.
 func Run(ctx context.Context, dir string, ready io.Writer) error {
-	lock, err := lockState(dir)
+	lock, err := LockState(dir)
 	if err != nil {
 		return err
 	}
@@ -219,8 +225,22 @@ func Run(ctx context.Context, dir string, ready io.Writer) error {
 		return errors.New("Host identity or Core grant does not match configuration")
 	}
 	var ln net.Listener
-	if c.Mode == "websocket" {
-		ln, err = net.Listen("tcp", c.Address)
+	if c.Mode != "reverse-ws" {
+		if c.Mode == "local" {
+			// Only the connection needs this address. Keep it private and short
+			// even when a member's state path would exceed sockaddr_un.
+			sockets, err := os.MkdirTemp("/tmp", "projects-host-")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(sockets)
+			ln, err = net.Listen("unix", filepath.Join(sockets, "link.sock"))
+			if err != nil {
+				return err
+			}
+		} else {
+			ln, err = net.Listen("tcp", c.Address)
+		}
 		if err != nil {
 			return err
 		}
@@ -231,8 +251,22 @@ func Run(ctx context.Context, dir string, ready io.Writer) error {
 	if err = json.NewEncoder(ready).Encode(c.Route); err != nil {
 		return err
 	}
-	if c.Mode == "websocket" {
+	if ln != nil {
 		return serveWebSocket(ctx, ln, d)
 	}
 	return maintainWebSocket(ctx, c, d)
+}
+
+// Service prepares this process to run one Host.
+func Service(ctx context.Context, state string, ready io.Writer) error {
+	if err := PrepareEnvironment(ctx); err != nil {
+		return err
+	}
+	if err := os.Setenv("TOOLS_SOCKET", filepath.Join(state, "tools.sock")); err != nil {
+		return err
+	}
+	if err := os.Setenv("PROJECT_PROXY", "socks5h://localhost"+filepath.Join(state, "network.sock")); err != nil {
+		return err
+	}
+	return Run(ctx, state, ready)
 }

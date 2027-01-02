@@ -58,11 +58,13 @@ func serveOutbound(ctx context.Context, c config, d *linkedHost) {
 // Boat exposes the Host listener over HTTPS. The WebSocket still needs
 // an authenticated session inside it, just as on outbound connections.
 func serveWebSocket(ctx context.Context, ln net.Listener, d *linkedHost) error {
-	release, err := d.ReserveControlPort(uint16(ln.Addr().(*net.TCPAddr).Port))
-	if err != nil {
-		return err
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+		release, err := d.ReserveControlPort(uint16(addr.Port))
+		if err != nil {
+			return err
+		}
+		defer release()
 	}
-	defer release()
 	srv := http.Server{
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -92,7 +94,7 @@ func serveWebSocket(ctx context.Context, ln net.Listener, d *linkedHost) error {
 	}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
-	err = srv.Serve(ln)
+	err := srv.Serve(ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		return ctx.Err()
 	}
