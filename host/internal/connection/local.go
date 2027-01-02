@@ -43,6 +43,7 @@ type localReply struct {
 func Command(ctx context.Context, args []string, out io.Writer) error {
 	f := flag.NewFlagSet("connection", flag.ContinueOnError)
 	dir := f.String("state", "", "absolute path to private connection state")
+	stopWithParent := f.Bool("stop-with-parent", false, "stop like SIGTERM when standard input closes")
 	addr := f.String("listen", "127.0.0.1:0", "loopback address and port")
 	if err := f.Parse(args); err != nil {
 		return err
@@ -52,6 +53,17 @@ func Command(ctx context.Context, args []string, out io.Writer) error {
 	}
 	args = f.Args()
 	if len(args) == 0 {
+		if *stopWithParent {
+			// The launcher alone holds the writer. EOF is an update or a
+			// crash, not a local quit: leave durable commands running.
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithCancel(ctx)
+			defer cancel()
+			go func() {
+				_, _ = io.Copy(io.Discard, os.Stdin)
+				cancel()
+			}()
+		}
 		return run(ctx, *dir, *addr)
 	}
 	q := localRequest{Op: args[0]}
