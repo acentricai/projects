@@ -93,9 +93,9 @@ test("keeps a draft for each conversation, and creates a member with the first m
   const p = await paired(fake);
   await model(p, "GPT-6.3 Astra").waitFor();
   await field(p).fill("Manager draft");
-  await button(p, "New member").click();
+  await button(p, "New topic").click();
   await p.waitForURL("**/pr-one/members/new");
-  await heading(p, "New member in Default");
+  await heading(p, "What do you want to work on together?");
   assert.equal(await field(p).inputValue(), "");
   assert.ok(await field(p).evaluate((el) => el === document.activeElement));
   await model(p, "GPT-6.3 Astra").click();
@@ -112,7 +112,7 @@ test("keeps a draft for each conversation, and creates a member with the first m
   await p.getByText("Start your work in Second").waitFor();
   assert.equal(await field(p).inputValue(), "");
   await switchTo(p, "Second", "Default");
-  await button(p, "New member").click();
+  await button(p, "New topic").click();
   await model(p, "Claude Opus 5.6").waitFor();
   assert.equal(await field(p).inputValue(), "Review pull request");
 
@@ -132,8 +132,8 @@ test("keeps a draft for each conversation, and creates a member with the first m
   assert.equal(download.suggestedFilename(), "notes.txt");
 
   // The draft of a new member is empty again.
-  await button(p, "New member").click();
-  await heading(p, "New member in Default");
+  await button(p, "New topic").click();
+  await heading(p, "What do you want to work on together?");
   assert.equal(await field(p).inputValue(), "");
 });
 
@@ -167,8 +167,8 @@ test("keeps the text and the model over a reload, and sends a message once whose
   assert.equal(await field(p).inputValue(), "");
 
   // The same for a new member, with a file. The tab only has its upload after the reload.
-  await button(p, "New member").click();
-  await heading(p, "New member in Default");
+  await button(p, "New topic").click();
+  await heading(p, "What do you want to work on together?");
   await model(p, "Claude Opus 5.6").waitFor();
   await field(p).fill("Hired once");
   await p.getByLabel("Attach files").setInputFiles([notes]);
@@ -180,7 +180,7 @@ test("keeps the text and the model over a reload, and sends a message once whose
     }).then(() => field(p).press("Enter"));
   });
   await p.reload();
-  await heading(p, "New member in Default");
+  await heading(p, "What do you want to work on together?");
   await model(p, "Claude Opus 5.6").waitFor();
   assert.equal(await field(p).inputValue(), "Hired once");
   await field(p).press("Enter");
@@ -635,12 +635,13 @@ test("says why a member does not work, and resumes it with its own model", async
   assert.equal(await button(p, "Resume").count(), 0);
   chat.set(member, { archived: true, stop: { reason: "paused", resume: true } });
   await p.getByText("Member paused.").waitFor();
-  await p.getByRole("img", { name: "Archived" }).waitFor();
-  assert.equal(await button(p, "Resume").count(), 0);
+  await button(p, "Resume").waitFor({ state: "detached" });
+  assert.equal(await button(p, "Crew").getAttribute("aria-current"), "page");
   await field(p).fill("Come back");
   await field(p).press("Enter");
   await said(p, "Member").waitFor();
-  await p.getByRole("img", { name: "Archived" }).waitFor({ state: "detached" });
+  await p.locator('.topics [aria-current="page"]').getByText("Night shift").waitFor(); // It is a topic now.
+  assert.equal(await button(p, "Crew").getAttribute("aria-current"), null);
 });
 
 test("names the account that is signed out, and leads to the account settings", async () => {
@@ -771,7 +772,7 @@ test("says that the computer is offline, and still sends", async () => {
 
 test("starts a failed setup again, for a member and for the Manager", async () => {
   const { fake, chat } = await two();
-  const member = chat.add("pr-one", "Night shift");
+  const member = chat.add("pr-one", "Night shift", { topic_since: "2027-01-02T07:00:00Z" });
   Object.assign(fake.projects[0]!, { setup: { attempt: 2 } });
   const failed = { machine: { state: "starting", reason: "The setup script ended with an error.", restartable: false, retryable: true } } as const;
   const p = await paired(fake, { path: `/projects/pr-one/members/${member.id}` });
@@ -956,7 +957,7 @@ test("says where somebody continued without a turn, also after a reload", async 
 test("says so too in a conversation without messages, and above the first one", async () => {
   const { fake, chat } = await two();
   chat.auto = false;
-  const reader = chat.add("pr-one", "Reader");
+  const reader = chat.add("pr-one", "Reader", { topic_since: "2027-01-02T07:00:00Z" });
   chat.set(reader, { stuck: [{ turn: "run-new" }] });
   const p = await paired(fake);
   await button(p, "Reader").click();
@@ -978,22 +979,193 @@ test("says so too in a conversation without messages, and above the first one", 
   assert.deepEqual(await shown(), ["Continued without this turn", "Hello Reader"]);
 });
 
-test("lists the newest member first, and returns to the Manager when one is gone", async () => {
+test("keeps the topics in their order, and takes them off the list", async () => {
   const { fake, chat } = await two();
-  chat.add("pr-one", "Older");
-  const gone = chat.add("pr-one", "Newer");
+  chat.auto = false;
+  const first = chat.add("pr-one", "First", { topic_since: "2027-01-02T07:00:00Z" });
+  const third = chat.add("pr-one", "Third", { topic_since: "2027-01-02T07:00:00.5Z" });
+  const second = chat.add("pr-one", "Second one", { topic_since: "2027-01-02T07:00:00.25Z" });
+  const helper = chat.add("pr-one", "Helper");
+  const names = () => p.locator(".topics li").allTextContents();
+  const p = await paired(fake, { path: `/projects/pr-one/members/${second.id}` });
+  await button(p, "Third").waitFor();
+  assert.deepEqual(await names(), ["First", "Second one", "Third"]);
+  chat.reply(third, "News");
+  await dots(p).waitFor();
+  chat.reply(helper, "I need you"); // It writes to the person, so it is a topic now.
+  await button(p, "Helper").waitFor();
+  assert.deepEqual(await names(), ["First", "Second one", "Third", "Helper"]);
+  assert.equal(await button(p, "Crew").getAttribute("data-unread"), null);
+
+  // One that is not open. The chat stays.
+  await p.locator(".topics li", { hasText: "First" }).hover();
+  await button(p, "Remove First from your topics").click();
+  await button(p, "First").waitFor({ state: "detached" });
+  assert.deepEqual(chat.removed, [first.id]);
+  await heading(p, "Second one");
+  assert.equal(await button(p, "Second one").getAttribute("aria-current"), "page");
+
+  // The Manager takes off the open one. Nobody is thrown out.
+  chat.set(second, { topic_since: undefined });
+  await button(p, "Second one").waitFor({ state: "detached" });
+  await heading(p, "Second one");
+  assert.equal(await button(p, "Crew").getAttribute("aria-current"), "page");
+  await field(p).fill("Back again");
+  await field(p).press("Enter");
+  await button(p, "Second one").waitFor();
+  assert.deepEqual(await names(), ["Third", "Helper", "Second one"]);
+
+  // The person takes off the open one, with the keyboard, and lands at the Manager.
+  const remove = button(p, "Remove Second one from your topics");
+  await button(p, "Second one").focus();
+  await p.keyboard.press("Tab");
+  assert.ok(await remove.evaluate((el) => el === document.activeElement && getComputedStyle(el).opacity !== "0"));
+  await p.keyboard.press("Enter");
+  await p.waitForURL(fake.origin + "/");
+  await button(p, "Second one").waitFor({ state: "detached" });
+  assert.ok(await button(p, "Helper").evaluate((el) => el === document.activeElement));
+
+  // If it fails, the topic stays.
+  await intercept(p, "DELETE", "**/topic", (route) => route.abort());
+  await p.locator(".topics li", { hasText: "Helper" }).hover();
+  await button(p, "Remove Helper from your topics").click();
+  await p.getByText("Can’t reach your core. Try again.", { exact: true }).waitFor();
+  assert.deepEqual(await names(), ["Third", "Helper"]);
+  for (const name of ["Helper", "Third"]) {
+    await button(p, `Remove ${name} from your topics`).focus();
+    await p.keyboard.press("Enter");
+    await button(p, name).waitFor({ state: "detached" });
+  }
+  // Without topics there is only "New topic".
+  assert.equal(await p.getByText("Your topics").count(), 0);
+  assert.ok(await button(p, "Crew").evaluate((el) => el === document.activeElement));
+  await button(p, "New topic").click();
+  await p.waitForURL("**/members/new");
+  assert.equal(await button(p, "New topic").getAttribute("aria-current"), "page");
+});
+
+test("returns to the Manager when a member is gone", async () => {
+  const { fake, chat } = await two();
+  const gone = chat.add("pr-one", "Gone", { topic_since: "2027-01-02T07:00:00Z" });
   const p = await paired(fake, { path: `/projects/pr-one/members/${gone.id}` });
-  await heading(p, "Newer");
-  assert.deepEqual(await p.locator(".members li").allTextContents(), ["Newer", "Older"]);
-  await button(p, "Older").click();
-  await heading(p, "Older");
-  await p.goBack();
-  await heading(p, "Newer");
+  await heading(p, "Gone");
   chat.members.set("pr-one", chat.members.get("pr-one")!.filter((member) => member !== gone));
   fake.changed("member", gone.id);
   await p.waitForURL(fake.origin + "/");
   await p.getByText("Start your work in Default").waitFor();
-  assert.deepEqual(await p.locator(".members li").allTextContents(), ["Older"]);
+  await button(p, "Gone").waitFor({ state: "detached" });
+});
+
+test("shows topics on a phone, and marks the button that opens them", async () => {
+  const { fake, chat } = await two();
+  const long = "A very long topic about everything that we want to do before the release in spring";
+  const topic = chat.add("pr-one", long, { topic_since: "2027-01-01T07:00:00Z" });
+  for (let i = 2; i <= 30; i++) chat.add("pr-one", "Topic " + i, { topic_since: `2027-01-02T07:00:${i + 10}Z` });
+  const p = await paired(fake, { viewport: phone });
+  const open = button(p, "Open sidebar");
+  const news = p.getByRole("img", { name: "Unread messages" });
+  await open.waitFor();
+  assert.equal(await news.count(), 0);
+  chat.reply(topic, "News");
+  await news.waitFor();
+  await shot(p, "phone-news");
+  await open.tap();
+  const remove = button(p, `Remove ${long} from your topics`);
+  const size = (await remove.boundingBox())!;
+  assert.ok(size.width >= 44 && size.height >= 44);
+  await shot(p, "phone-topics");
+  await remove.tap();
+  await button(p, long).waitFor({ state: "detached" });
+  assert.equal(await p.locator(".topics li").count(), 29); // The drawer stays open.
+  await button(p, "Topic 2").tap();
+  await p.locator("aside").waitFor({ state: "hidden" });
+  await p.locator(".workspace-title").getByText("Topic 2", { exact: true }).waitFor();
+  assert.equal(await news.count(), 0);
+  await open.tap();
+  await button(p, "Remove Topic 2 from your topics").tap();
+  await p.waitForURL(fake.origin + "/");
+  await button(p, "Topic 2").waitFor({ state: "detached" });
+});
+
+test("shows the crew: who works, who does not, and who is archived", async () => {
+  const { fake, chat } = await two();
+  chat.auto = false;
+  const p = await paired(fake, { path: "/projects/pr-one/crew" });
+  await p.getByText("Nobody yet.").waitFor();
+  await shot(p, "crew-empty");
+  const ago = (hours: number) => new Date(Date.now() - hours * 3600_000).toISOString();
+  chat.add("pr-one", "Fresh");
+  chat.add("pr-one", "Yesterday", { last_active: ago(25), unread: 7 });
+  chat.add("pr-one", "Earlier", { last_active: ago(2) });
+  chat.add("pr-one", "Limited", { last_active: ago(1), busy: true, stop: { reason: "limit_reached", resume: false } });
+  chat.add("pr-one", "Builder", { last_active: ago(0), busy: true });
+  const old = chat.add("pr-one", "Old hand", { last_active: ago(24 * 20), archived: true });
+  const part = (name: string) => p.getByRole("region", { name, exact: true }).locator("li");
+  await part("Not working").nth(3).waitFor();
+  assert.deepEqual(await part("Working").allTextContents(), ["Builder "]);
+  assert.deepEqual(await part("Not working").allTextContents(), ["Limited 1 h", "Earlier 2 h", "Yesterday 1 day", "Fresh "]);
+  assert.equal(await part("Archived").count(), 0);
+  assert.equal(await dots(p).count(), 0);
+  assert.equal(await button(p, "Crew").textContent(), "Crew");
+  await button(p, "Show archived").click();
+  assert.deepEqual(await part("Archived").allTextContents(), ["Old hand 2 weeks"]);
+  await shot(p, "crew");
+
+  // Opening one changes nothing, writing makes it a topic.
+  await part("Archived").getByRole("button").click();
+  await p.waitForURL(`**/pr-one/members/${old.id}`);
+  await heading(p, "Old hand");
+  assert.equal(await button(p, "Crew").getAttribute("aria-current"), "page");
+  assert.equal(await p.locator(".topics").count(), 0);
+  await shot(p, "crew-member");
+  await field(p).fill("Come back");
+  await field(p).press("Enter");
+  await p.locator(".topics").getByText("Old hand").waitFor();
+  assert.equal(old.archived, false);
+  await p.goBack();
+  await p.reload();
+  await part("Working").nth(1).waitFor();
+  await switchTo(p, "Default", "Second");
+  await p.waitForURL(fake.origin + "/");
+  assert.equal(await p.locator(".topics").count(), 0);
+});
+
+test("opens a member from a link in a message, and nothing unusual", async () => {
+  const { fake, chat } = await two();
+  const review = chat.add("pr-one", "Sign-in review", { archived: true });
+  const other = chat.add("pr-two", "Elsewhere");
+  const manager = chat.manager();
+  const text = [
+    `[the review](member:${review.id})`,
+    `[me](member:${manager.id})`,
+    "[nobody](member:mb-nobody)",
+    `[elsewhere](member:${other.id})`,
+    "[odd](member:x)",
+    "[script](javascript:alert(1))",
+    "[chat](irc://example.test/a)",
+    `![picture](member:${review.id})`,
+    "[local](http://localhost:3000/a)",
+    "[mail](mailto:a@example.test)",
+  ].join(" ");
+  chat.reply(manager, text);
+  const p = await paired(fake);
+  const reply = said(p, "Manager");
+  await reply.getByRole("link", { name: "the review" }).waitFor();
+  assert.deepEqual(await reply.getByRole("link").allTextContents(), ["the review", "me", "local", "mail"]);
+  assert.match((await reply.textContent())!, /me nobody elsewhere odd script chat picture local/);
+  await shot(p, "member-link");
+  await reply.getByRole("link", { name: "the review" }).click();
+  await p.waitForURL(`**/pr-one/members/${review.id}`);
+  await heading(p, "Sign-in review");
+  assert.equal(p.context().pages().length, 1);
+  assert.equal(await button(p, "Crew").getAttribute("aria-current"), "page");
+  await p.goBack();
+  await reply.waitFor();
+  // Once it is deleted, its name is only text.
+  chat.members.set("pr-one", [manager]);
+  fake.changed("member", review.id);
+  await reply.getByRole("link", { name: "the review" }).waitFor({ state: "detached" });
+  assert.match((await reply.textContent())!, /the review/);
 });
 
 test("finds models, and asks for one if the saved one is not allowed", async () => {
@@ -1061,8 +1233,8 @@ test("trims a long conversation to the newest 100 messages when leaving", async 
   assert.equal(await button(p, "Load earlier messages").count(), 0);
 
   // Leaving trims the kept messages to the newest 100 and keeps earlier history reachable.
-  await button(p, "New member").click();
-  await heading(p, "New member in Default");
+  await button(p, "New topic").click();
+  await heading(p, "What do you want to work on together?");
   await button(p, "Manager").click();
   await p.getByText("Note 120", { exact: true }).waitFor();
   assert.equal(await said(p, "You").count(), 100);

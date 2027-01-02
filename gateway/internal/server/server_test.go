@@ -258,7 +258,7 @@ func TestWebClient(t *testing.T) {
 		}
 	}
 	s := testServer(t, origin, noCore)
-	for _, path := range []string{"/", "/pair", "/new", "/projects/pr-1/members/mb-2", "/projects/pr-1/members/new", "/settings", "/settings/accounts", "/settings/machines", "/settings/resources"} {
+	for _, path := range []string{"/", "/pair", "/new", "/projects/pr-1/members/mb-2", "/projects/pr-1/members/new", "/projects/pr-1/crew", "/settings", "/settings/accounts", "/settings/machines", "/settings/resources"} {
 		w := call(t, s, nil, "GET", path, "", "200")
 		if h := w.Header(); !strings.Contains(w.Body.String(), "Projects") || h.Get("Cache-Control") != "no-store" ||
 			h.Get("X-Content-Type-Options") != "nosniff" || h.Get("Referrer-Policy") != "no-referrer" {

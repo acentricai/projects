@@ -2,7 +2,7 @@ import { PanelLeft } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { AccountPage } from "../account/index.tsx";
 import { useLive } from "../api/useLive.ts";
-import { Chat, Sidebar } from "../chat/index.tsx";
+import { Chat, Crew, News, Sidebar, Title } from "../chat/index.tsx";
 import { projectList } from "../data/projects.ts";
 import { Panes } from "../pane/index.tsx";
 
@@ -109,13 +109,19 @@ export function Frame({ onExit }: { onExit: () => void }) {
               size="icon"
               aria-label={sidebarOpen ? "Close sidebar" : "Open sidebar"}
               aria-controls="sidebar"
+              aria-describedby="sidebar-news"
               aria-expanded={sidebarOpen}
               onClick={() => (mobile ? setDrawerOpen(!drawerOpen) : setDesktopOpen(!desktopOpen))}
             >
               <PanelLeft aria-hidden="true" />
+              {!sidebarOpen && !settings && current && <News id="sidebar-news" project={current} route={route} />}
             </Button>
+            {!settings && current && <Title project={current} route={route} />}
           </header>
-          {!settings && current && <Chat key={current.id + path} project={current} route={route} inert={blocked} openAccounts={() => openAccount("accounts")} />}
+          {route.at === "crew" && current && <Crew key={current.id} project={current} inert={blocked} open={open} />}
+          {!settings && route.at !== "crew" && current && (
+            <Chat key={current.id + path} project={current} route={route} inert={blocked} openAccounts={() => openAccount("accounts")} />
+          )}
           {!settings && projects?.length === 0 && (
             <div className="no-project">
               <h1>Create a project to start</h1>

@@ -13,7 +13,7 @@ React, built by Vite, served by Gateway. [The architecture](../docs/architecture
 
 | Directory | What is in it |
 |---|---|
-| `src/chat/` | Members in the sidebar, conversations, composer, model picker |
+| `src/chat/` | The Manager, the crew and topics in the sidebar, the Crew page, conversations, composer, model picker |
 | `src/start/` | Setup and "Create project". `useCreation.ts` explains how the first project is created only once. |
 | `src/account/` | Account settings, devices, the sign-in screens and the form for the Boat key |
 | `src/project/` | The four pages of project settings |

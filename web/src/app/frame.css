@@ -79,10 +79,12 @@
 }
 .workspace-header {
   height: var(--toolbar);
-  padding: 0 12px;
+  /* The pane toggle floats over the right corner. */
+  padding: 0 48px 0 12px;
 }
 .workspace-header .ade-btn {
   position: relative;
+  flex: none;
   z-index: 1;
 }
 .home[data-mobile] {
@@ -97,7 +99,8 @@
   border-radius: 0;
 }
 .home[data-mobile] .workspace-header {
-  padding: 0 4px;
+  padding: 0 52px 0 4px;
+  gap: 2px;
 }
 .home[data-mobile] .workspace-header .ade-btn {
   width: 44px;
@@ -121,6 +124,7 @@
 }
 .sidebar-bar {
   display: flex;
+  flex: none;
   align-items: center;
   height: var(--toolbar);
   padding: 0 12px;
@@ -176,6 +180,7 @@
 }
 .sidebar-footer {
   display: flex;
+  flex: none;
   flex-direction: column;
   margin-top: auto;
 }

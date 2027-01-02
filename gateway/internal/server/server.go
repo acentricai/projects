@@ -106,7 +106,7 @@ func (s *Server) web(files, releases fs.FS) error {
 		return fmt.Errorf("the web client is missing: %w", err)
 	}
 	page := func(w http.ResponseWriter, r *http.Request) { http.ServeFileFS(w, r, files, "index.html") }
-	for _, path := range []string{"/{$}", "/pair", "/new", "/projects/{project}/members/{member}",
+	for _, path := range []string{"/{$}", "/pair", "/new", "/projects/{project}/members/{member}", "/projects/{project}/crew",
 		"/settings", "/settings/accounts", "/settings/machines", "/settings/resources"} {
 		s.mux.HandleFunc("GET "+path, page)
 	}
