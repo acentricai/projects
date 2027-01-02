@@ -10,7 +10,7 @@ const toggle = "Control+Shift+Backslash";
 async function workspace(viewport = desktop) {
   const fake = await start();
   fake.projects = [fakeProject("pr-one", "Acorn"), fakeProject("pr-two", "Willow", 2)];
-  fakeChat(fake).add("pr-two", "Librarian");
+  fakeChat(fake).add("pr-two", "Librarian", { topic_since: "2027-01-02T07:00:00Z" });
   for (const { id, manager } of fake.projects) fake.routes.set(`GET /v1/projects/${id}/members/${manager}/ports`, () => []);
   const p = await paired(fake, { viewport });
   await button(p, "Open right pane").waitFor();
