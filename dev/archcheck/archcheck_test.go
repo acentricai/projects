@@ -113,7 +113,6 @@ func TestRules(t *testing.T) {
 		{"move data down once", "core/internal/loop/schema/002.sql", `CREATE TRIGGER local AFTER INSERT ON turns BEGIN SELECT 1; END;
 -- Copy the old rows after the lower module has created its table.
 INSERT OR IGNORE INTO members(id) SELECT agent FROM turns;
-update agents set member = (select id from members limit 1);
 INSERT INTO turns(agent) SELECT id FROM members;`, ""},
 		{"migration reads upward", "core/internal/team/schema/002.sql", "INSERT INTO members(id) SELECT agent FROM turns;", "turns of loop"},
 		{"migration writes upward", "core/internal/team/schema/002.sql", "UPDATE turns SET agent = NULL;", "turns of loop"},
@@ -129,6 +128,15 @@ END;`, "members of team"},
 		{"trigger in small letters", "core/internal/loop/schema/002.sql", "-- Reacts to members.\ncreate trigger t after insert on members begin select 1; end;", "members of team"},
 		{"trigger in Go code", "core/internal/loop/x.go", "package loop\nconst q = `create trigger t after delete on members begin select 1; end`", "members of team"},
 		{"foreign insert in a schema", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t AFTER INSERT ON turns BEGIN DELETE FROM members; END;", "members of team"},
+		{"trigger with END in a string and a comment", "core/internal/loop/schema/002.sql", "CREATE TEMP TRIGGER t AFTER INSERT ON turns BEGIN\nSELECT 'it''s; END;'; /* ; END; */\nINSERT INTO members(id) VALUES(1);\nEND;", "members of team"},
+		{"trigger with a CASE", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t AFTER INSERT ON turns BEGIN SELECT CASE WHEN 1 THEN 2 END; INSERT INTO members(id) VALUES(1); END;", "members of team"},
+		{"data moves with a schema", "core/internal/loop/schema/002.sql", "INSERT INTO turns(agent) SELECT id FROM members;\nINSERT INTO members(id) SELECT agent FROM turns;\nUPDATE turns SET agent=(SELECT id FROM members);", ""},
+		{"data moves upward", "core/internal/team/schema/002.sql", "INSERT INTO members(id) SELECT agent FROM turns;", "turns of loop"},
+		{"a schema changes foreign rows", "core/internal/loop/schema/002.sql", "update members set id=1;", "members of team"},
+		{"a schema deletes foreign rows", "core/internal/loop/schema/002.sql", "DELETE FROM members;", "members of team"},
+		{"a schema drops a foreign table", "core/internal/loop/schema/002.sql", "DROP TABLE IF EXISTS members;", "members of team"},
+		{"index on a foreign table", "core/internal/loop/schema/002.sql", "CREATE INDEX i ON members (id);", "members of team"},
+		{"view of a foreign table", "core/internal/loop/schema/002.sql", "CREATE VIEW v AS SELECT id FROM members;", "members of team"},
 		{"foreign key upward", "core/internal/team/schema/002.sql", "CREATE TABLE x (turn TEXT REFERENCES turns(id));", "refers to the table turns"},
 		{"table created twice", "core/internal/team/schema/002.sql", "CREATE TABLE turns (id TEXT);", "creates the table turns"},
 		{"schema in a subpackage", "core/internal/team/x/schema/001.sql", "SELECT 1;", "schema files belong in"},

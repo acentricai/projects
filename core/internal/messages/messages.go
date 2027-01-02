@@ -41,7 +41,7 @@ func New(log *events.Log, l *loop.Service) *Service { return &Service{log: log, 
 // Message is one entry of a conversation. From and To are addresses, see
 // team.Subject.
 type Message struct {
-	Number   int64
+	Number   int64 // Counts per project.
 	ID       id.Message
 	Project  id.Project
 	Member   id.Member
@@ -184,10 +184,7 @@ func (s *Service) AppendTo(tx *store.Tx, d Draft, to team.Recipient) (Message, e
 		}
 		m.ReplyTo, m.Excerpt = quoted.Number, excerpt(quoted.Content, maxExcerpt)
 	}
-	err = tx.QueryRow(`INSERT INTO messages(id, project, member, sender, recipient, delivery, content, reply_to, excerpt, at, key, digest)
- VALUES(?, ?, ?, ?, ?, ?, ?, nullif(?, 0), ?, ?, ?, ?) RETURNING number`,
-		m.ID, m.Project, m.Member, m.From, m.To, m.Delivery, m.Content, m.ReplyTo, m.Excerpt, m.At.UnixMilli(), d.Key, digest).Scan(&m.Number)
-	if err != nil {
+	if err := insert(tx, &m, d.Key, digest); err != nil {
 		return Message{}, err
 	}
 	if err := s.claim(tx, &m, to, d.Files.list); err != nil {
@@ -203,6 +200,18 @@ func (s *Service) AppendTo(tx *store.Tx, d Draft, to team.Recipient) (Message, e
 		touched = m.Member == to.Member
 	}
 	return m, s.record(tx, m, d.From, to.Subject, !touched)
+}
+
+// insert gives a message the next number of its project.
+func insert(tx *store.Tx, m *Message, key string, digest []byte) error {
+	err := tx.QueryRow(`INSERT INTO message_numbers(project, number) VALUES(?, 1) ON CONFLICT(project) DO UPDATE SET number=number+1 RETURNING number`, m.Project).Scan(&m.Number)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(`INSERT INTO messages(project, number, id, member, sender, recipient, delivery, content, reply_to, excerpt, at, key, digest)
+ VALUES(?, ?, ?, ?, ?, ?, ?, ?, nullif(?, 0), ?, ?, ?, ?)`,
+		m.Project, m.Number, m.ID, m.Member, m.From, m.To, m.Delivery, m.Content, m.ReplyTo, m.Excerpt, m.At.UnixMilli(), key, digest)
+	return err
 }
 
 func input(m Message, from, to team.Subject, quoted Message) loop.Input {

@@ -492,7 +492,7 @@ func TestMemberLastActivity(t *testing.T) {
 			o.write(`INSERT INTO transcript(agent,run,sequence,at,event) VALUES(?,'r-1',1,?,'{}')`, sub.Agent, time.Now().UnixMilli())
 		}},
 		{"message", func() {
-			o.write(`INSERT INTO messages(id,project,member,sender,recipient,delivery,content,at,key,digest) VALUES('msg-1',?,?,'manager','x','direct','Go',?,'k',x'')`, first.Project, m, time.Now().UnixMilli())
+			o.write(`INSERT INTO messages(number,id,project,member,sender,recipient,delivery,content,at,key,digest) VALUES(1,'msg-1',?,?,'manager','x','direct','Go',?,'k',x'')`, first.Project, m, time.Now().UnixMilli())
 		}},
 	} {
 		o.write(`UPDATE members SET updated=?`, past.UnixMilli())

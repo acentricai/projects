@@ -193,7 +193,7 @@ func (s *Service) deliveries(ctx context.Context) (ready []delivery, waiting boo
 }
 
 func queued(tx *store.Tx, a id.Agent) (list []delivery, err error) {
-	rows, err := tx.Query(`SELECT message, number, agent FROM deliveries WHERE ?='' OR agent=? ORDER BY number`, a, a)
+	rows, err := tx.Query(`SELECT message, number, agent FROM deliveries WHERE ?='' OR agent=? ORDER BY rowid`, a, a)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +282,7 @@ func (s *Service) transfer(ctx context.Context, d delivery) error {
 		slog.Warn("attachments could not be delivered", "message", d.message, "agent", d.agent, "error", failure)
 		text := "The attachments of a message could not be copied to your Machine. The message no longer exists."
 		var there bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE number=?)`, d.number).Scan(&there); err != nil {
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM messages WHERE id=?)`, d.message).Scan(&there); err != nil {
 			return err
 		}
 		if there {

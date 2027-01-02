@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"testing/fstest"
 
 	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
@@ -19,18 +18,11 @@ import (
 	"github.com/acentricai/projects/core/internal/team"
 )
 
-func previousMachines(t *testing.T) store.Schema {
-	t.Helper()
-	data, err := files.ReadFile("schema/001.sql")
-	check(t, err)
-	return store.Schema{Module: Schema.Module, Files: fstest.MapFS{"schema/001.sql": {Data: data}}}
-}
-
 // Neither an enrolled Host nor the sandbox provider has to be reachable to upgrade.
 func TestPlaceMigration(t *testing.T) {
 	ctx, dir := t.Context(), storetest.Dir(t)
 	schemas := []store.Schema{events.Schema, accounts.Schema, team.Schema, hosts.Schema}
-	old, err := store.Open(ctx, dir, append(schemas, previousMachines(t))...)
+	old, err := store.Open(ctx, dir, append(schemas, storetest.Until(t, Schema, 1))...)
 	check(t, err)
 	registry, err := hosts.New(old, storetest.Dir(t))
 	check(t, err)
@@ -146,7 +138,7 @@ func TestPlaceMigrationAccounts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, dir := t.Context(), storetest.Dir(t)
-			old, err := store.Open(ctx, dir, previousMachines(t))
+			old, err := store.Open(ctx, dir, storetest.Until(t, Schema, 1))
 			check(t, err)
 			check(t, old.Write(ctx, func(tx *store.Tx) error { _, err := tx.Exec(tc.seed); return err }))
 			check(t, old.Close())

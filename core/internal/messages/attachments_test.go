@@ -180,7 +180,7 @@ func TestAttachmentLifetime(t *testing.T) {
 	o.settled(o.manager)
 	stop()
 	check(t, o.write(func(tx *store.Tx) error {
-		_, err := tx.Exec(`DELETE FROM messages WHERE number=?`, m.Number)
+		_, err := tx.Exec(`DELETE FROM messages WHERE id=?`, m.ID)
 		return err
 	}))
 	check(t, o.s.files.sweep(ctx, time.Now()))

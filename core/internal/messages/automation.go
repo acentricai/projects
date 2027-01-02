@@ -23,13 +23,11 @@ func (s *Service) Wake(tx *store.Tx, to team.Subject, automation id.Automation, 
 		return Message{}, err
 	}
 	m := Message{ID: id.New[id.Message](), Project: to.Project, Member: to.Member, From: string(automation), To: to.Address(), Delivery: team.Notice, Content: text, At: time.Now().UTC().Truncate(time.Millisecond)}
-	err := tx.QueryRow(`INSERT INTO messages(id,project,member,sender,recipient,delivery,content,at,key,digest)
- VALUES(?,?,?,?,?,?,?,?,?,x'') RETURNING number`, m.ID, m.Project, m.Member, m.From, m.To, m.Delivery, m.Content, m.At.UnixMilli(), key).Scan(&m.Number)
-	if err != nil {
+	if err := insert(tx, &m, key, []byte{}); err != nil {
 		return Message{}, err
 	}
 	in := loop.Input{Key: string(m.ID), Kind: loop.KindMessage, Delivery: m.Delivery, Ref: m.Ref(), From: m.From, Name: name, Text: m.Content, Trigger: &source, At: m.At}
-	if err = s.loop.Enqueue(tx, to.Agent, in); err != nil {
+	if err := s.loop.Enqueue(tx, to.Agent, in); err != nil {
 		return Message{}, err
 	}
 	return m, nil

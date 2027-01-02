@@ -97,7 +97,7 @@ Below all of them are `id` (typed IDs), `problem` (the few kinds of errors a cal
 **The rules:**
 
 - **Imports go one way.** `dev/archcheck/modules.go` lists what each module and program may import, and no more than it needs.
-- **Every table has one owner.** Only the owner may use it in Go queries, triggers, views or indexes. Foreign keys may point down. To migrate existing data, a schema file may also read, insert or update rows in the tables of modules it may import. This runs only once.
+- **Every table has one owner.** No other module names it in SQL. Foreign keys may point down. When existing data moves, a schema file may also read tables of a module that its own may import, and add rows to them, because that has to happen in one transaction.
 - **A module gets what it calls when it is constructed, and what calls it back when it starts.** `loop` receives its tools at start, for example. A constructor starts no workers.
 - **Only its own package knows a kind of place.** Everybody else uses the operations of `places.Service` and never asks which kind it is, so another service for sandboxes is one more directory below `places`. What only some kinds can do is an interface of its own there, such as `places.Templates`. Core wires the adapters at startup. Each Machine and template records its place, whose identifier survives renames and credential changes.
 - **Authorization is in `team`, below `loop`.** `team.Resolve` answers who is calling, in which project and role. `team.Route` answers whether one may write to the other. Every module can ask, inside its own transaction. The Manager creates members, a member creates subagents, and a subagent creates nobody.
@@ -131,6 +131,12 @@ After any slow step, the code checks the revision or generation again inside the
 **The project journal** holds the 11 public event types that agents and automations see. It is not the screen's list of changes: those would wake automations for the wrong reasons.
 
 **Three records stay separate:** what participants wrote (`messages`), what was delivered to an agent (`inputs`), and what the model saw and did (`transcript`).
+
+**A project can move to another Core one day,** with everything that belongs to it. Nothing does that yet, but three rules keep it possible, and a test in `core/internal/app` checks them for every table:
+
+- **Each table belongs to a project or to Core.** Accounts, computers and settings of the owner belong to Core. Members, messages, files, commands and schedules belong to a project.
+- **Between the two there are only IDs,** which are random. A number means something only on this Core.
+- **Numbers that people and agents use count per project,** such as the m42 of a message. Other numbers only keep the order, so another Core can give them out anew.
 
 **Conventions.** Times are milliseconds since 1970, in columns named after what happened. Paths of Core's own files are not stored, because they follow from IDs.
 
@@ -183,7 +189,7 @@ Nobody sees the final response of a turn, but some models put their answer there
 
 **On a shared computer,** the connection (`host/internal/connection`, in the same binary) supervises one Host per member. The local user allows a Core on this computer; each Host still trusts just its own Core. Separate folders, keys and command records prevent mix-ups, not access: all processes run as the same user. The connection keeps its own state, separate from a standalone Host installation.
 
-The active set is recorded before launching. A Host crash restarts that Host. A connection crash leaves the Hosts running until the new connection replaces them. Replacement leaves durable command supervisors alone; quitting or revoking a Core also stops its supervised commands, not programs deliberately detached from them.
+The active set is recorded before launching. A Host crash restarts that Host. A connection crash leaves the Hosts running until the new connection replaces them. With `host connection -stop-with-parent`, the launcher holds the write end of the connection’s stdin pipe. EOF stops the connection like SIGTERM. Replacement leaves durable command supervisors alone; quitting or revoking a Core also stops its supervised commands, not programs deliberately detached from them.
 
 One loopback listener serves `/connection` and `/hosts/{machine}`. A WebSocket carrying a browser Origin is never accepted. `internal/link/computer` uses authenticated transport streams and its own protocol version for Core’s control requests. References are opaque and local to the authenticated Core. The connection forwards Host streams to private sockets without terminating Host encryption. Only the local `connection.sock` in the private state directory accepts grants and revocations.
 
@@ -202,7 +208,7 @@ Starting an existing Host replaces its lease, even with a shorter one. A renewal
 
 **The list of a version** (`internal/release`) is what a build publishes and what the launcher reads: one file for each channel, signed with `minisign`. It has the archive and the provider programs for each system, with addresses, sizes and checksums, and the newest data that the version can read. Nothing of a version runs before the signature and the checksum have been checked. `releasetest.Run` tests a published list, and `releasetest.Site` stands in for one. The installer in `deploy/` does not use it yet.
 
-**The launcher** will replace that installer. It starts Core and the connection on a computer, keeps them running and updates them. Nobody needs root for it. So far there is only the contract (`internal/launcher`): its local address, which the command `projects` and later a window use. It tells its state, and it can start, stop and update, sign a browser in, and allow a Core to use this computer. Agents have no way to that address through Core, because the last one is a yes that only a person on the computer gives. `launchertest.Run` tests a launcher, and `launchertest.New` stands in for one.
+**The launcher** will replace that installer. It starts Core and the connection on a computer, keeps them running and updates them. Nobody needs root for it. Its local address (`internal/launcher`) is a private Unix socket, used by `projects` and later a window. The supervisor persists whether to run and holds a separate input pipe for each child. Even if the launcher dies, those pipes close and both children release their locks. Command supervisors survive. An explicit stop instead asks the connection to quit, ending its commands. The local address also lets people open a browser signed in and allow a Core to use this computer. Agents have no way to that address through Core, because the last one is a yes that only a person on the computer gives. `launchertest.Run` tests a launcher, and `launchertest.New` stands in for one.
 
 ## 6. Repository and checks
 
@@ -214,6 +220,7 @@ gateway/  host/       the other two programs
 internal/runtimes/    download and verify pinned provider programs, independent of accounts
 internal/release/     the signed list of a version, between the build and the launcher
 internal/launcher/    the launcher's local address
+launcher/             supervisor for Core and the connection
 internal/link/        identity, transport and messages shared by core and host
 web/                  React client; src/api/generated.ts is made from core/api
 deploy/               release build, installer, Caddy, systemd, backup
