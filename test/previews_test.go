@@ -37,7 +37,7 @@ func TestPreview(t *testing.T) {
 	defer app.Close()
 	port := app.Listener.Addr().(*net.TCPAddr).Port
 	l.crash(t)
-	project := l.addProject(t, m)
+	member := l.addProject(t, m)
 	l.boot(t, "core")
 	l.waitForHost(t)
 
@@ -48,7 +48,7 @@ func TestPreview(t *testing.T) {
 	start(t, "gateway", "-listen", address, "-origin", origin, "-core", filepath.Join(l.dir, "client.sock"), "-state", state)
 	browser := pairedAt(t, state, origin, address)
 
-	res, err := browser.Post(origin+"/v1/projects/"+project+"/manager/previews", "application/json", strings.NewReader(fmt.Sprintf(`{"port":%d}`, port)))
+	res, err := browser.Post(origin+"/v1"+member+"/previews", "application/json", strings.NewReader(fmt.Sprintf(`{"port":%d}`, port)))
 	check(t, err)
 	var ticket struct{ Origin, Ticket string }
 	check(t, json.NewDecoder(res.Body).Decode(&ticket))

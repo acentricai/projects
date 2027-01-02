@@ -3,6 +3,7 @@ package test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -28,7 +29,7 @@ func TestTerminalOutlivesCore(t *testing.T) {
 	l.boot(t, "core")
 	m := l.attach(t, l.install(t))
 	l.crash(t)
-	path := "/projects/" + l.addProject(t, m) + "/manager/terminal"
+	path := l.addProject(t, m) + "/terminal"
 	l.boot(t, "core")
 	l.waitForHost(t)
 
@@ -87,7 +88,7 @@ func TestTypingFarAway(t *testing.T) {
 	l.boot(t, "core")
 	m := l.attach(t, l.install(t))
 	l.crash(t)
-	path := "/projects/" + l.addProject(t, m) + "/manager/terminal"
+	path := l.addProject(t, m) + "/terminal"
 	l.boot(t, "core")
 	l.waitForHost(t)
 	conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: onSocket(l.dir + "/client.sock")})
@@ -140,15 +141,15 @@ func TestTypingFarAway(t *testing.T) {
 	})
 }
 
-// addProject gives a Machine to the Manager of a new project. Core must be stopped.
-// Projects cannot be created through the API yet.
-func (l *lab) addProject(t *testing.T, m api.AttachedMachine) (project string) {
+// addProject gives a Machine to the Manager of a new project, and returns the path of
+// this member. Core must be stopped.
+func (l *lab) addProject(t *testing.T, m api.AttachedMachine) (path string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", filepath.Join(l.dir, "core.db"))
 	check(t, err)
 	defer db.Close()
 	letters := strings.TrimPrefix(string(m.ID), "m-") // As good as any.
-	project = "pr-" + letters
+	project := "pr-" + letters
 	for _, q := range []string{
 		`INSERT INTO projects(id, name, timezone, created) VALUES('` + project + `', 'Test', 'UTC', 1)`,
 		`INSERT INTO members(id, project, role, name, creator, machine, account, created) VALUES('mb-` + letters + `', '` + project + `', 'manager', 'Manager', 'human', '` + string(m.ID) + `', 'a-1', 1)`,
@@ -157,11 +158,11 @@ func (l *lab) addProject(t *testing.T, m api.AttachedMachine) (project string) {
 		_, err := db.Exec(q)
 		check(t, err)
 	}
-	return project
+	return "/projects/" + project + "/members/mb-" + letters
 }
 
-// The routes for browsers reach the Machine of the project's Manager.
-func TestManagerMachine(t *testing.T) {
+// The routes for browsers reach the Machine of any member, also of an archived one.
+func TestMemberMachine(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
 	l.shell = "/bin/sh" // This terminal needs a real shell, not the lab's /bin/false.
@@ -171,14 +172,18 @@ func TestManagerMachine(t *testing.T) {
 	defer app.Close()
 	port := app.Listener.Addr().(*net.TCPAddr).Port
 	l.crash(t)
-	path := "/projects/" + l.addProject(t, m) + "/manager/"
+	path := l.addProject(t, m) + "/"
+	db, err := sql.Open("sqlite", filepath.Join(l.dir, "core.db"))
+	check(t, err)
+	_, err = db.Exec(`UPDATE members SET role='member', archived=1`)
+	check(t, errors.Join(err, db.Close()))
 	l.boot(t, "core")
 	l.waitForHost(t)
 
 	var ports []api.Port
 	check(t, l.request(t, "GET", path+"ports", "", nil, &ports))
 	if !slices.ContainsFunc(ports, func(p api.Port) bool { return int(p.Port) == port }) {
-		t.Fatalf("the Manager cannot see its listener on port %d", port)
+		t.Fatalf("the member's listener is missing on port %d", port)
 	}
 	var preview api.Preview
 	check(t, l.request(t, "POST", path+"previews", "", api.CheckPreview{Port: uint16(port)}, &preview))

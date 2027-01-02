@@ -11,7 +11,7 @@ async function workspace(viewport = desktop) {
   const fake = await start();
   fake.projects = [fakeProject("pr-one", "Acorn"), fakeProject("pr-two", "Willow", 2)];
   fakeChat(fake).add("pr-two", "Librarian");
-  for (const { id } of fake.projects) fake.routes.set(`GET /v1/projects/${id}/manager/ports`, () => []);
+  for (const { id, manager } of fake.projects) fake.routes.set(`GET /v1/projects/${id}/members/${manager}/ports`, () => []);
   const p = await paired(fake, { viewport });
   await button(p, "Open right pane").waitFor();
   return p;

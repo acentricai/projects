@@ -93,7 +93,7 @@ func TestGateway(t *testing.T) {
 			if got := code(&http.Client{Transport: originTransport{base, address}}, r.Method, path); got != 401 {
 				t.Errorf("%s without pairing: %d", r.Pattern(), got)
 			}
-		} else if got := code(browser, r.Method, path); r.Pattern() == "POST /v1/projects/{project}/manager/previews" {
+		} else if got := code(browser, r.Method, path); r.Pattern() == "POST /v1/projects/{project}/members/{member}/previews" {
 			if got != 415 { // Gateway has a route of its own there, and no body came.
 				t.Errorf("Gateway's %s: %d", r.Pattern(), got)
 			}

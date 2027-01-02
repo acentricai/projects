@@ -35,7 +35,7 @@ func caddyProbe(port uint16) func(context.Context, string) error {
 
 // A long poll does not keep a Machine awake or redial its application. The
 // existing pending ticket authorizes Caddy until issuance or the fixed deadline.
-func (p *Previews) prepare(ctx context.Context, device, project string, port uint16, handle string) (Ticket, error) {
+func (p *Previews) prepare(ctx context.Context, device string, m Member, port uint16, handle string) (Ticket, error) {
 	expired := &Refusal{http.StatusGatewayTimeout, api.CodeTimeout, "the preview certificate was not ready in time. Check Caddy’s log for issuance errors or limits"}
 	key, err := hex.DecodeString(handle)
 	if err != nil || len(key) != 32 || p.checkTLS == nil {
@@ -43,7 +43,7 @@ func (p *Previews) prepare(ctx context.Context, device, project string, port uin
 	}
 	var name string
 	var expires int64
-	err = p.db.QueryRowContext(ctx, `SELECT label, expires FROM previews WHERE secret=? AND device=? AND project=? AND port=? AND pending=1`, key, device, project, port).Scan(&name, &expires)
+	err = p.db.QueryRowContext(ctx, `SELECT label, expires FROM previews WHERE secret=? AND device=? AND project=? AND member=? AND port=? AND pending=1`, key, device, m.Project, m.ID, port).Scan(&name, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Ticket{}, expired
 	}

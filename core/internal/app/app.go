@@ -135,11 +135,11 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	catalog := resources.New(db, log, func(tx *store.Tx, p id.Project) (bool, error) {
-		m, _, err := team.ManagerMachine(tx, p)
+		manager, err := team.Primary(tx, p, "")
 		if err != nil {
 			return false, err
 		}
-		return ms.Ready(tx, m)
+		return ms.Ready(tx, manager.Machine)
 	})
 	if err := tools.RegisterResources(registry, callers, catalog); err != nil {
 		return err
@@ -183,7 +183,7 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.MachineRestart(db, ms),
 		handlers.Boat(ms),
 		handlers.Templates(db, log, ms),
-		handlers.Workspace(db, log, ms, team.ManagerMachine),
+		handlers.Workspace(db, log, ms, team.Primary),
 		handlers.Commands(jobs),
 		handlers.Projects(db, log, ac, ms, group),
 		handlers.ProjectDeletion(members),

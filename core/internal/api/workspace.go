@@ -14,57 +14,67 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/internal/link"
 )
 
 // machineLimit covers waking the Machine. The web client waits 90 seconds.
 const machineLimit = 80 * time.Second
 
-// ManagerMachine returns the Machine of a project's Manager and the directory in
-// which it works. Whoever changes the answer also marks something as changed.
-type ManagerMachine func(tx *store.Tx, p id.Project) (m id.Machine, cwd string, err error)
+// FindMember returns the first agent of a member of the project, with the Machine and
+// the directory in which it works. Whoever changes these, or deletes the member, also
+// marks something as changed.
+type FindMember func(*store.Tx, id.Project, id.Member) (team.Subject, error)
 
 type workspace struct {
 	db       *store.DB
 	log      *events.Log
 	machines *machines.Service
-	manager  ManagerMachine
+	find     FindMember
 }
 
-// Workspace serves the terminals, ports and previews of a Manager's Machine.
-func Workspace(db *store.DB, log *events.Log, m *machines.Service, manager ManagerMachine) Handlers {
-	ws := &workspace{db, log, m, manager}
+// Workspace serves the terminals, ports and previews of the members' Machines.
+func Workspace(db *store.DB, log *events.Log, m *machines.Service, find FindMember) Handlers {
+	ws := &workspace{db, log, m, find}
 	return Handlers{
-		"GET /v1/projects/{project}/manager/ports":                   ws.ports,
-		"GET /v1/projects/{project}/manager/terminals":               ws.terminals,
-		"DELETE /v1/projects/{project}/manager/terminals/{terminal}": ws.closeTerminal,
-		"GET /v1/projects/{project}/manager/terminal":                ws.terminal,
-		"POST /v1/projects/{project}/manager/previews":               ws.checkPreview,
-		"GET /v1/projects/{project}/manager/previews/{port}":         ws.connectPreview,
+		"GET " + memberPath + "/ports":                   ws.ports,
+		"GET " + memberPath + "/terminals":               ws.terminals,
+		"DELETE " + memberPath + "/terminals/{terminal}": ws.closeTerminal,
+		"GET " + memberPath + "/terminal":                ws.terminal,
+		"POST " + memberPath + "/previews":               ws.checkPreview,
+		"GET " + memberPath + "/previews/{port}":         ws.connectPreview,
 	}
 }
 
-var errReassigned = problem.Conflict.Errorf("the Manager has another Machine now")
+var errReassigned = problem.Conflict.Errorf("the member has another Machine now")
 
-// access is the use of a Manager's Machine by one request.
+// access is the use of a member's Machine by one request.
 type access struct {
 	machines.Lease
 	ID  id.Machine
 	Cwd string
-	// Ends with the request, and with errReassigned as its cause when the Manager
+	// Ends with the request, and with errReassigned as its cause when the member
 	// loses this Machine. Whatever is open on the Machine must end with it.
 	Context context.Context
 }
 
-// use calls f with the Manager's Machine, which cannot be removed meanwhile. If
+// use calls f with the member's Machine, which cannot be removed meanwhile. If
 // want is set, it must be that Machine.
 func (ws *workspace) use(r *http.Request, want id.Machine, f func(access) error) error {
 	project, err := id.Parse[id.Project](r.PathValue("project"))
 	if err != nil {
 		return err
 	}
+	member, err := id.Parse[id.Member](r.PathValue("member"))
+	if err != nil {
+		return err
+	}
 	assigned := func() (m id.Machine, cwd string, err error) {
-		err = ws.db.Read(r.Context(), func(tx *store.Tx) error { m, cwd, err = ws.manager(tx, project); return err })
+		err = ws.db.Read(r.Context(), func(tx *store.Tx) error {
+			who, err := ws.find(tx, project, member)
+			m, cwd = who.Machine, who.Cwd
+			return err
+		})
 		return m, cwd, err
 	}
 	next := ws.log.Next() // Before reading, so that no change falls in between.
@@ -85,7 +95,7 @@ func (ws *workspace) use(r *http.Request, want id.Machine, f func(access) error)
 			case <-next:
 			}
 			next = ws.log.Next()
-			// Also if the project is gone or the answer is not known.
+			// Also if the member is gone or the answer is not known.
 			if m, _, err := assigned(); err != nil || m != machine {
 				cancel(errReassigned)
 				return
@@ -124,7 +134,7 @@ func (ws *workspace) why(ctx context.Context, m id.Machine, err error) error {
 	case st.State == machines.Restarting:
 		return problem.Busy.Errorf("%s", strings.TrimSpace("The Machine is restarting. "+cmp.Or(health.Reason, "Try again shortly.")))
 	case st.State != machines.Attached && st.Problem == "":
-		return problem.Busy.Errorf("The project is still being set up. Try again shortly.")
+		return problem.Busy.Errorf("The Machine is still being set up. Try again shortly.")
 	case st.State != machines.Attached && st.Problem == "setup":
 		return problem.Offline.Errorf("The Machine could not be set up, because the project's setup script failed.")
 	case st.State != machines.Attached:

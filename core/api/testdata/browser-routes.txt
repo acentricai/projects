@@ -5,7 +5,7 @@ DELETE /v1/github/{account}
 DELETE /v1/machine-links/{link}
 DELETE /v1/personal-machines/{machine}
 DELETE /v1/projects/{project}
-DELETE /v1/projects/{project}/manager/terminals/{terminal}
+DELETE /v1/projects/{project}/members/{member}/terminals/{terminal}
 DELETE /v1/projects/{project}/members/{member}/topic
 DELETE /v1/projects/{project}/resources/{resource}
 GET /v1/accounts
@@ -30,11 +30,11 @@ GET /v1/projects/{project}/attachments/{attachment}
 GET /v1/projects/{project}/avatar/{version}
 GET /v1/projects/{project}/grants
 GET /v1/projects/{project}/machines
-GET /v1/projects/{project}/manager/ports
-GET /v1/projects/{project}/manager/terminal
-GET /v1/projects/{project}/manager/terminals
 GET /v1/projects/{project}/members
 GET /v1/projects/{project}/members/{member}/messages
+GET /v1/projects/{project}/members/{member}/ports
+GET /v1/projects/{project}/members/{member}/terminal
+GET /v1/projects/{project}/members/{member}/terminals
 GET /v1/projects/{project}/resources
 GET /v1/projects/{project}/resources/{resource}/tools
 GET /v1/projects/{project}/template
