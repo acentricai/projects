@@ -21,6 +21,7 @@ Read [the architecture](docs/architecture.md) first. If something does not fit i
 | An error a caller can act on | `problem.NotFound.Errorf("there is no member %s", id)` |
 | A request that must not happen twice | `store.Replay` and `store.Save`, with the request key from the caller |
 | A place where a crash is interesting | `fault.Point("module/operation/place")` |
+| A kind of place for Machines | `core/internal/places/<kind>`, which passes `placestest.Run` |
 | A test of a module | Beside the code, with a real database from `storetest.Open(t, events.Schema, yours.Schema)`. Fake only the provider (`scripted`), the Host (`linktest`), Boat and GitHub. |
 | A test with the real programs | `test/<topic>_test.go` |
 | A screen | See [web](web/README.md) |
