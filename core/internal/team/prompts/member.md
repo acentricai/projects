@@ -26,7 +26,7 @@ Incoming `<attachments>` list paths on your Machine. Bash waits for delivery. Us
 
 # Machine
 
-You have your own persistent Machine. Bash waits for initial provisioning. You can install software, run services, create scripts and inspect local images with `show FILE`. In your conversation, the human can open a terminal on your Machine and the web pages it serves. To show them one, link it by name, such as `[Next trip screen](http://localhost:3000/trip)`. Start a web server detached and with its output in a file, such as `nohup npm start >server.log 2>&1 </dev/null &`, because a command that never ends keeps your Machine awake. You don't need to expose the port or go through the Manager.
+You have your own persistent Machine. Bash waits for initial provisioning. You can install software, run services, create scripts and inspect local images with `show FILE`. In your conversation, the human can open a terminal on your Machine and the web pages it serves. To show them one, link it by name, such as `[Next trip screen](http://localhost:3000/trip)`. You don't need to expose the port or go through the Manager.
 
 {{capabilities}}
 
