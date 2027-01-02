@@ -11,8 +11,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
+
+	"github.com/acentricai/projects/internal/release"
 )
 
 const maxArchive = 64 << 20
@@ -24,29 +25,11 @@ type Manifest struct {
 	SHA256 map[string]string `json:"sha256"`
 }
 
-var versionPattern = regexp.MustCompile(`^v(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$`)
-
-func ValidVersion(v string) bool { return versionPattern.MatchString(v) }
+func ValidVersion(v string) bool { return release.ValidVersion(v) }
 
 // Newer compares published versions only. A development build or an
 // unrecognized version does not authorize replacing a running Host.
-func Newer(a, b string) bool { return ValidVersion(a) && ValidVersion(b) && newer(a, b) }
-
-func newer(a, b string) bool {
-	if b == "" {
-		return true
-	}
-	x, y := strings.Split(a[1:], "."), strings.Split(b[1:], ".")
-	for i := range x {
-		if len(x[i]) != len(y[i]) {
-			return len(x[i]) > len(y[i])
-		}
-		if x[i] != y[i] {
-			return x[i] > y[i]
-		}
-	}
-	return false
-}
+func Newer(a, b string) bool { return release.Newer(a, b) }
 
 func Platform(uname string) (string, error) {
 	fields := strings.Fields(strings.ToLower(uname))
@@ -65,7 +48,7 @@ func Platform(uname string) (string, error) {
 
 func ArchiveName(platform string) string { return "host-" + platform + ".tar.gz" }
 
-type release struct {
+type hostPackage struct {
 	version, platform, digest string
 	archive, installer        []byte
 }
@@ -79,7 +62,7 @@ func ResolveVersion(dir, version string) (string, error) {
 		}
 		version = ""
 		for _, e := range entries {
-			if e.IsDir() && ValidVersion(e.Name()) && newer(e.Name(), version) {
+			if e.IsDir() && ValidVersion(e.Name()) && (version == "" || Newer(e.Name(), version)) {
 				version = e.Name()
 			}
 		}
@@ -109,38 +92,38 @@ func Package(dir, version, platform string) ([]byte, error) {
 	return r.archive, err
 }
 
-func load(dir, version, platform string) (release, error) {
+func load(dir, version, platform string) (hostPackage, error) {
 	version, err := ResolveVersion(dir, version)
 	if err != nil {
-		return release{}, err
+		return hostPackage{}, err
 	}
 	root := filepath.Join(dir, version)
 	data, err := os.ReadFile(filepath.Join(root, "manifest.json"))
 	if err != nil {
-		return release{}, err
+		return hostPackage{}, err
 	}
 	var m Manifest
 	if json.Unmarshal(data, &m, json.RejectUnknownMembers(true)) != nil || m.Version != version {
-		return release{}, errors.New("invalid Host release manifest")
+		return hostPackage{}, errors.New("invalid Host release manifest")
 	}
 	want, ok := m.SHA256[platform]
 	if !ok {
-		return release{}, errors.New("platform missing from selected release")
+		return hostPackage{}, errors.New("platform missing from selected release")
 	}
 	f, err := os.Open(filepath.Join(root, ArchiveName(platform)))
 	if err != nil {
-		return release{}, err
+		return hostPackage{}, err
 	}
 	defer f.Close()
 	data, err = io.ReadAll(io.LimitReader(f, maxArchive+1))
 	if err != nil || len(data) > maxArchive || fmt.Sprintf("%x", sha256.Sum256(data)) != want {
-		return release{}, errors.New("Host archive checksum mismatch or invalid size")
+		return hostPackage{}, errors.New("Host archive checksum mismatch or invalid size")
 	}
 	installer, err := inspect(data)
 	if err != nil {
-		return release{}, err
+		return hostPackage{}, err
 	}
-	return release{version, platform, want, data, installer}, nil
+	return hostPackage{version, platform, want, data, installer}, nil
 }
 
 // Check the complete layout before allowing extraction on a Machine. Retain

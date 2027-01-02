@@ -198,6 +198,8 @@ Starting an existing Host extends its lease. The connection retires it after exp
 
 **Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. `provider.ProgramsFor` combines the platform downloads in `programs.json` and the Claude lock file with `sizes.json`. `internal/runtimes` uses only this release data, not Core or accounts. `accounts` asks it to install a missing program before creating a sign-in profile. The download belongs to the login, not to an open page. Only the initiating client sees progress. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
 
+**The list of a version** (`internal/release`) is what a build publishes and what the launcher reads: one file for each channel, signed with `minisign`. It has the archive and the provider programs for each system, with addresses, sizes and checksums, and the newest data that the version can read. Nothing of a version runs before the signature and the checksum have been checked. `releasetest.Run` tests a published list, and `releasetest.Site` stands in for one. The installer in `deploy/` does not use it yet.
+
 ## 6. Repository and checks
 
 ```
@@ -206,6 +208,7 @@ core/cmd/             core and core-dev
 core/internal/        the modules of section 3
 gateway/  host/       the other two programs
 internal/runtimes/    download and verify pinned provider programs, independent of accounts
+internal/release/     the signed list of a version, between the build and the launcher
 internal/link/        identity, transport and messages shared by core and host
 web/                  React client; src/api/generated.ts is made from core/api
 deploy/               release build, installer, Caddy, systemd, backup

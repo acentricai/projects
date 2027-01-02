@@ -1,7 +1,6 @@
 package provider_test
 
 import (
-	"encoding/hex"
 	"flag"
 	"os"
 	"os/exec"
@@ -31,10 +30,12 @@ func TestProgramPins(t *testing.T) {
 			}
 			for name, version := range map[string]string{"codex": provider.CodexVersion, "antigravity": provider.AntigravityVersion, "node": nodeVersion(t), "claude": provider.ClaudeVersion} {
 				p := programs[name]
+				if err := p.Validate(); err != nil {
+					t.Fatalf("%s/%s %s: %v", system, arch, name, err)
+				}
 				found := false
 				for _, a := range p.Archives {
-					_, err := hex.DecodeString(a.Checksum)
-					if err != nil || (len(a.Checksum) != 64 && len(a.Checksum) != 128) || a.Size <= 0 || !strings.HasPrefix(a.URL, "https://") || a.Source == "" || a.Target == "" {
+					if !strings.HasPrefix(a.URL, "https://") {
 						t.Fatalf("invalid pin for %s/%s %s: %s", system, arch, name, a.URL)
 					}
 					if strings.Contains(a.URL, version) && (name != "claude" || a.Target+"/claude" == p.Entry) {
