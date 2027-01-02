@@ -8,6 +8,7 @@ test("every screen has an address that leads back to it", () => {
     { at: "manager" },
     { at: "member", project: "pr-a", member: "mb-b" },
     { at: "new-member", project: "pr-a" },
+    { at: "crew", project: "pr-a" },
     { at: "new-project" },
     { at: "settings", page: "general" },
     { at: "settings", page: "accounts" },
@@ -18,7 +19,7 @@ test("every screen has an address that leads back to it", () => {
 });
 
 test("other addresses mean the Manager", () => {
-  for (const path of ["/pair", "/settings/general", "/settings/x", "/projects/pr-a", "/projects/pr-a/members/th-b", "/projects/x/members/mb-b"])
+  for (const path of ["/pair", "/settings/general", "/settings/x", "/projects/pr-a", "/projects/pr-a/crew/x", "/projects/x/crew", "/projects/pr-a/members/th-b", "/projects/x/members/mb-b"])
     assert.deepEqual(parseRoute(path), { at: "manager" }, path);
 });
 

@@ -201,8 +201,9 @@ function Room({ project, route, inert, openAccounts, mailbox, thread: { value: t
                 <img src={mark} width="44" height="44" alt="" />
               </span>
               <h1>
-                {isNew ? "New member in " + project.name : member?.role === "member" ? member.name : "Start your work in " + project.name}
+                {isNew ? "What do you want to work on together?" : member?.role === "member" ? member.name : "Start your work in " + project.name}
               </h1>
+              {isNew && <p>Somebody will think only about this, with you. If you just want it done, tell the Manager.</p>}
             </>
           )}
         </div>

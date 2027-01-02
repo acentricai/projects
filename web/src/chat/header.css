@@ -1,0 +1,21 @@
+.workspace-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
+  font: 480 13px/20px var(--sans);
+}
+.workspace-news {
+  position: absolute;
+  top: 3px;
+  right: 2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f97316;
+}
+.home[data-mobile] .workspace-news {
+  top: 9px;
+  right: 8px;
+}

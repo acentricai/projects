@@ -80,7 +80,7 @@ const Message = memo(function Message({
       ) : (
         <div className="message-body">
           <Suspense fallback={<PlainText text={m.content} />}>
-            <Reply text={m.content} />
+            <Reply text={m.content} project={project} />
           </Suspense>
         </div>
       )}

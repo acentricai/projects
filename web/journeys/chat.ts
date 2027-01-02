@@ -54,6 +54,8 @@ export function fakeChat(fake: Fake) {
     /** Every message that a browser sent, with its key, also the repeated ones. */
     sent: [] as { key?: string; body: SendMessage | CreateMember }[],
     reads: [] as { member: string; number: number }[],
+    /** The members that a browser took off the list of topics, also the repeated ones. */
+    removed: [] as string[],
     uploads: 0,
     /** The keys of the restarts that people asked for. */
     restarts: [] as string[],
@@ -87,7 +89,7 @@ export function fakeChat(fake: Fake) {
       return member;
     },
     set(member: Member, change: Partial<Member> & { stop?: Stop }) {
-      Object.assign(member, change);
+      Object.assign(member, change, change.archived && { topic_since: undefined });
       fake.changed("member", member.id);
     },
     /** The member writes to the owner. */
@@ -124,6 +126,8 @@ export function fakeChat(fake: Fake) {
   function add(member: Member, message: Pick<Message, "from" | "content"> & Partial<Message>) {
     const full = { id: "msg-" + next, number: next++, sent_at: new Date().toISOString(), attachments: [], ...message };
     chat.messages.set(member.id, [...(chat.messages.get(member.id) ?? []), full]);
+    member.last_active = full.sent_at;
+    if (member.role !== "manager") member.topic_since ??= full.sent_at;
     return full;
   }
 
@@ -198,6 +202,11 @@ export function fakeChat(fake: Fake) {
       if (!chat.messages.get(member.id)?.some((m) => m.number === number && m.from === "member")) throw new Failure("invalid");
       chat.reads.push({ member: member.id, number });
       if (number >= member.unread) chat.set(member, { unread: 0 });
+    },
+    "DELETE /v1/projects/{project}/members/{member}/topic": (call) => {
+      const member = find(call);
+      chat.removed.push(member.id);
+      chat.set(member, { topic_since: undefined });
     },
     "POST /v1/projects/{project}/members/{member}/resume": (call) => {
       const member = find(call);
