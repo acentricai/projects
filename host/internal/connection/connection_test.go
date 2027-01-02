@@ -30,6 +30,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "connection" {
+		if err := Command(context.Background(), os.Args[2:], os.Stdout); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && os.Args[1] == "__serve" {
 		port := os.Getenv("PORT")
 		ln, err := net.Listen("tcp4", "127.0.0.1:"+port)
@@ -194,7 +200,10 @@ func TestMembers(t *testing.T) {
 func TestRestart(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
-	dir := filepath.Join(t.TempDir(), "state")
+	// Keep the control socket path short on macOS.
+	dir, err := os.MkdirTemp("/tmp", "conn-")
+	check(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	c := open(t, ctx, dir)
 	id := core(t)
 	check(t, c.Allow(ctx, id.Peer(), "core"))
@@ -202,7 +211,7 @@ func TestRestart(t *testing.T) {
 	h := client(t, ctx, id, m)
 	opts := link.RunOptions{ID: "build", Cwd: dir, Timeout: time.Minute}
 	const script = `printf x >> runs; mkfifo release; printf ready; read line < release; printf done`
-	_, err := h.Bash(ctx, script, opts)
+	_, err = h.Bash(ctx, script, opts)
 	check(t, err)
 	output, err := h.OpenOutput(ctx, opts.ID, link.OutputOptions{Stream: link.Combined, Follow: true})
 	check(t, err)
@@ -236,6 +245,21 @@ func TestRestart(t *testing.T) {
 		t.Fatal(running.State)
 	}
 	check(t, c.Close())
+	// Simulate the launcher disappearing while the command is still
+	// running. Wait for readiness before closing its end of stdin.
+	cmd := exec.CommandContext(ctx, os.Args[0], "connection", "-state", dir, "-stop-with-parent")
+	input, err := cmd.StdinPipe()
+	check(t, err)
+	check(t, cmd.Start())
+	for Command(ctx, []string{"-state", dir, "status"}, io.Discard) != nil {
+		select {
+		case <-ctx.Done():
+			t.Fatal("connection never became ready")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	check(t, input.Close())
+	check(t, cmd.Wait())
 	c = open(t, ctx, dir)
 	restored := c.members[key(id.Peer().ID, "a")]
 	if restored == nil || restored.child == nil || restored.Host.ID != m.Host.ID {
