@@ -106,6 +106,9 @@ func TestOwnerMembers(t *testing.T) {
 		t.Fatalf("created another one: %+v", again)
 	}
 	call(client, "POST", path, "a", api.CreateMember{Content: "other", Choice: choice}, 409, nil)
+	if first.TopicSince.IsZero() || !first.LastActive.IsZero() {
+		t.Fatalf("not a topic, or it has worked already: %+v", first)
+	}
 	call(client, "POST", path, "b", api.CreateMember{Content: " ", Choice: choice}, 400, nil)
 	call(client, "POST", path, "b", api.CreateMember{Content: "x", Attachments: []id.Attachment{"at-gone"}, Choice: choice}, 400, nil)
 	call(client, "POST", path, "b", api.CreateMember{Content: "x", Choice: api.Choice{Account: account.ID, Model: "other"}}, 403, nil)
@@ -159,6 +162,24 @@ func TestOwnerMembers(t *testing.T) {
 		t.Fatal(list[0].Machine, list[2].Machine)
 	}
 	call(client, "GET", "/v1/projects/p-other/members", "", nil, 404, nil)
+
+	// Taking a topic off the list changes nothing else.
+	if !list[0].TopicSince.IsZero() || !list[1].TopicSince.Equal(second.TopicSince) || !list[2].TopicSince.IsZero() {
+		t.Fatalf("the Manager or an archived member is a topic: %+v", list)
+	}
+	for range 2 {
+		call(client, "DELETE", path+"/"+string(second.ID)+"/topic", "", nil, 204, nil)
+	}
+	var off api.Member
+	call(operator, "GET", path+"/"+string(second.ID), "", nil, 200, &off)
+	if want := list[1]; !off.TopicSince.IsZero() {
+		t.Fatal("still a topic", off)
+	} else if want.TopicSince = (time.Time{}); !reflect.DeepEqual(off, want) {
+		t.Fatalf("something else has changed: %+v, want %+v", off, want)
+	}
+	call(client, "DELETE", path+"/"+string(manager.Member)+"/topic", "", nil, 204, nil)
+	call(client, "DELETE", path+"/mb-other/topic", "", nil, 404, nil)
+	call(client, "DELETE", "/v1/projects/p-other/members/"+string(second.ID)+"/topic", "", nil, 404, nil)
 
 	// The owner can stop and continue everyone, but reopening needs more than this.
 	for _, m := range []id.Member{manager.Member, second.ID} {
@@ -280,6 +301,9 @@ func TestOwnerMembers(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%+v", now)
 		}
+	}
+	if now.LastActive.Before(began.Truncate(time.Millisecond)) || now.LastActive.After(time.Now()) {
+		t.Fatal("last active", now.LastActive)
 	}
 	if now.Phase != "" || !now.PhaseSince.IsZero() {
 		t.Fatalf("the turn has ended, but the member still does something: %+v", now)

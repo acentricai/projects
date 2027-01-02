@@ -135,6 +135,18 @@ func LastAt(tx *store.Tx, member id.Member) (time.Time, error) {
 	return time.UnixMilli(at).UTC(), err
 }
 
+// OwnerSince returns when the owner and a member first wrote to each other after a time.
+// It is zero if the owner has not written to it since and has no unread message from it.
+func OwnerSince(tx *store.Tx, member id.Member, after time.Time) (time.Time, error) {
+	var at int64
+	err := tx.QueryRow(`SELECT coalesce(min(at), 0) FROM messages WHERE member=?1`+withHuman+`AND at>?2 AND EXISTS(SELECT 1 FROM messages
+ WHERE member=?1 AND (sender='human' OR recipient='human' AND number>coalesce((SELECT number FROM reads WHERE member=?1), 0)) AND at>?2)`, member, after.UnixMilli()).Scan(&at)
+	if err != nil || at == 0 {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(at).UTC(), nil
+}
+
 // ToldHuman returns when an agent last sent the owner a message, or zero.
 func ToldHuman(tx *store.Tx, who team.Subject) (time.Time, error) {
 	var at int64
