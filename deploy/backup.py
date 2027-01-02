@@ -106,6 +106,12 @@ class Output:
         self.file.flush()
 
 
+def copy(folder):
+    # For a release that tries its changes of the database before an upgrade.
+    db = dirs[0] / 'core.db'
+    snapshot(db, folder / db.name)
+
+
 def archive(temp):
     daily = mode == 'daily'
     stamp = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())
@@ -150,6 +156,8 @@ if mode == 'prune':
     releases.sort(key=lambda p: (p / '.accepted').is_file(), reverse=True)
     for old in [p for p in releases if p != release and (p / 'commit').is_file()][4:]:
         shutil.rmtree(old)
+elif mode == 'copy':
+    copy(release)
 else:
     # Temporary directories are private and never used by a restore. Clean up
     # interrupted copies under the same lock before allocating a new one.

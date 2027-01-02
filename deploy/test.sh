@@ -53,6 +53,40 @@ backup=(/var/backups/projects/*.tar.gz)
 [[ $(stat -c %a "${backup[0]}") = 600 ]]
 tar -tzf "${backup[0]}" var/lib/projects-core/{core.db,test-attachment} var/lib/projects-gateway "${release#/}/hosts" >/dev/null
 
+# A candidate that cannot change the database stops nothing.
+stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
+cp -a "$release/." "$stage/"
+printf '%040d\n' 2 > "$stage/commit"
+printf '#!/bin/sh\necho "no such column" >&2\nexit 1\n' > "$stage/core"
+running=$(systemctl show -p MainPID --value projects-core projects-gateway)
+if bash "$stage/manage.sh" install; then fail 'An upgrade without a working database succeeded'; fi
+[[ $(systemctl show -p MainPID --value projects-core projects-gateway) = "$running" ]]
+[[ -z $(find /var/lib -maxdepth 1 -name '.projects-try.*') ]]
+assert_running
+
+# A candidate that changes the database for good and then fails. The previous
+# release must not touch it, and the steps on the screen must lead back.
+stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
+cp -a "$release/." "$stage/"
+printf '%040d\n' 3 > "$stage/commit"
+echo 2 > "$stage/data"
+cat > "$stage/core" <<'CORE'
+#!/bin/sh
+[ "$1" = try ] && exec /usr/bin/test -f "$2/core.db"
+exec python3 -c 'import sqlite3, sys
+sqlite3.connect("/var/lib/projects-core/core.db").execute("PRAGMA user_version=2")
+sys.exit(1)'
+CORE
+if bash "$stage/manage.sh" install >"$work/output" 2>&1; then fail 'A release that fails to start succeeded'; fi
+if systemctl is-active --quiet projects-core; then fail 'The previous release runs on newer data'; fi
+if runuser -u projects-core -- "$release/core" -state /var/lib/projects-core -client /run/none 2>"$work/refused"; then fail 'Opened newer data'; fi
+grep -q 'a newer version has changed this database' "$work/refused"
+sed -n 's/^  sudo //p' "$work/output" > "$work/steps"
+[[ $(wc -l < "$work/steps") = 6 ]]
+bash -e "$work/steps"
+assert_running
+rm -rf /var/lib/projects-{core,gateway}.failed
+
 # State after a hard interruption between the two atomic renames.
 ln -sfn "$root/releases/$(printf '%040d' 1)" "$root/current"
 bash "$release/manage.sh" backup

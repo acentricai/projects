@@ -8,6 +8,13 @@ import (
 	"time"
 )
 
+// Two pull requests can take the same number without a conflict in Git.
+func TestDataNumber(t *testing.T) {
+	if _, err := Data(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestListen(t *testing.T) {
 	dir, err := os.MkdirTemp("", "app")
 	if err != nil {

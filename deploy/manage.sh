@@ -74,6 +74,32 @@ healthy() {
     fail 'Startup check failed; see journalctl -u projects-core -u projects-gateway -u projects-caddy'
 }
 
+# Whether a release can work with the database as it is now. Releases from before
+# there were data numbers read the first one.
+reads() {
+    local have
+    have=$(python3 -I - "$state/projects-core/core.db" <<'PY'
+import sqlite3, sys
+from pathlib import Path
+print(sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True).execute('PRAGMA user_version').fetchone()[0])
+PY
+)
+    (( have <= $(cat "$1/data" 2>/dev/null || echo 1) ))
+}
+
+# The new release changes a copy of the database first. Nothing is stopped yet.
+rehearse() (
+    copy=$(mktemp -d "$state/.projects-try.XXXXXXXX")
+    trap 'rm -rf "$copy"' EXIT
+    as=()
+    if (( EUID == 0 )); then
+        chown projects-core: "$copy"
+        as=(runuser -u projects-core --)
+    fi
+    backup copy "$copy"
+    "${as[@]}" "$release/core" try "$copy"
+)
+
 backup() {
     python3 -I "${release:-$previous}/backup.py" "${1:-backup}" "$state" "$backups" "${2:-$previous}"
 }
@@ -118,7 +144,10 @@ select_release() {
 }
 
 recover() {
-    if [[ -n $previous ]]; then
+    if [[ -n $previous ]] && ! reads "$previous"; then
+        "${ctl[@]}" stop "${units[@]}" || :
+        how_to_return >&2
+    elif [[ -n $previous ]]; then
         echo "Restoring $previous" >&2
         select_release "$previous"
     else
@@ -126,6 +155,27 @@ recover() {
         "${ctl[@]}" disable --now "${units[@]}" || :
         rm -f "$root/current"
     fi
+}
+
+how_to_return() {
+    local sudo='sudo ' name
+    if (( EUID != 0 )); then sudo=; fi
+    echo "
+The new release did not start, but it has already changed the database, so the
+previous one can't work with it any more. Both services are stopped. Nothing is lost.
+
+Either install a release that fixes this, in the usual way.
+
+Or return to the copy from just before the upgrade. Everything that happened
+after that is lost. Commands and paid work from then may run a second time:
+"
+    echo "  $sudo${ctl[*]} stop projects-gateway projects-core"
+    for name in projects-core projects-gateway; do
+        echo "  ${sudo}mv $state/$name $state/$name.failed"
+    done
+    echo "  ${sudo}tar -C / -xzf $(cat "$root/before-upgrade") ${state#/}/projects-core ${state#/}/projects-gateway"
+    echo "  ${sudo}ln -sfn $previous $root/current"
+    echo "  $sudo${ctl[*]} start projects-core projects-gateway"
 }
 
 case ${1:-} in
@@ -144,8 +194,12 @@ if [[ $1 = daily ]]; then
     exit 0
 fi
 if [[ $(readlink "$root/current" || :) != "$previous" ]]; then
-    echo 'Recovering interrupted activation' >&2
-    recover
+    if [[ -z $previous ]] || reads "$previous"; then
+        echo 'Recovering interrupted activation' >&2
+        recover
+    elif [[ $1 = backup ]]; then
+        fail 'Backup skipped: the last upgrade did not finish'
+    fi
 fi
 if [[ $1 = backup ]]; then
     [[ -n $previous ]]
@@ -216,12 +270,18 @@ if [[ ! -d $release ]]; then
     mv "$stage" "$release"
 fi
 
+if [[ -n $previous && $release != "$previous" ]]; then
+    rehearse || fail 'This release cannot upgrade the database. Nothing was changed, and the previous one is still running'
+fi
 trap recover EXIT
 trap 'exit 1' HUP TERM INT
 if [[ -n $previous && $release != "$previous" ]]; then
     touch "$previous/.accepted"
     "${ctl[@]}" stop projects-core projects-gateway
     backup
+    if reads "$previous"; then
+        find "$backups" -name '2*.tar.gz' -printf '%C@ %p\n' | sort -n | tail -1 | cut -d' ' -f2- > "$root/before-upgrade"
+    fi
 fi
 select_release "$release"
 ln -sfn "$release" "$root/next"

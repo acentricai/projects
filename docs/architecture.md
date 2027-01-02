@@ -170,13 +170,14 @@ Nobody sees the final response of a turn, but some models put their answer there
 
 ## 5. Versions
 
-**The programs are released together, but data and Hosts meet other versions.** A failed upgrade returns to the previous release and keeps the live databases, because restoring them could repeat commands or paid turns.
+**The programs are released together, but data and Hosts meet other versions.** A failed upgrade returns to the previous release and keeps the live databases, because restoring them could repeat commands or paid turns. Every upgrade first changes a copy of Core's database, while the running release goes on. If the previous release can't read the changed data, nothing goes back by itself, and [the installer](../deploy/README.md#recovery-and-backups) says how to do it.
 
 **Schema files** are numbered per module, `schema/001.sql`. They are frozen since 30 December 2026, also those of Gateway:
 
 - Never edit or remove a file. Add the next number. `make check` fails otherwise.
-- The previous release must be able to read and write what the new one leaves behind. New tables, new indexes, and new columns that are nullable or have a default are fine. Anything else needs two releases: removing, renaming, a stricter constraint, or a new kind of value in a column that the previous release reads. The first release handles both forms, the second makes the change.
-- JSON in a column follows the same rule: a field may be added, but not renamed, removed or given another meaning. This holds for all stored Go types: transcript events, inputs, the state of commands and Hosts, templates, automations.
+- **If possible, the previous release can read and write what the new one leaves behind,** so that a failed upgrade can be taken back. New tables, new indexes, and new columns that are nullable or have a default are fine.
+- **Until the first public version, a file may also break with that,** such as by replacing a table. Then its first line is `-- data: 2`, with the next number over all modules. A version refuses a database with a higher number than it knows. The pull request says what happens to existing data, and a test shows it with rows from before. Foreign keys are off while such a file runs and are checked at its end.
+- JSON in a column follows the same rules: a field may be added. Renaming or removing one, or giving it another meaning, breaks with the previous release. This holds for all stored Go types: transcript events, inputs, the state of commands and Hosts, templates, automations.
 
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
