@@ -54,6 +54,9 @@ func (p Program) Dir(root string) string {
 	return filepath.Join(root, fmt.Sprintf("%x", sha256.Sum256(data)))
 }
 
+// Installed checks for the executable published by Ensure, without network I/O.
+func (p Program) Installed(root string) bool { return p.check(p.Dir(root)) == nil }
+
 func (p Program) check(dir string) error {
 	if !fs.ValidPath(p.Entry) {
 		return fs.ErrInvalid

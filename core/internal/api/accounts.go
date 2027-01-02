@@ -90,6 +90,7 @@ func Accounts(db *store.DB, s *accounts.Service) Handlers {
 					out.Login = &api.AccountLogin{
 						ID: v.ID, Provider: api.AccountProvider(v.Provider), Account: v.Account,
 						Flow: api.AccountFlow(v.Flow), Status: api.AccountLoginStatus(v.Status),
+						DownloadSize: v.DownloadSize, Downloaded: v.Downloaded,
 						URL: v.URL, UserCode: v.UserCode, ExpiresAt: v.ExpiresAt, Problem: v.Problem,
 					}
 				}
