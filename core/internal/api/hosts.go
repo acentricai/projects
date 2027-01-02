@@ -78,5 +78,5 @@ func ServeInbound(ctx context.Context, ln net.Listener, p workflows.Personal, ru
 	mux.HandleFunc("GET /machine/connect", p.Hosts.ReverseWebSocket)
 	installerRoutes(mux, p)
 	webhookRoute(mux, rules)
-	return serve(ctx, ln, mux)
+	return Serve(ctx, ln, mux)
 }

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/gateway/internal/devices"
+	"github.com/acentricai/projects/core/internal/gateway/devices"
 )
 
 const heartbeat = 30 * time.Second // Finds out when a browser has left without saying so.
@@ -127,6 +127,12 @@ type Invitation struct {
 func (s *Server) Invite(issuer string) (Invitation, error) {
 	key, err := s.devices.NewKey(issuer)
 	return Invitation{key, s.origin.String() + "/pair#" + key.Key}, err
+}
+
+// PairingKey is for an administrator on the server.
+func (s *Server) PairingKey() (api.PairingKey, error) {
+	in, err := s.Invite("")
+	return api.PairingKey{Key: in.Key.Key, Link: in.Link, Expires: time.UnixMilli(in.Expires).UTC()}, err
 }
 
 func (s *Server) newKey(w http.ResponseWriter, _ *http.Request, d devices.Device) {

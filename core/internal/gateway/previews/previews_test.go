@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -20,8 +19,9 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/gateway/internal/devices"
-	"github.com/acentricai/projects/gateway/internal/state"
+	"github.com/acentricai/projects/core/internal/gateway"
+	"github.com/acentricai/projects/core/internal/gateway/devices"
+	"github.com/acentricai/projects/core/internal/store/storetest"
 )
 
 const origin = "https://projects.example.test"
@@ -101,16 +101,12 @@ type fixture struct {
 
 func newFixture(t *testing.T, address string, app http.HandlerFunc) *fixture {
 	t.Helper()
-	dir := t.TempDir()
-	check(t, os.Chmod(dir, 0700))
-	st, err := state.Open(dir)
-	check(t, err)
-	t.Cleanup(func() { st.Close() })
-	d := devices.New(st.DB)
+	db := storetest.Open(t, gateway.Schema)
+	d := devices.New(db)
 	u, err := url.Parse(address)
 	check(t, err)
 	f := &fixture{t: t, core: &fakeCore{machines: map[Member]string{ada: "m-1", ben: "m-2", bob: "m-4"}, app: app, left: 5 * time.Second}}
-	f.Previews = New(st.DB, d, f.core, u, 0)
+	f.Previews = New(db, d, f.core, u, 0)
 	f.device = f.pair()
 	return f
 }
@@ -283,11 +279,6 @@ func TestMembersApart(t *testing.T) {
 	f.core.assign(bob, "")
 	f.do(401, "GET", atBob+"/", "Cookie", bobs)
 	f.do(200, "GET", atBen+"/", "Cookie", bens)
-
-	// The release before did not note the member.
-	_, err = f.db.Exec(`UPDATE previews SET member=''`)
-	check(t, err)
-	f.do(401, "GET", atBen+"/", "Cookie", bens)
 }
 
 func TestRequestsFromElsewhere(t *testing.T) {

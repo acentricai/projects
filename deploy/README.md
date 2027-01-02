@@ -26,18 +26,18 @@ installer adds curl and Python 3 (including SQLite) with apt if missing.
    for ten minutes. To get another, or if you installed non-interactively:
 
    ```sh
-   sudo /opt/projects/current/gateway pair
+   sudo /opt/projects/current/core pair
    ```
 
 Run `sudo bash projects.run` for upgrades. Without arguments, the installer
-keeps the previous settings. It checks Core's operator socket, the Gateway
+keeps the previous settings. It checks Core's operator socket, the
 pairing page and that Caddy started, not external DNS or certificate issuance.
-Check `sudo journalctl -u projects-core -u projects-gateway -u projects-caddy`
+Check `sudo journalctl -u projects-core -u projects-caddy`
 for startup issues. Never put a pairing link in logs or scripts.
 
 The bundled Caddy uses TLS-ALPN on TCP 443, not HTTP on port 80. The
 [Caddyfile](Caddyfile) sends `/machine/*` and `/webhooks/*` directly to Core
-and asks Gateway before issuing a preview certificate. With an existing
+and asks Core before issuing a preview certificate. With an existing
 HTTPS proxy, pass `--no-tls projects.example.com` instead: set up the same
 routes, preserving the public Host header. Keep 8787 and 8788 private.
 Core generates personal Machine links only with a configured HTTPS origin.
@@ -84,7 +84,7 @@ For upgrades use `bash projects.run --user`. Files including backups live in
 `~/.local/share/projects` and state in the user systemd state directory. To pair:
 
 ```sh
-~/.local/share/projects/current/gateway pair -state "$(systemd-path user-state-private)/projects-gateway"
+~/.local/share/projects/current/core pair -state "$(systemd-path user-state-private)/projects-core"
 ```
 
 ## One certificate for all previews (optional)
@@ -129,15 +129,15 @@ artifacts including `providers/` for disaster recovery.
 
 ## Recovery and backups
 
-An upgrade stops Core and Gateway briefly. It backs up both private state
-directories and the previous release, including Host files, before
+An upgrade stops Core briefly. It backs up its private state
+directory and the previous release, including Host files, before
 switching `/opt/projects/current`. A failed startup switches the programs
 and systemd units back and checks them again. `/opt/projects/accepted` tracks
 the last successful release. After a hard interruption run the installer
 again: it recovers an unfinished switch before trying the new release.
 
 The installer keeps the active release and up to four others in
-`/opt/projects/releases`, preferring previously accepted versions. Gateway
+`/opt/projects/releases`, preferring previously accepted versions. Core
 serves their scripts to tabs that were open during an upgrade. Once a
 release is deleted, such a tab offers a reload instead.
 
@@ -157,6 +157,16 @@ previous release and the copy from just before the upgrade, with the command tha
 the installer prints. Returning loses everything that happened after that copy.
 The state of the failed upgrade is kept beside it, until you delete it.
 
+**Upgrading from a release with a separate `projects-gateway`** (before January
+2027): paired browsers stay paired, and open previews stay open. The old directory
+`/var/lib/projects-gateway` and its system user stay, unused, for a way back. Whether
+there is one depends on the data, as for every upgrade. If the previous release can
+read it, run the `projects.run` of that release. If not, only an upgrade that failed
+can be taken back, as described above. Either way, the previous release goes on with its
+own list of browsers. One that was paired after the upgrade has to pair again there. **One
+that was removed after the upgrade is signed in again there, so remove it again.** The
+next upgrade takes over the list of the release that it replaces.
+
 ### Daily and manual backups
 
 The installer enables `projects-backup.timer` for **03:30 server time** each
@@ -169,23 +179,23 @@ separately: these archives cannot survive loss of the disk.
 systemctl list-timers projects-backup.timer
 sudo systemctl start projects-backup.service  # run the daily job now
 sudo journalctl -u projects-backup.service   # result and reasons for skips
-sudo bash /opt/projects/current/manage.sh backup  # stop both services briefly
+sudo bash /opt/projects/current/manage.sh backup  # stop Core briefly
 ```
 
 For a user installation omit `sudo`, use `systemctl --user` and
 `journalctl --user`, and replace `/opt/projects` with `~/.local/share/projects`.
 
-- **Daily (`daily-*.tar.gz`):** keep seven changed snapshots. Core and Gateway
-  keep running. Each database is copied with SQLite's online backup API and
-  checked separately. No new archive is written if both database images and
+- **Daily (`daily-*.tar.gz`):** keep seven changed snapshots. Core keeps
+  running. Its database is copied with SQLite's online backup API and
+  checked. No new archive is written if the database image and
   the paths and change times of the other files match the last daily backup.
-  The archive contains both state directories and the release's `commit` file.
+  The archive contains the state directory and the release's `commit` file.
 - **Manual and pre-upgrade:** keep the five most recent cold backups together.
   Unlike daily snapshots, they include the release and copy all state with
-  both services stopped. Use this when you need one consistent point in time.
+  Core stopped. Use this when you need one consistent point in time.
 
 **A daily backup is not an atomic snapshot of the whole installation.**
-The two databases, Core's private key, attachments and provider profiles are
+The database, Core's private key, attachments and provider profiles are
 copied at different times. An upload or deletion may not match the database;
 a profile file may change during copying and a provider may require a new
 sign-in. No backup includes the contents of remote Machines.
@@ -200,11 +210,10 @@ share a lock: a concurrent request fails rather than waiting.
 
 1. Install the matching `projects.run` with its provider archives to create
    the service users. Use the same public origin as the original server.
-2. Stop `projects-backup.timer`, `projects-gateway` and `projects-core`.
-   Move the newly created `/var/lib/projects-{core,gateway}` directories
-   aside. **Never unpack over an existing database or journal.**
+2. Stop `projects-backup.timer` and `projects-core`.
+   Move the newly created directory `/var/lib/projects-core` aside. **Never unpack over an existing database or journal.**
 3. Restore from a trusted archive:
-   `sudo tar -C / -xzf BACKUP.tar.gz var/lib/projects-core var/lib/projects-gateway`.
+   `sudo tar -C / -xzf BACKUP.tar.gz var/lib/projects-core`.
    For `--user`, restore to the same home path as the original installation;
    use the paths under `systemd-path user-state-private` without a leading `/`.
 4. Check owner names and permissions, then start the services and timer.
@@ -223,7 +232,7 @@ installs the real programs, exercises contention and recovery and leaves them
 running. The release workflow does this before publishing the artifact.
 
 With built-in HTTPS, opening a preview for the first time can take up to
-three minutes. Gateway waits for a verified TLS handshake on Caddy's local
+three minutes. Core waits for a verified TLS handshake on Caddy's local
 port before the browser visits the new address. Listing ports never requests
 certificates. For a timeout, check the `projects-caddy` journal for ACME
 errors such as rate limits: the TLS handshake does not report those details.

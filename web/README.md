@@ -1,12 +1,12 @@
 # Web client
 
-React, built by Vite, served by Gateway. [The architecture](../docs/architecture.md) explains how it reaches Core.
+React, built by Vite, served by Core. [The architecture](../docs/architecture.md) explains how it reaches Core.
 
 | Command, in `web/` | What it does |
 |---|---|
 | `npm run check`, `npm test` | Types and unit tests, part of `make check` |
 | `npm run journeys` | Browser tests against a fake Gateway and Core. They need Chrome, or its path in `CHROME_BIN`. `SCREENSHOTS=/tmp/shots` saves pictures. They run after every merge. |
-| `npm run system` | The first hour of a new user with the real Core, Gateway and Host, on Linux. Only provider sign-in, models, GitHub and Boat are stand-ins (`core-dev -stand-ins`). It needs Go and Chrome, takes about 20 seconds, and also runs after every merge. |
+| `npm run system` | The first hour of a new user with the real Core and Host, on Linux. Only provider sign-in, models, GitHub and Boat are stand-ins (`core-dev -stand-ins`). It needs Go and Chrome, takes about 20 seconds, and also runs after every merge. |
 | `npm run fake` and `npx vite` | The client without the Go programs. Open the pairing link that the first command prints. |
 
 ## Where code goes

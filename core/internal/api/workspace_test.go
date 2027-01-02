@@ -166,7 +166,7 @@ type desk struct {
 	id       [2]id.Machine
 	project  id.Project
 	member   id.Member
-	client   *http.Client // On client.sock.
+	client   *http.Client // What Gateway reaches.
 	operator *http.Client
 
 	mu       sync.Mutex

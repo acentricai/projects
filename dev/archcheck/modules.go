@@ -11,7 +11,7 @@ import (
 //
 // Every module may use id, fault and problem. Subpackages, such as
 // provider/codex, must be named. "*" is every
-// module below tools and api, but no subpackage.
+// module below tools and api, but no subpackage and not gateway, which is beside them.
 type module struct{ uses string }
 
 var modules = map[string]module{
@@ -34,11 +34,12 @@ var modules = map[string]module{
 	"network":     {"store link machines commands"},
 	"automations": {"store events team messages commands"},
 	"github":      {"store events link"},
+	"gateway":     {"store core/api"},
 
 	"workflows": {"store events accounts hosts places machines commands commands/bash team loop messages resources network automations"},
 	"tools":     {"* commands/bash link"},
 	"api":       {"* link core/api"},
-	"app":       {"* tools api commands/bash core/api places/boat places/personal"},
+	"app":       {"* tools api gateway gateway/server commands/bash core/api places/boat places/personal"},
 }
 
 func (m module) mayUse(name string) bool {
@@ -51,7 +52,7 @@ func (m module) mayUse(name string) bool {
 		return true
 	}
 	_, known := modules[name]
-	return known && slices.Contains(uses, "*") && !slices.Contains([]string{"tools", "api", "app"}, name)
+	return known && slices.Contains(uses, "*") && !slices.Contains([]string{"tools", "api", "app", "gateway"}, name)
 }
 
 // programs says what the other parts of the repository may import from it. A
@@ -60,7 +61,6 @@ var programs = []struct{ part, uses string }{
 	{"core/api", "core/internal/id"},
 	{"core/cmd/core", "core/internal/app"},
 	{"core/cmd/core-dev", "core/internal"},
-	{"gateway", "core/api"},
 	{"host", "internal/link"},
 	{"internal/link", ""},
 	{"internal/runtimes", ""},

@@ -8,150 +8,194 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/gateway/internal/devices"
-	"github.com/acentricai/projects/gateway/internal/previews"
+	"github.com/acentricai/projects/core/internal/gateway/devices"
+	"github.com/acentricai/projects/core/internal/gateway/previews"
 )
 
-// Core sees only these headers of a browser. In particular no cookies, nothing
-// from proxies and no client header that Gateway did not set.
-var passed = []string{
-	"Accept", "Content-Type", api.KeyHeader, "Last-Event-ID",
-	"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Sec-WebSocket-Extensions",
-}
+// The other modules see only these headers of a browser. In particular no cookies,
+// nothing from proxies and no client header that Gateway did not set.
+var passed = []string{"Accept", "Content-Type", api.KeyHeader, "Last-Event-ID"}
 
-// core is the connection to client.sock.
-type core struct {
-	socket    string
-	transport *http.Transport
-	proxy     *httputil.ReverseProxy
-}
+// Only for a WebSocket.
+var upgrading = []string{"Upgrade", "Sec-Websocket-Key", "Sec-Websocket-Version", "Sec-Websocket-Protocol", "Sec-Websocket-Extensions"}
 
-type deviceKey struct{}
+// core calls the routes of the other modules. They treat Gateway like a program of its
+// own: it gets no rights and no data in any other way.
+type core struct{ routes http.Handler }
 
-func newCore(socket string) *core {
-	c := &core{socket: socket, transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "unix", socket)
-		},
-		MaxIdleConns:        64,
-		MaxIdleConnsPerHost: 64,
-		IdleConnTimeout:     90 * time.Second,
-		DisableCompression:  true, // Core would only see a header that no browser sent.
-	}}
-	c.proxy = &httputil.ReverseProxy{
-		Transport: c.transport,
-		Rewrite: func(r *httputil.ProxyRequest) {
-			r.Out.URL.Scheme, r.Out.URL.Host, r.Out.Host = "http", "core", "core"
-			header := http.Header{}
-			for _, name := range passed {
-				if v := r.Out.Header.Values(name); len(v) > 0 {
-					header[http.CanonicalHeaderKey(name)] = v
-				}
-			}
-			header.Set(api.ClientHeader, r.In.Context().Value(deviceKey{}).(string))
-			header["User-Agent"] = nil // Or Go adds its own.
-			r.Out.Header = header
-		},
-		ModifyResponse: func(res *http.Response) error {
-			// Only Core knows what never changes, such as a picture with a version.
-			if res.Header.Get("Cache-Control") == "" {
-				res.Header.Set("Cache-Control", "no-store")
-			}
-			// Gateway decides about these.
-			for _, name := range []string{"Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options", "Set-Cookie"} {
-				res.Header.Del(name)
-			}
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			w.Header().Set("Cache-Control", "no-store")
-			if errors.Is(context.Cause(r.Context()), devices.ErrSignedOut) {
-				failed(w, devices.ErrSignedOut)
-				return
-			}
-			if r.Context().Err() == nil {
-				slog.Error("Core did not answer", "error", err)
-			}
-			fail(w, http.StatusBadGateway, api.CodeUnavailable, "Core is not running")
-		},
+// pass hands a request on. A WebSocket or a stream ends with the context of r.
+func (c core) pass(w http.ResponseWriter, r *http.Request, d devices.Device) {
+	names := passed
+	if u := r.Header.Get("Upgrade"); u != "" {
+		if !strings.EqualFold(u, "websocket") {
+			fail(w, http.StatusBadRequest, api.CodeInvalid, "only WebSockets are supported")
+			return
+		}
+		names = slices.Concat(passed, upgrading)
 	}
-	return c
+	header := http.Header{api.ClientHeader: {d.ID}}
+	for _, name := range names {
+		if v := r.Header.Values(name); len(v) > 0 {
+			header[http.CanonicalHeaderKey(name)] = v
+		}
+	}
+	if len(names) > len(passed) {
+		header.Set("Connection", "Upgrade")
+	}
+	out := r.WithContext(r.Context()) // A copy.
+	out.Header, out.Host, out.RemoteAddr = header, "core", ""
+	a := &passing{to: w, ctx: r.Context(), header: http.Header{}}
+	c.routes.ServeHTTP(a, out)
+	a.end()
 }
 
-// pass sends a request on. A WebSocket or a stream ends with the context of r.
-func (c *core) pass(w http.ResponseWriter, r *http.Request, d devices.Device) {
-	if u := r.Header.Get("Upgrade"); u != "" && !strings.EqualFold(u, "websocket") {
-		fail(w, http.StatusBadRequest, api.CodeInvalid, "only WebSockets are supported")
+// Gateway decides about these, whatever a route says.
+var own = []string{"Content-Security-Policy", "Referrer-Policy", "X-Content-Type-Options", "Set-Cookie"}
+
+// passing is the answer to a browser, without what only Gateway may say.
+type passing struct {
+	to      http.ResponseWriter
+	ctx     context.Context
+	header  http.Header
+	begun   bool
+	refused bool // The browser was signed out before the answer began, and hears only that.
+}
+
+func (p *passing) Header() http.Header { return p.header }
+
+// Unwrap lets http.ResponseController reach deadlines and the connection.
+func (p *passing) Unwrap() http.ResponseWriter { return p.to }
+
+func (p *passing) WriteHeader(status int) {
+	if p.begun {
 		return
 	}
-	w.Header().Del("Cache-Control") // The answer brings its own.
-	c.proxy.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, d.ID)))
+	p.begun = true
+	if p.signedOut() {
+		p.refused = true
+		failed(p.to, devices.ErrSignedOut)
+		return
+	}
+	h := p.to.Header()
+	for name, v := range p.header {
+		// Only the route knows what never changes, such as a picture with a version.
+		if !slices.Contains(own, name) {
+			h[name] = v
+		}
+	}
+	p.to.WriteHeader(status)
 }
 
-// drop has Core forget what is pending for a removed device. Anything but 204
-// means that it must be called again.
-func (c *core) drop(ctx context.Context, device string) error {
-	r, err := http.NewRequestWithContext(ctx, "DELETE", "http://core/v1/clients/"+url.PathEscape(device), nil)
+func (p *passing) Write(data []byte) (int, error) {
+	p.WriteHeader(http.StatusOK)
+	if p.refused {
+		return 0, devices.ErrSignedOut
+	}
+	return p.to.Write(data)
+}
+
+func (p *passing) FlushError() error {
+	p.WriteHeader(http.StatusOK)
+	return http.NewResponseController(p.to).Flush()
+}
+
+// Hijack leaves the connection to the route only as long as the request may run. The HTTP
+// server does not know it any more, and the route may wait for the browser.
+func (p *passing) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	p.begun = true
+	conn, buffered, err := http.NewResponseController(p.to).Hijack()
+	if err == nil {
+		context.AfterFunc(p.ctx, func() { conn.Close() })
+	}
+	return conn, buffered, err
+}
+
+// end is for a route that has written nothing, perhaps because the request was ended.
+func (p *passing) end() { p.WriteHeader(http.StatusOK) }
+
+func (p *passing) signedOut() bool { return errors.Is(context.Cause(p.ctx), devices.ErrSignedOut) }
+
+// drop has the other modules forget what is pending for a removed device. Anything but
+// 204 means that it must be called again.
+func (c core) drop(ctx context.Context, device string) error {
+	a, err := c.call(ctx, "DELETE", "/v1/clients/"+url.PathEscape(device), http.Header{}, nil)
+	if err == nil && a.status != http.StatusNoContent {
+		err = fmt.Errorf("dropping what is pending for a device: status %d", a.status)
+	}
+	return err
+}
+
+// answer is what a route answers to Gateway's own code.
+type answer struct {
+	header http.Header
+	status int
+	body   bytes.Buffer
+}
+
+func (a *answer) Header() http.Header { return a.header }
+
+func (a *answer) WriteHeader(status int) {
+	if a.status == 0 {
+		a.status = status
+	}
+}
+
+func (a *answer) Write(data []byte) (int, error) {
+	a.WriteHeader(http.StatusOK)
+	return a.body.Write(data)
+}
+
+func (c core) call(ctx context.Context, method, target string, header http.Header, body []byte) (*answer, error) {
+	r, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
-	res, err := c.transport.RoundTrip(r)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusNoContent {
-		return fmt.Errorf("Core answered %s", res.Status)
-	}
-	return nil
+	r.Header, r.Host = header, "core"
+	a := &answer{header: http.Header{}}
+	c.routes.ServeHTTP(a, r)
+	a.WriteHeader(http.StatusOK)
+	return a, ctx.Err()
 }
 
 // CheckPreview and ConnectPreview are for the package previews.
-func (c *core) CheckPreview(ctx context.Context, device string, m previews.Member, port uint16) (string, time.Duration, error) {
+func (c core) CheckPreview(ctx context.Context, device string, m previews.Member, port uint16) (string, time.Duration, error) {
 	body, err := json.Marshal(api.CheckPreview{Port: port})
 	if err != nil {
 		return "", 0, err
 	}
-	r, err := http.NewRequestWithContext(ctx, "POST", previewsOf(m), bytes.NewReader(body))
+	a, err := c.call(ctx, "POST", previewsOf(m), http.Header{api.ClientHeader: {device}, "Content-Type": {"application/json"}}, body)
 	if err != nil {
 		return "", 0, err
 	}
-	r.Header.Set(api.ClientHeader, device)
-	r.Header.Set("Content-Type", "application/json")
-	res, err := c.transport.RoundTrip(r)
-	if err != nil {
-		return "", 0, noAnswer(ctx, err)
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return "", 0, refusal(res)
+	if a.status != http.StatusOK {
+		return "", 0, refusal(a.status, a.body.Bytes())
 	}
 	var p api.Preview
-	if err := json.UnmarshalRead(res.Body, &p); err != nil || p.Machine == "" {
-		return "", 0, errors.Join(errors.New("Core did not name a Machine"), err)
+	if err := json.Unmarshal(a.body.Bytes(), &p); err != nil || p.Machine == "" {
+		return "", 0, errors.Join(errors.New("the route did not name a Machine"), err)
 	}
 	return string(p.Machine), time.Duration(p.LeftMillis) * time.Millisecond, nil
 }
 
-func (c *core) ConnectPreview(ctx context.Context, device string, m previews.Member, machine string, port uint16) (_ net.Conn, err error) {
-	r, err := http.NewRequest("GET", fmt.Sprintf("%s/%d?machine=%s", previewsOf(m), port, url.QueryEscape(machine)), nil)
+// ConnectPreview opens a connection to the port. The route answers on one end of a pipe
+// and then passes the bytes on. It ends when the other end is closed.
+func (c core) ConnectPreview(ctx context.Context, device string, m previews.Member, machine string, port uint16) (_ net.Conn, err error) {
+	r, err := http.NewRequest("GET", fmt.Sprintf("http://core%s/%d?machine=%s", previewsOf(m), port, url.QueryEscape(machine)), nil)
 	if err != nil {
 		return nil, err
 	}
 	r.Header = http.Header{api.ClientHeader: {device}, "Connection": {"Upgrade"}, "Upgrade": {"tcp"}}
-	conn, err := new(net.Dialer).DialContext(ctx, "unix", c.socket)
-	if err != nil {
-		return nil, noAnswer(ctx, err)
-	}
+	conn, far := net.Pipe()
+	srv := &http.Server{Handler: c.routes}
+	go func() { _ = srv.Serve(&single{conn: far}) }() // Returns at once. The connection goes on.
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer func() {
 		if !stop() && err == nil {
@@ -162,21 +206,38 @@ func (c *core) ConnectPreview(ctx context.Context, device string, m previews.Mem
 		}
 	}()
 	if err := r.Write(conn); err != nil {
-		return nil, noAnswer(ctx, err)
+		return nil, errors.Join(ctx.Err(), err)
 	}
 	in := bufio.NewReader(conn)
 	res, err := http.ReadResponse(in, r)
 	if err != nil {
-		return nil, noAnswer(ctx, err)
+		return nil, errors.Join(ctx.Err(), err)
 	}
 	if res.StatusCode != http.StatusSwitchingProtocols {
-		return nil, refusal(res)
+		body, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+		if err != nil {
+			return nil, err
+		}
+		return nil, refusal(res.StatusCode, body)
 	}
 	return bufferedConn{conn, in}, nil
 }
 
+// single is a listener with one connection.
+type single struct{ conn net.Conn }
+
+func (s *single) Accept() (net.Conn, error) {
+	if c := s.conn; c != nil {
+		s.conn = nil
+		return c, nil
+	}
+	return nil, net.ErrClosed
+}
+func (s *single) Close() error   { return nil }
+func (s *single) Addr() net.Addr { return &net.UnixAddr{} }
+
 func previewsOf(m previews.Member) string {
-	return "http://core/v1/projects/" + url.PathEscape(m.Project) + "/members/" + url.PathEscape(m.ID) + "/previews"
+	return "/v1/projects/" + url.PathEscape(m.Project) + "/members/" + url.PathEscape(m.ID) + "/previews"
 }
 
 // bufferedConn starts with what was read together with the answer.
@@ -187,18 +248,10 @@ type bufferedConn struct {
 
 func (c bufferedConn) Read(p []byte) (int, error) { return c.in.Read(p) }
 
-func noAnswer(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	slog.Error("Core did not answer", "error", err)
-	return &previews.Refusal{Status: http.StatusBadGateway, Code: api.CodeUnavailable, Message: "Core is not running"}
-}
-
-func refusal(res *http.Response) error {
+func refusal(status int, body []byte) error {
 	var e api.Error
-	if err := json.UnmarshalRead(io.LimitReader(res.Body, 64<<10), &e); err != nil || e.Code == "" {
-		return fmt.Errorf("Core answered %s", res.Status)
+	if err := json.Unmarshal(body, &e); err != nil || e.Code == "" {
+		return fmt.Errorf("the route answered with status %d", status)
 	}
-	return &previews.Refusal{Status: res.StatusCode, Code: e.Code, Message: e.Message}
+	return &previews.Refusal{Status: status, Code: e.Code, Message: e.Message}
 }

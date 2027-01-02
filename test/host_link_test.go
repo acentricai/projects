@@ -23,14 +23,13 @@ import (
 )
 
 // A real Core executes its fixed connectivity command, which calls back over
-// the authenticated tools socket. Neither Gateway nor a provider is running.
+// the authenticated tools socket. Neither a browser nor a provider is involved.
 func TestCoreConnectivity(t *testing.T) {
 	dir, err := os.MkdirTemp("", "core-link")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	addr := freeAddress(t)
-	client := filepath.Join(dir, "client.sock")
-	startCore := func() *exec.Cmd { return start(t, "core", "-state", dir, "-client", client, "-inbound", addr) }
+	startCore := func() *exec.Cmd { return start(t, "core", "-state", dir, "-inbound", addr) }
 	core := startCore()
 	operator := onSocket(filepath.Join(dir, "operator.sock"))
 	const hosts = "http://core/v1/hosts"
@@ -47,12 +46,6 @@ func TestCoreConnectivity(t *testing.T) {
 	}
 	var key api.CoreKey
 	eventually(t, func() error { return get(hosts+"/key", &key) })
-	res, err := onSocket(client).Get(hosts + "/key")
-	check(t, err)
-	res.Body.Close()
-	if res.StatusCode != 404 {
-		t.Fatal("client socket leaked Host API")
-	}
 
 	// Install into a private directory so the test cannot collide with another
 	// Host test or pick up the system tools command.

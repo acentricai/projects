@@ -10,18 +10,17 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
 	"time"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/gateway/internal/devices"
-	"github.com/acentricai/projects/gateway/internal/previews"
-	"github.com/acentricai/projects/gateway/internal/state"
+	"github.com/acentricai/projects/core/internal/gateway"
+	"github.com/acentricai/projects/core/internal/gateway/devices"
+	"github.com/acentricai/projects/core/internal/gateway/previews"
+	"github.com/acentricai/projects/core/internal/store/storetest"
 )
 
 const origin = "https://projects.example.test"
@@ -46,20 +45,7 @@ var testRoutes = []api.Route{
 // testServer returns a Gateway in front of the given Core.
 func testServer(t *testing.T, address string, core http.HandlerFunc) *Server {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "gateway") // Short enough for a socket.
-	check(t, err)
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	st, err := state.Open(dir)
-	check(t, err)
-	t.Cleanup(func() { st.Close() })
-	path := filepath.Join(dir, "client.sock")
-	ln, err := net.Listen("unix", path)
-	check(t, err)
-	srv := httptest.NewUnstartedServer(core)
-	srv.Listener = ln
-	srv.Start()
-	t.Cleanup(srv.Close)
-	s, err := build(Config{Origin: address, Core: path, DB: st.DB, Web: fstest.MapFS{
+	s, err := build(Config{Origin: address, Routes: core, DB: storetest.Open(t, gateway.Schema), Web: fstest.MapFS{
 		"index.html":       {Data: []byte("<title>Projects</title>")},
 		"favicon.svg":      {Data: []byte("<svg/>")},
 		"secret.txt":       {Data: []byte("not public")},
@@ -400,16 +386,6 @@ func TestOnlyBrowserRoutes(t *testing.T) {
 	}
 }
 
-func TestCoreIsDown(t *testing.T) {
-	s := testServer(t, origin, noCore)
-	_, cookie := pairBrowser(t, s)
-	s.core = newCore(filepath.Join(t.TempDir(), "none"))
-	w := httptest.NewRecorder()
-	s.paired(s.core.pass)(w, request(s, cookie, "GET", "/v1/open/a", ""))
-	expect(t, "open", w, "502 unavailable")
-	call(t, s, cookie, "GET", "/api/session", "", "200")
-}
-
 // The routes of Gateway around a preview. The package previews tests the rest.
 func TestPreviewRoutes(t *testing.T) {
 	const machine = "m-aaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -605,7 +581,7 @@ func TestRemovalEndsEverything(t *testing.T) {
 	upTo(otherOut, "still here")
 }
 
-// Only WebSockets may take over a connection to Core.
+// Only WebSockets may take over the connection of a browser.
 func TestOtherUpgrades(t *testing.T) {
 	s := testServer(t, origin, noCore)
 	_, cookie := pairBrowser(t, s)
@@ -615,74 +591,4 @@ func TestOtherUpgrades(t *testing.T) {
 	w := httptest.NewRecorder()
 	s.ServeHTTP(w, r)
 	expect(t, "upgrade", w, "400 invalid")
-}
-
-func TestCoreConnectionPooling(t *testing.T) {
-	dir, err := os.MkdirTemp("", "gwpool")
-	check(t, err)
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	st, err := state.Open(dir)
-	check(t, err)
-	t.Cleanup(func() { check(t, st.Close()) })
-
-	const burst = 16
-	var arrived atomic.Int32
-	var gateMu sync.Mutex
-	gate := make(chan struct{})
-
-	sock := filepath.Join(dir, "client.sock")
-	rawLn, err := net.Listen("unix", sock)
-	check(t, err)
-	ln := &countingListener{Listener: rawLn}
-	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gateMu.Lock()
-		g := gate
-		if arrived.Add(1) == burst {
-			arrived.Store(0)
-			gate = make(chan struct{})
-			close(g)
-		}
-		gateMu.Unlock()
-		<-g
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"ok":true}`))
-	}))
-	srv.Listener = ln
-	srv.Start()
-	t.Cleanup(srv.Close)
-
-	s, err := build(Config{Origin: origin, Core: sock, DB: st.DB}, testRoutes)
-	check(t, err)
-	t.Cleanup(func() { check(t, s.Close()) })
-	key, err := s.devices.NewKey("")
-	check(t, err)
-	_, token, err := s.devices.Pair(key.Key, "Laptop")
-	check(t, err)
-	cookie := &http.Cookie{Name: s.cookieName(), Value: token}
-
-	runBurst := func() {
-		var wg sync.WaitGroup
-		wg.Add(burst)
-		for range burst {
-			go func() {
-				defer wg.Done()
-				w := httptest.NewRecorder()
-				s.ServeHTTP(w, request(s, cookie, "GET", "/v1/open/1", ""))
-				if w.Code != http.StatusOK {
-					t.Errorf("status = %d", w.Code)
-				}
-			}()
-		}
-		wg.Wait()
-	}
-
-	runBurst()
-	afterFirst := ln.accepts.Load()
-	if afterFirst != burst {
-		t.Fatalf("first burst accepts = %d, want %d", afterFirst, burst)
-	}
-	runBurst()
-	if got := ln.accepts.Load() - afterFirst; got != 0 {
-		t.Fatalf("second burst opened %d new connections, want 0 (all %d should be pooled)", got, burst)
-	}
 }

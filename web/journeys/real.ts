@@ -13,16 +13,16 @@ const repo = join(import.meta.dirname, "../..");
 export type Scene = { when: string; steps: object[] };
 
 /**
- * The real Core, Gateway and Host in a directory of their own. Only what costs an
+ * The real Core and Host in a directory of their own. Only what costs an
  * account is a stand-in: provider sign-in and models, GitHub and Boat.
  */
 export async function startReal(scenes: Scene[]) {
   // Short, because sockets have a limit for their path.
   const dir = await mkdtemp(join(tmpdir(), "real-"));
   const [bin, stubs, home] = [join(dir, "bin"), join(dir, "stubs"), join(dir, "home")];
-  for (const name of [bin, stubs, home, join(dir, "core"), join(dir, "gateway")]) await mkdir(name, { mode: 0o700 });
+  for (const name of [bin, stubs, home, join(dir, "core")]) await mkdir(name, { mode: 0o700 });
   await writeFile(join(dir, "play.json"), JSON.stringify(scenes));
-  await run("go", ["build", "-o", bin, "./core/cmd/core-dev", "./gateway/cmd/gateway"], { cwd: repo });
+  await run("go", ["build", "-o", bin, "./core/cmd/core-dev"], { cwd: repo });
   const platform = (await run("go", ["env", "GOOS", "GOARCH"])).stdout.trim().replace("\n", "-");
   const releases = join(dir, "hosts");
   await run("go", ["run", "./deploy/host", "-version", "v0.0.1", "-out", releases, "-platforms", platform], { cwd: repo });
@@ -36,18 +36,14 @@ export async function startReal(scenes: Scene[]) {
     child.on("exit", () => running.delete(child));
     return child;
   }
-  const client = join(dir, "client.sock");
   const startCore = () =>
     start("core-dev", [
-      ...["-state", join(dir, "core"), "-client", client, "-inbound", inbound],
+      ...["-state", join(dir, "core"), "-inbound", inbound],
+      ...["-listen", address, "-origin", origin, "-web", join(repo, "web/dist")],
       ...["-machine-origin", "http://" + inbound, "-host-releases", releases],
       ...["-stand-ins", "-script", join(dir, "play.json")],
     ]);
   let core = startCore();
-  start("gateway", [
-    ...["-listen", address, "-origin", origin, "-core", client],
-    ...["-state", join(dir, "gateway"), "-web", join(repo, "web/dist")],
-  ]);
 
   // The installer runs as it is, but must not touch the services of this computer.
   // Host asks the login shell for its environment, so that sets the home directory.
@@ -64,7 +60,7 @@ export async function startReal(scenes: Scene[]) {
     async pairingLink() {
       for (let tries = 50; ; tries--) {
         try {
-          const { stdout } = await run(join(bin, "gateway"), ["pair", "-state", join(dir, "gateway")]);
+          const { stdout } = await run(join(bin, "core-dev"), ["pair", "-state", join(dir, "core")]);
           return /https?:\S+/.exec(stdout)![0];
         } catch (error) {
           if (!tries) throw error;

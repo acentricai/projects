@@ -102,7 +102,7 @@ func (l *lab) changes(t *testing.T, path string) func(string) api.Conversation {
 }
 
 // A real Host calls Core while Core waits on it. A direct message releases
-// the wait, not the command. No Gateway or provider login is involved.
+// the wait, not the command. No browser or provider login is involved.
 func TestSmoke(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)

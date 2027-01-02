@@ -4,6 +4,8 @@ set -euo pipefail
 root=/opt/projects
 [[ $EUID = 0 && ! -e $root && ! -e /var/lib/projects-core && ! -e /var/lib/projects-gateway ]]
 fail() { echo "$*" >&2; exit 1; }
+# TEMPORARY, see manage.sh. Cleans up after itself.
+if [[ -n ${2:-} ]]; then bash "$(dirname "$0")/test-upgrade.sh" "$2" "$1"; fi
 
 # Only the first installation needs a copy of the large runtime archives.
 work=$(mktemp -d)
@@ -23,18 +25,16 @@ release=$(readlink "$root/current")
 assert_running() {
     [[ $(readlink "$root/current") = "$release" ]]
     [[ $(readlink "$root/accepted") = "$release" ]]
-    for unit in core gateway; do
-        systemctl is-enabled --quiet "projects-$unit"
-        pid=$(systemctl show -p MainPID --value "projects-$unit")
-        [[ /proc/$pid/exe -ef $release/$unit ]]
-    done
+    systemctl is-enabled --quiet projects-core
+    pid=$(systemctl show -p MainPID --value projects-core)
+    [[ /proc/$pid/exe -ef $release/core ]]
     bash "$release/manage.sh" healthy
 }
 assert_running
 link=(curl -qsS --unix-socket /var/lib/projects-core/operator.sock -X POST -H 'Projects-Client: deploy-test' -H 'Idempotency-Key: test-link' http://localhost/v1/machine-links)
 [[ $("${link[@]}" -o /dev/null -w '%{http_code}') = 503 ]]
-if runuser -u projects-gateway -g projects-core -- test -w /var/lib/projects-core/operator.sock; then
-    fail 'Gateway can open the operator socket'
+if runuser -u projects-caddy -- test -w /var/lib/projects-core/operator.sock; then
+    fail 'Caddy can open the operator socket'
 fi
 
 # Installation and backup use the same lock.
@@ -46,15 +46,16 @@ touch /var/lib/projects-core/test-attachment
 stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
 cp -a "$release/." "$stage/"
 printf '%040d\n' 1 > "$stage/commit"
-rm "$stage/gateway"
+# shellcheck disable=SC2016
+printf '#!/bin/sh\n[ "$1" = try ]\n' > "$stage/core" # Changes the database, but does not start.
 if bash "$stage/manage.sh" install; then fail 'Broken upgrade succeeded'; fi
 assert_running
 backup=(/var/backups/projects/*.tar.gz)
 [[ $(stat -c %a "${backup[0]}") = 600 ]]
-tar -tzf "${backup[0]}" var/lib/projects-core/{core.db,test-attachment} var/lib/projects-gateway "${release#/}/hosts" >/dev/null
+tar -tzf "${backup[0]}" var/lib/projects-core/{core.db,test-attachment} "${release#/}/hosts" >/dev/null
 
 # Candidates that cannot change the database, or not even copy it, stop nothing.
-running=$(systemctl show -p MainPID --value projects-core projects-gateway)
+running=$(systemctl show -p MainPID --value projects-core)
 for part in core backup.py; do
     stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
     cp -a "$release/." "$stage/"
@@ -65,7 +66,7 @@ for part in core backup.py; do
     esac
     if bash "$stage/manage.sh" install >"$work/output" 2>&1; then fail 'An upgrade without a working database succeeded'; fi
     grep -q 'Nothing was changed' "$work/output"
-    [[ $(systemctl show -p MainPID --value projects-core projects-gateway) = "$running" ]]
+    [[ $(systemctl show -p MainPID --value projects-core) = "$running" ]]
     [[ -z $(find /var/lib -maxdepth 1 -name '.projects-try.*') ]]
     rm -rf "$root/releases/$(printf '%040d' 2)"*
 done
@@ -106,9 +107,9 @@ newer_data=$(($(cat "$root/accepted/data") + 1))
 return_from "sqlite3.connect(db).execute('PRAGMA user_version=$newer_data')"
 assert_running
 newer=(/var/lib/projects-core.*)
-if runuser -u projects-core -- "$release/core" -state "${newer[0]}" -client /run/none 2>"$work/refused"; then fail 'Opened newer data'; fi
+if runuser -u projects-core -- "$release/core" -state "${newer[0]}" 2>"$work/refused"; then fail 'Opened newer data'; fi
 grep -q 'a newer version has changed this database' "$work/refused"
-rm -rf /var/lib/projects-{core,gateway}.*
+rm -rf /var/lib/projects-core.*
 
 # State after a hard interruption between the two atomic renames.
 ln -sfn "$root/releases/$(printf '%040d' 1)" "$root/current"
@@ -116,7 +117,7 @@ bash "$release/manage.sh" backup
 assert_running
 
 # Seed local-only project data without signing in or renting a Machine.
-systemctl stop projects-gateway projects-core
+systemctl stop projects-core
 runuser -u projects-core -- python3 -I - <<'PY'
 import sqlite3
 from pathlib import Path
@@ -132,13 +133,13 @@ with sqlite3.connect(root / 'core.db') as db:
     db.execute("INSERT INTO members(id,project,role,name,creator,machine,account,created) VALUES('mb-test','pr-test','manager','Manager','human','m-test',?,1)", (profile.name,))
     db.execute("INSERT INTO agents(id,member,model,reasoning,persistent,instructions,cwd,created) VALUES('ag-test','mb-test','fixture','',0,'','',1)")
 PY
-systemctl start projects-core projects-gateway
+systemctl start projects-core
 assert_running
 api() { curl -qfsS --unix-socket /var/lib/projects-core/operator.sock "http://localhost/v1/$1"; }
 projects=$(api projects)
 [[ $projects == *'Restore me'* ]]
 identity=$(api hosts/key)
-pids() { systemctl show -p MainPID --value projects-core projects-gateway; }
+pids() { systemctl show -p MainPID --value projects-core; }
 before=$(pids)
 systemctl is-enabled --quiet projects-backup.timer
 systemctl is-active --quiet projects-backup.timer
@@ -157,10 +158,10 @@ rm "$large"
 [[ $(pids) = "$before" ]]
 
 # Restore just the archive into empty state paths. No old DB, WAL or key.
-systemctl stop projects-gateway projects-core
-mv /var/lib/projects-{core,gateway} "$work/"
-tar -C / -xzf "${daily[0]}" var/lib/projects-core var/lib/projects-gateway
-systemctl start projects-core projects-gateway
+systemctl stop projects-core
+mv /var/lib/projects-core "$work/"
+tar -C / -xzf "${daily[0]}" var/lib/projects-core
+systemctl start projects-core
 assert_running
 [[ $(api projects) = "$projects" && $(api hosts/key) = "$identity" ]]
 cmp "$work/projects-core/attachments/fixture" /var/lib/projects-core/attachments/fixture

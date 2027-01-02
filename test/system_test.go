@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 	if bin, err = os.MkdirTemp("", "programs"); err != nil {
 		panic(err)
 	}
-	build := exec.Command("go", "build", "-o", bin, "../core/cmd/...", "../gateway/cmd/...", "../host/cmd/...")
+	build := exec.Command("go", "build", "-o", bin, "../core/cmd/...", "../host/cmd/...")
 	build.Stdout, build.Stderr = os.Stdout, os.Stderr
 	if err := build.Run(); err != nil {
 		panic(err)
@@ -98,10 +98,9 @@ func TestPrograms(t *testing.T) {
 	dir, err := os.MkdirTemp("", "smoke")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	state, client, address := filepath.Join(dir, "state"), filepath.Join(dir, "client.sock"), freeAddress(t)
-	check(t, os.Mkdir(state, 0700))
-	start(t, "core", "-state", state, "-client", client)
-	browser := pairedBrowser(t, startGateway(t, address, client), address)
+	address := freeAddress(t)
+	start(t, "core", "-state", dir, "-listen", address, "-origin", "http://"+address)
+	browser := pairedBrowser(t, dir, address)
 
 	status := func(c *http.Client, base string) (st api.Status) {
 		eventually(t, func() error {
@@ -118,7 +117,7 @@ func TestPrograms(t *testing.T) {
 		})
 		return st
 	}
-	own := status(onSocket(filepath.Join(state, "operator.sock")), "http://core")
+	own := status(onSocket(filepath.Join(dir, "operator.sock")), "http://core")
 	if seen := status(browser, "http://"+address); seen != own || own.Version == "" {
 		t.Fatal(seen, own)
 	}
@@ -143,15 +142,14 @@ func TestStopAt(t *testing.T) {
 	dir, err := os.MkdirTemp("", "stop")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	client := filepath.Join(dir, "client.sock")
-	first := exec.Command(filepath.Join(bin, "core-dev"), "-state", dir, "-client", client, "-stop-at", "app/ready")
+	first := exec.Command(filepath.Join(bin, "core-dev"), "-state", dir, "-stop-at", "app/ready")
 	err = first.Run()
 	if first.ProcessState.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 		t.Fatal("not stopped", err)
 	}
-	start(t, "core-dev", "-state", dir, "-client", client)
+	start(t, "core-dev", "-state", dir)
 	eventually(t, func() error {
-		res, err := onSocket(client).Get("http://core/v1/status")
+		res, err := onSocket(filepath.Join(dir, "operator.sock")).Get("http://core/v1/status")
 		if err != nil {
 			return err
 		}

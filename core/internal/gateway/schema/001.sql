@@ -14,8 +14,8 @@ CREATE TABLE pairing_keys (
   expires INTEGER NOT NULL
 ) STRICT;
 
--- Devices that are gone, but Core has not yet confirmed that it dropped what was
--- pending for them.
+-- Devices that are gone, but what was pending for them elsewhere in Core has not yet
+-- been dropped.
 CREATE TABLE removed_devices (id TEXT PRIMARY KEY) STRICT;
 
 -- One row per ticket. Exchanging it replaces the ticket by the secret of a cookie.
@@ -24,6 +24,7 @@ CREATE TABLE previews (
   device  TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
   label   TEXT NOT NULL, -- The first part of the hostname.
   project TEXT NOT NULL,
+  member  TEXT NOT NULL, -- Whose Machine it is.
   machine TEXT NOT NULL,
   port    INTEGER NOT NULL,
   pending INTEGER NOT NULL, -- 1 until the ticket is exchanged.

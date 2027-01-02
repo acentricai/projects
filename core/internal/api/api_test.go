@@ -31,26 +31,24 @@ func check(t *testing.T, err error) {
 	}
 }
 
-// start serves on two real sockets and returns a client for each.
-func start(t *testing.T, s *Server) (client, operator *http.Client) {
+// start serves both handlers on real sockets and returns a client for each.
+func start(t *testing.T, s *Server) (gateway, operator *http.Client) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "api") // Shorter than t.TempDir, for the limit on socket paths.
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	var lns []net.Listener
-	var clients []*http.Client
-	for _, name := range []string{"client", "operator"} {
+	clients := map[string]*http.Client{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 2)
+	for name, h := range map[string]http.Handler{"gateway": s.Gateway, "operator": s.Operator} {
 		path := filepath.Join(dir, name)
 		ln, err := net.Listen("unix", path)
 		check(t, err)
-		lns = append(lns, ln)
-		clients = append(clients, &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		go func() { done <- Serve(ctx, ln, h) }()
+		clients[name] = &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return new(net.Dialer).DialContext(ctx, "unix", path)
-		}}})
+		}}}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan error, 1)
-	go func() { done <- s.Serve(ctx, lns[0], lns[1]) }()
 	t.Cleanup(func() {
 		// A client can have dialed a connection that it never used. The server waits
 		// for its first request, for as long as it waits for anything.
@@ -58,14 +56,16 @@ func start(t *testing.T, s *Server) (client, operator *http.Client) {
 			c.CloseIdleConnections()
 		}
 		cancel()
-		select {
-		case err := <-done:
-			check(t, err)
-		case <-time.After(10 * time.Second):
-			t.Error("did not stop")
+		for range clients {
+			select {
+			case err := <-done:
+				check(t, err)
+			case <-time.After(10 * time.Second):
+				t.Error("did not stop")
+			}
 		}
 	})
-	return clients[0], clients[1]
+	return clients["gateway"], clients["operator"]
 }
 
 func get(t *testing.T, c *http.Client, method, path string, header ...string) (int, api.Error) {
@@ -95,14 +95,14 @@ func TestAudiences(t *testing.T) {
 	}
 	s, err := build(routes, handlers)
 	check(t, err)
-	client, operator := start(t, s)
+	gateway, operator := start(t, s)
 	for _, r := range routes {
 		want := 204
 		if r.For == api.Operator {
 			want = 404
 		}
-		if got, _ := get(t, client, "GET", r.Path); got != want {
-			t.Errorf("client.sock answers %d for %s", got, r.Path)
+		if got, _ := get(t, gateway, "GET", r.Path); got != want {
+			t.Errorf("Gateway gets %d for %s", got, r.Path)
 		}
 		if got, _ := get(t, operator, "GET", r.Path); got != 204 {
 			t.Errorf("operator.sock answers %d for %s", got, r.Path)
@@ -110,8 +110,8 @@ func TestAudiences(t *testing.T) {
 	}
 }
 
-// A more specific route wins over the wildcard of another audience, on both
-// sockets. On client.sock an operator route then does not exist.
+// A more specific route wins over the wildcard of another audience, for
+// both. For Gateway an operator route then does not exist.
 func TestAudiencesOfOverlappingRoutes(t *testing.T) {
 	routes := []api.Route{
 		{Method: "GET", Path: "/v1/things/{id}", For: api.Browser},
@@ -126,15 +126,15 @@ func TestAudiencesOfOverlappingRoutes(t *testing.T) {
 	}
 	s, err := build(routes, handlers)
 	check(t, err)
-	client, operator := start(t, s)
-	for path, want := range map[string]struct{ client, operator string }{
+	gateway, operator := start(t, s)
+	for path, want := range map[string]struct{ gateway, operator string }{
 		"/v1/things/a":          {"browser", "browser"},
 		"/v1/things/front":      {"front", "front"},
 		"/v1/things/operator":   {"no such route", "operator"},
 		"/v1/things/%6fperator": {"no such route", "operator"},
 	} {
-		if _, e := get(t, client, "GET", path); e.Message != want.client {
-			t.Errorf("client.sock answers %s with %q", path, e.Message)
+		if _, e := get(t, gateway, "GET", path); e.Message != want.gateway {
+			t.Errorf("Gateway gets %s with %q", path, e.Message)
 		}
 		if _, e := get(t, operator, "GET", path); e.Message != want.operator {
 			t.Errorf("operator.sock answers %s with %q", path, e.Message)

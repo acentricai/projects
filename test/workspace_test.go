@@ -35,7 +35,7 @@ func TestTerminalOutlivesCore(t *testing.T) {
 
 	connect := func(open string) *websocket.Conn {
 		t.Helper()
-		conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: onSocket(l.dir + "/client.sock")})
+		conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: l.operator})
 		check(t, err)
 		t.Cleanup(func() { conn.CloseNow() })
 		check(t, conn.Write(t.Context(), websocket.MessageText, []byte(open)))
@@ -91,7 +91,7 @@ func TestTypingFarAway(t *testing.T) {
 	path := l.addProject(t, m) + "/terminal"
 	l.boot(t, "core")
 	l.waitForHost(t)
-	conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: onSocket(l.dir + "/client.sock")})
+	conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path, &websocket.DialOptions{HTTPClient: l.operator})
 	check(t, err)
 	defer conn.CloseNow()
 	check(t, conn.Write(t.Context(), websocket.MessageText, []byte(`{"cols":80,"rows":24}`)))
@@ -190,7 +190,7 @@ func TestMemberMachine(t *testing.T) {
 	if preview.Machine != m.ID {
 		t.Fatal(preview)
 	}
-	conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path+"terminal", &websocket.DialOptions{HTTPClient: onSocket(filepath.Join(l.dir, "client.sock"))})
+	conn, _, err := websocket.Dial(t.Context(), "ws://core/v1"+path+"terminal", &websocket.DialOptions{HTTPClient: l.operator})
 	check(t, err)
 	defer conn.CloseNow()
 	check(t, conn.Write(t.Context(), websocket.MessageText, []byte(`{"cols":80,"rows":24}`)))

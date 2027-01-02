@@ -1,7 +1,8 @@
 // Command core is the server that runs everything the product does.
 //
-// For upgrades, "core data" prints which data this version can read, and "core try
-// DIR" makes its changes in a copy of the database in DIR, without starting.
+// "core pair" makes a pairing key for a browser. For upgrades, "core data" prints which
+// data this version can read, and "core try DIR" makes its changes in a copy of the
+// database in DIR, without starting.
 package main
 
 import (
@@ -18,6 +19,13 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "pair" {
+		if err := app.Pair(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && (os.Args[1] == "data" || os.Args[1] == "try") {
 		if err := upgrade(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -26,11 +34,7 @@ func main() {
 		return
 	}
 	var c app.Config
-	flag.StringVar(&c.State, "state", "", "private directory for the database and operator.sock")
-	flag.StringVar(&c.Client, "client", "", "path of the socket for Gateway")
-	flag.StringVar(&c.Inbound, "inbound", "", "loopback IP:port for incoming Machine connections")
-	flag.StringVar(&c.MachineOrigin, "machine-origin", "", "trusted origin for personal Host installers and WebSocket callbacks")
-	flag.StringVar(&c.HostReleases, "host-releases", "", "directory of verified Host releases")
+	c.Flags(flag.CommandLine)
 	flag.StringVar(&c.Providers, "providers", "", "directory of bundled provider runtimes")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

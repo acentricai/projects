@@ -6,28 +6,27 @@ What the parts are, which rules hold between them, and why. A change of the arch
 
 | Program | What it does | Runs on |
 |---|---|---|
-| `core` | Everything the product does: agents, Machines, commands, accounts, messages, automations. One API. Knows nothing about browsers, logins or public hostnames. | Your server |
-| `gateway` | The door for browsers: pairing, sessions, the web bundle, compression, preview hostnames. Knows nothing about agents. | Your server, beside Core |
+| `core` | Everything the product does: agents, Machines, commands, accounts, messages, automations. One API. Its module `gateway` is the door for browsers: pairing, sessions, the web bundle, compression, preview hostnames. | Your server |
 | `host` | Runs commands and terminals on a Machine. The same binary is `tools` and `show` there. | Every Machine |
 | `web` | The React client. | The browser |
 
 `core-dev` is Core with a scripted provider and crash points, for `make dev` and the system tests. It is never installed.
 
 ```
-browser ──► Caddy ──► gateway ── client.sock ──► core ──► providers, Boat, GitHub, resource servers
-              │                                   ▲ │
-              └── /machine/*, /webhooks/* ────────┘ └──► host on each Machine
-                  (inbound listener)              ▲
- administrator on the server ── operator.sock ────┘
+browser ──► Caddy ── browser listener ──────► core ──► providers, Boat, GitHub, resource servers
+              │                                ▲ │
+              └── /machine/*, /webhooks/* ─────┘ └──► host on each Machine
+                  (inbound listener)           ▲
+ administrator on the server ── operator.sock ─┘
 ```
 
 | Core listens on | Who | What it serves |
 |---|---|---|
-| `client.sock` | Gateway | Routes for browsers, and a few that only Gateway's own code uses |
-| `operator.sock` | Administrators on the server | Every route. Gateway runs as another system user and cannot open it. |
+| The browser listener, on loopback behind Caddy | Browsers | The web client, pairing, routes for browsers and previews. Everything else needs the cookie of a paired browser. |
+| `operator.sock` | Administrators on the server | Every route, and pairing keys for `core pair`. Only root and Core's user can open it. |
 | Inbound, on loopback behind Caddy | Machines and webhooks | Connecting and installing a Machine, webhooks. Each route checks its own credential and gives no owner rights. |
 
-Machines and webhooks do not pass through Gateway, so they keep working while it restarts. With Gateway and the web client stopped, agents, timers and GitHub keep working too.
+Machines and webhooks have a listener of their own, which knows nothing about browsers. Without `-listen` and `-origin`, Core has no door for browsers, and agents, timers and GitHub work all the same.
 
 **Terms.** A *Machine* is a computer that agents work on, a sandbox from Boat or a personal computer. The *Host* is our program on it. A *turn* is one run of a model until it stops. An *input* is something waiting for an agent: a message, a finished command, an alarm. *Steering* adds an input to a running turn. A *grant* allows a project to use an account and model, or a member to use a resource. A *topic* is a member that the owner works with directly. It becomes one when the two write to each other, and the state is the same on all devices.
 
@@ -45,7 +44,7 @@ HTTP with JSON under `/v1`. Routes and types live in `core/api`. Gateway and the
 
 - Core does not start with a route that has no audience.
 - Gateway passes on only `Browser` routes. It answers 404 for the others itself and builds a clean request without cookies and proxy headers.
-- `client.sock` does not serve `Operator` routes at all.
+- The handler that Gateway gets from `app` does not serve `Operator` routes at all.
 - The browser routes are listed in `core/api/testdata/browser-routes.txt`, so opening one is a visible line in the pull request.
 - A browser names a project and a member, and Core finds the member's Machine itself. A browser never names a Machine for files, commands or tunnels. Everything open on a Machine ends when the member loses it.
 - Terminals, ports and previews wake the Machine. So the web client asks for them only when somebody opens or reloads them, never to keep something on screen up to date.
@@ -56,7 +55,7 @@ HTTP with JSON under `/v1`. Routes and types live in `core/api`. Gateway and the
 
 | Caller | How Core knows | Rights |
 |---|---|---|
-| Owner | The request came through one of the two sockets | The owner's |
+| Owner | The request came through Gateway from a paired browser, or through `operator.sock` | The owner's |
 | Agent | An authenticated Host session, and a command on that Machine that Core started and that is still running | Its role's, checked again when the operation runs |
 | Machine | Its enrolled key | Connecting, private networking |
 | Webhook | The automation's secret | Firing that automation |
@@ -89,6 +88,7 @@ Core turns this into a `team.Caller`. Its zero value is refused everywhere, and 
 | `automations` | Timers, schedules, event triggers, webhooks |
 | `github` | The GitHub connection, and tokens for commands |
 | `workflows` | Operations that change several modules together |
+| `gateway` with `devices`, `previews`, `server` | The door for browsers. Uses only `store` and the routes of `core/api`, like a program of its own, and knows nothing about agents. |
 | `tools`, `api` | What an agent can do, and what the owner can do. They translate and call. |
 | `app` | Builds and starts everything |
 
@@ -124,7 +124,7 @@ After any slow step, the code checks the revision or generation again inside the
 
 ## 4. State
 
-**One SQLite database** holds everything Core knows. Outside it are only provider profiles, Core's private key, attachment files and Host packages. Gateway has a small database of its own. Losing it means pairing browsers again. A cold backup stops both programs and copies their state together. The [daily backup](../deploy/README.md#daily-and-manual-backups) takes separate SQLite snapshots and copies the files without stopping either program.
+**One SQLite database** holds everything Core knows. Outside it are only provider profiles, Core's private key, attachment files and Host packages. A cold backup stops Core and copies everything together. The [daily backup](../deploy/README.md#daily-and-manual-backups) takes a SQLite snapshot and copies the files without stopping it.
 
 **One writer.** Writes queue and run one at a time, without network, provider or Machine calls inside. Writes that wait at the same moment share one commit, and each still succeeds or fails alone. With 100 agents starting at once, that brought the 99th percentile of the wait on a slow disk from 190–1,240 ms down to 26–69 ms. `store` logs a write over 100 ms, and a test with one over a second fails. Reads do not wait for writes. `store` keeps constant statements prepared, so write SQL as a constant with parameters.
 
@@ -180,7 +180,7 @@ Nobody sees the final response of a turn, but some models put their answer there
 
 **The programs are released together, but data and Hosts meet other versions.** A failed upgrade returns to the previous release and keeps the live databases, because restoring them could repeat commands or paid turns. Every upgrade first changes a copy of Core's database, while the running release goes on. If the previous release can't read the changed data, nothing goes back by itself, and [the installer](../deploy/README.md#recovery-and-backups) says how to do it.
 
-**Schema files** are numbered per module, `schema/001.sql`. They are frozen since 30 December 2026, also those of Gateway:
+**Schema files** are numbered per module, `schema/001.sql`. They are frozen since 30 December 2026:
 
 - Never edit or remove a file. Add the next number. `make check` fails otherwise.
 - **If possible, the previous release can read and write what the new one leaves behind,** so that a failed upgrade can be taken back. New tables, new indexes, and new columns that are nullable or have a default are fine.
@@ -216,7 +216,7 @@ Starting an existing Host replaces its lease, even with a shorter one. A renewal
 core/api/             routes with audiences, request and response types, error codes
 core/cmd/             core and core-dev
 core/internal/        the modules of section 3
-gateway/  host/       the other two programs
+host/                 the program on every Machine
 internal/runtimes/    download and verify pinned provider programs, independent of accounts
 internal/release/     the signed list of a version, between the build and the launcher
 internal/launcher/    the launcher's local address
@@ -228,7 +228,7 @@ test/                 tests of the real programs together
 dev/                  architecture check, type generation, make check, make dev
 ```
 
-It is one Go module, and Go's `internal` rule keeps Gateway and the Host out of Core.
+It is one Go module, and Go's `internal` rule keeps the Host out of Core.
 
 | When | What | Blocks |
 |---|---|---|
@@ -246,12 +246,12 @@ Go's test cache skips every package that a change does not affect, so no other s
 |---|---|---|
 | One owner per state instead of one lifecycle lock | A state has no owner, or locks appear that span modules | Give it an owner and a generation number. One lock per agent would not help, because the hard cases involve several agents or an account. |
 | One writer for everything | With 100 busy agents, writes wait over 50 ms at the 99th percentile | Shorten the slow writes and move large fixed bytes to files. The transcript cannot be split from its inputs, because they commit together. |
-| Gateway apart from Core | Gateway has to know what a member or agent is, or most API changes need Gateway changes | Run both in one program behind the same route list |
+| Gateway as a module of Core, which reaches the others only through the route list | It has to know what a member or agent is, or a flaw in it must not reach what Core knows | The route list stays the border, so it can become a program again |
 
 **Rejected:**
 
 - *An OpenAPI document as the source:* a second description of the same types.
 - *`tools` calling the owner's API:* agents would need tokens on their Machines.
-- *Gateway in front of Machines and webhooks:* they would drop whenever it restarts.
+- *Machines and webhooks through Gateway:* they have credentials of their own, and nothing of a browser.
 - *Owner name and avatar in Gateway:* every client needs them, and Core needs the timezone.
 - *Feeding the screen from the journal, or only polling:* see section 2.

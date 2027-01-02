@@ -17,7 +17,7 @@ export GOWORK=off CGO_ENABLED=0
 build() {
     go build -mod=readonly -trimpath -ldflags='-s -w' "$@"
 }
-GOOS=linux GOARCH=amd64 build -buildvcs=true -o "$out/" ./core/cmd/core ./gateway/cmd/gateway
+GOOS=linux GOARCH=amd64 build -buildvcs=true -o "$out/" ./core/cmd/core
 "$out/core" data > "$out/data" # What it can read, for a way back.
 # Host archives belong to this release, never to a separately checked-out
 # version. Untagged development releases sort by commit time (days, seconds).

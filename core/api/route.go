@@ -14,7 +14,7 @@ const (
 	Browser Audience = "browser"
 	// Front routes are called by Gateway's own code, never for a browser as is.
 	Front Audience = "front"
-	// Operator routes exist only on operator.sock, which Gateway cannot open.
+	// Operator routes exist only on operator.sock. Gateway cannot call them.
 	Operator Audience = "operator"
 )
 

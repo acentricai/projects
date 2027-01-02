@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -16,8 +15,11 @@ import (
 // that returns its handlers.
 type Handlers map[string]http.HandlerFunc
 
-// Server serves the routes of core/api, separated by audience.
-type Server struct{ client, operator http.Handler }
+// Server has the routes of core/api, separated by audience.
+type Server struct {
+	Gateway  http.Handler // For browsers and Gateway's own code.
+	Operator http.Handler // Everything. Whoever reaches it acts as the owner.
+}
 
 // New checks that routes and handlers match each other.
 func New(groups ...Handlers) (*Server, error) {
@@ -37,7 +39,7 @@ func build(routes []api.Route, groups ...Handlers) (*Server, error) {
 			all[pattern] = h
 		}
 	}
-	client, operator := http.NewServeMux(), http.NewServeMux()
+	gateway, operator := http.NewServeMux(), http.NewServeMux()
 	for _, r := range routes {
 		h := all[r.Pattern()]
 		if h == nil {
@@ -48,20 +50,20 @@ func build(routes []api.Route, groups ...Handlers) (*Server, error) {
 			h = needsKey(h)
 		}
 		operator.HandleFunc(r.Pattern(), h)
-		// Both sockets know every route. Otherwise a request for an operator route
-		// could match the wildcard of another one on client.sock.
+		// Both know every route. Otherwise a request for an operator route could match
+		// the wildcard of another one.
 		if r.For == api.Operator {
 			h = noRoute
 		}
-		client.HandleFunc(r.Pattern(), h)
+		gateway.HandleFunc(r.Pattern(), h)
 	}
 	for pattern := range all {
 		return nil, fmt.Errorf("%q is not listed in core/api", pattern)
 	}
-	for _, mux := range []*http.ServeMux{client, operator} {
+	for _, mux := range []*http.ServeMux{gateway, operator} {
 		mux.HandleFunc("/", noRoute)
 	}
-	return &Server{client: client, operator: operator}, nil
+	return &Server{Gateway: gateway, Operator: operator}, nil
 }
 
 func noRoute(w http.ResponseWriter, r *http.Request) {
@@ -78,19 +80,8 @@ func needsKey(h http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// Serve answers on both sockets until ctx ends or one of them fails. Requests
-// that are still running then get five seconds. Everyone who can connect to a
-// socket acts as the owner, so the files must be private.
-func (s *Server) Serve(ctx context.Context, client, operator net.Listener) error {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	done := make(chan error, 2)
-	go func() { defer cancel(); done <- serve(ctx, client, s.client) }()
-	go func() { defer cancel(); done <- serve(ctx, operator, s.operator) }()
-	return errors.Join(<-done, <-done)
-}
-
-func serve(ctx context.Context, ln net.Listener, h http.Handler) error {
+// Serve answers until ctx ends. Requests that are still running then get five seconds.
+func Serve(ctx context.Context, ln net.Listener, h http.Handler) error {
 	srv := &http.Server{
 		Handler: h, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 		// Ends streams, which would otherwise keep Shutdown waiting.

@@ -16,12 +16,12 @@ step() {
 }
 
 formatted() {
-	files=$(gofmt -l core dev gateway host internal test)
+	files=$(gofmt -l core dev host internal test)
 	[ -z "$files" ] || { echo "run make fmt for:"; echo "$files"; exit 1; }
 }
 # An installation has these files in its database. See "Schema files" in docs/architecture.md.
 frozen() {
-	files=$(git diff --name-only --no-renames --diff-filter=MDT "$(git merge-base "$base" HEAD)" -- '*/schema/*.sql')
+	files=$(git diff --name-only --no-renames --diff-filter=MDT "$(git merge-base "$base" HEAD)" -- ':(glob)core/internal/*/schema/*.sql')
 	[ -z "$files" ] || { echo "never change a schema file, add the next number:"; echo "$files"; exit 1; }
 }
 web() (

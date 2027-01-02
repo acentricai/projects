@@ -25,6 +25,7 @@ type lab struct {
 	core, host   *exec.Cmd
 	shell        string        // Of the Host. It sets HOME for a test that writes there.
 	distance     time.Duration // One way between Core and the Host.
+	browsers     string        // The address for browsers.
 	operator     *http.Client
 }
 
@@ -36,12 +37,12 @@ func newLab(t *testing.T) *lab {
 	c := onSocket(filepath.Join(dir, "operator.sock"))
 	c.Timeout = 15 * time.Second
 	t.Cleanup(c.CloseIdleConnections)
-	return &lab{dir: dir, address: freeAddress(t), operator: c}
+	return &lab{dir: dir, address: freeAddress(t), browsers: freeAddress(t), operator: c}
 }
 
 func (l *lab) boot(t *testing.T, program string, extra ...string) {
 	t.Helper()
-	args := []string{"-state", l.dir, "-client", filepath.Join(l.dir, "client.sock"), "-inbound", l.address}
+	args := []string{"-state", l.dir, "-inbound", l.address, "-listen", l.browsers, "-origin", "http://" + l.browsers}
 	l.core = start(t, program, append(args, extra...)...)
 	eventually(t, func() error { return l.request(t, "GET", "/status", "", nil, &api.Status{}) })
 }

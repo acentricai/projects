@@ -80,35 +80,35 @@ func TestResourceSettings(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	send(s.client, "POST", base, fmt.Sprintf(`{"name":"docs","url":%q}`, server.URL), 422)
+	send(s.Gateway, "POST", base, fmt.Sprintf(`{"name":"docs","url":%q}`, server.URL), 422)
 	create := fmt.Sprintf(`{"name":"docs","url":%q,"bearer_token":"fixture-bearer"}`, server.URL)
 	var row api.Resource
-	check(t, json.Unmarshal([]byte(send(s.client, "POST", base, create, 200)), &row))
+	check(t, json.Unmarshal([]byte(send(s.Gateway, "POST", base, create, 200)), &row))
 	if row.Revision != 1 || !row.HasBearerToken || row.ToolCount != 1 {
 		t.Fatal("wrong registration")
 	}
 	item := base + "/" + string(row.ID)
-	page := send(s.client, "GET", base, "", 200)
+	page := send(s.Gateway, "GET", base, "", 200)
 	if !strings.Contains(page, `"ready":true`) || strings.Contains(page, `"manager"`) || strings.Contains(page, "Copy data") {
 		t.Fatal("bad settings summary")
 	}
-	send(s.client, "GET", item, "", 404)
+	send(s.Gateway, "GET", item, "", 404)
 	var detail api.ResourceDetail
-	check(t, json.Unmarshal([]byte(send(s.operator, "GET", item, "", 200)), &detail))
+	check(t, json.Unmarshal([]byte(send(s.Operator, "GET", item, "", 200)), &detail))
 	if detail.ManagedBy != "human" || len(detail.Tools) != 1 || len(detail.Members) != 0 || detail.PendingRevocations != 0 {
 		t.Fatal("wrong detail")
 	}
-	send(s.client, "POST", item+"/refresh", `{"revision":1}`, 200)
+	send(s.Gateway, "POST", item+"/refresh", `{"revision":1}`, 200)
 	server.Close()
-	send(s.client, "PATCH", item, `{"revision":2,"description":"offline"}`, 200)
-	send(s.client, "GET", item+"/tools", "", 400)
-	send(s.client, "GET", item+"/tools?revision=2", "", 409)
-	if !strings.Contains(send(s.client, "GET", item+"/tools?revision=3", "", 200), "Copy data") {
+	send(s.Gateway, "PATCH", item, `{"revision":2,"description":"offline"}`, 200)
+	send(s.Gateway, "GET", item+"/tools", "", 400)
+	send(s.Gateway, "GET", item+"/tools?revision=2", "", 409)
+	if !strings.Contains(send(s.Gateway, "GET", item+"/tools?revision=3", "", 200), "Copy data") {
 		t.Fatal("missing cached tools")
 	}
-	if !strings.Contains(send(s.client, "DELETE", item, `{"revision":2}`, 409), `"current"`) {
+	if !strings.Contains(send(s.Gateway, "DELETE", item, `{"revision":2}`, 409), `"current"`) {
 		t.Fatal("no current summary")
 	}
-	send(s.client, "DELETE", item, `{"revision":3}`, 204)
-	send(s.operator, "GET", item, "", 404)
+	send(s.Gateway, "DELETE", item, `{"revision":3}`, 204)
+	send(s.Operator, "GET", item, "", 404)
 }
