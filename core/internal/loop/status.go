@@ -80,7 +80,7 @@ func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem, refusal provid
 			return err
 		}
 		if last == "" {
-			if err := s.tellStop(tx, who, "has stopped with "+string(p)+" and waits for somebody to act."); err != nil {
+			if err := s.tellStop(tx, who, p); err != nil {
 				return err
 			}
 		}
@@ -158,24 +158,27 @@ func running(tx *store.Tx, agents []id.Agent) ([]id.Run, error) {
  AND agent IN (SELECT value FROM json_each(?))`, string(list)))
 }
 
-func runs(rows *sql.Rows, err error) (all []id.Run, _ error) {
+func runs(rows *sql.Rows, err error) ([]id.Run, error) { return ids[id.Run](rows, err) }
+
+func ids[T ~string](rows *sql.Rows, err error) (all []T, _ error) {
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var run id.Run
-		if err := rows.Scan(&run); err != nil {
+		var x T
+		if err := rows.Scan(&x); err != nil {
 			return nil, err
 		}
-		all = append(all, run)
+		all = append(all, x)
 	}
 	return all, rows.Err()
 }
 
 // GrantsChanged cancels the running turns of these agents that the new grants no
-// longer allow, and gives agents that were stopped by the old ones another chance.
-// Call it in the transaction that changes the grants.
+// longer allow, and gives agents that were stopped by the old ones another chance. An
+// agent that would only stop in the same way again stays as it is. Call it in the
+// transaction that changes the grants.
 func (s *Service) GrantsChanged(tx *store.Tx, agents []id.Agent, before, after accounts.Grants) error {
 	runs, err := running(tx, agents)
 	if err != nil {
@@ -193,8 +196,21 @@ func (s *Service) GrantsChanged(tx *store.Tx, agents []id.Agent, before, after a
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE loops SET problem='' WHERE problem IN (?, ?) AND agent IN (SELECT value FROM json_each(?))`, SelectionDenied, ModelUnavailable, string(list)); err != nil {
+	stopped, err := ids[id.Agent](tx.Query(`SELECT agent FROM loops WHERE problem IN (?, ?) AND agent IN (SELECT value FROM json_each(?))`, SelectionDenied, ModelUnavailable, string(list)))
+	if err != nil {
 		return err
+	}
+	for _, a := range stopped {
+		c, _, err := team.AgentChoice(tx, a)
+		if err != nil {
+			return err
+		}
+		if !after.Allows(c) || accounts.SameRule(before[c.Account][c.Model], after[c.Account][c.Model]) {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE loops SET problem='' WHERE agent=?`, a); err != nil {
+			return err
+		}
 	}
 	tx.AfterCommit(s.signal)
 	return s.Interrupt(tx, runs)

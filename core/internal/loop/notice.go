@@ -18,12 +18,23 @@ func (s *Service) TellManager(tx *store.Tx, who team.Subject, text string) error
 }
 
 // tellStop says that a member has stopped with a problem. Call it once for each stop, and
-// not for each attempt.
-func (s *Service) tellStop(tx *store.Tx, who team.Subject, text string) error {
+// not for each attempt. Somebody can continue the member in vain before the Manager reads
+// the notice. That is no second one. A notice in a turn of the Manager counts as read:
+// then the Manager may have continued the member, and has to hear that it did not help.
+func (s *Service) tellStop(tx *store.Tx, who team.Subject, p Problem) error {
 	if paused, err := isPaused(tx, who.Agent); err != nil || paused {
 		return err // Somebody has stopped it already.
 	}
-	return s.TellManager(tx, who, text)
+	manager, err := team.Primary(tx, who.Project, "")
+	if err != nil {
+		return err
+	}
+	key := "stopped:" + string(who.Agent) + ":" + string(p) + ":"
+	var waiting bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM inputs WHERE agent=?1 AND key BETWEEN ?2 AND ?2 || '~' AND run IS NULL)`, manager.Agent, key).Scan(&waiting); err != nil || waiting {
+		return err
+	}
+	return s.tellManager(tx, who, "has stopped with "+string(p)+" and waits for somebody to act.", key)
 }
 
 // tellLimit says that a member is at a limit. It goes on by itself, so nothing waits for

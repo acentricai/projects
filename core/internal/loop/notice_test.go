@@ -59,10 +59,21 @@ func TestManagerHearsOfStops(t *testing.T) {
 	w.halt(a, AuthenticationRequired)
 	w.halt(a, ProviderUnavailable)
 	hears("the same stop", 0)
+	for range 3 {
+		w.resume(a)
+		w.halt(a, AuthenticationRequired)
+	}
+	hears("continued in vain before the Manager has read the notice", 0)
+	w.halt(w.member(), AuthenticationRequired)
+	hears("another member", 1)
 	w.resume(a)
-	hears("a resume", 0)
-	w.halt(a, AuthenticationRequired)
-	hears("it did not help", 1)
+	w.halt(a, ModelUnavailable)
+	hears("another problem", 1)
+	_, _, err := w.begin(w.manager, "reads")
+	check(t, err)
+	w.resume(a)
+	w.halt(a, ModelUnavailable)
+	hears("the Manager has read it, and continuing did not help", 1)
 
 	// The Manager has another account, and can move the member.
 	b := w.member()
