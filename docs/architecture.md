@@ -132,6 +132,12 @@ After any slow step, the code checks the revision or generation again inside the
 
 **Three records stay separate:** what participants wrote (`messages`), what was delivered to an agent (`inputs`), and what the model saw and did (`transcript`).
 
+**A project can move to another Core one day,** with everything that belongs to it. Nothing does that yet, but three rules keep it possible, and a test in `core/internal/app` checks them for every table:
+
+- **Each table belongs to a project or to Core.** Accounts, computers and settings of the owner belong to Core. Members, messages, files, commands and schedules belong to a project.
+- **Between the two there are only IDs,** which are random. A number means something only on this Core.
+- **Numbers that people and agents use count per project,** such as the m42 of a message. Other numbers only keep the order, so another Core can give them out anew.
+
 **Conventions.** Times are milliseconds since 1970, in columns named after what happened. Paths of Core's own files are not stored, because they follow from IDs.
 
 ### After a crash

@@ -195,7 +195,7 @@ func (s *Service) Download(ctx context.Context, p id.Project, which id.Attachmen
 	none := problem.NotFound.Errorf("there is no such attachment")
 	a := Attachment{ID: which}
 	err := s.files.db.Read(ctx, func(tx *store.Tx) error {
-		return tx.QueryRow(`SELECT a.name, a.kind, a.size FROM attachments a LEFT JOIN messages m ON m.number=a.message
+		return tx.QueryRow(`SELECT a.name, a.kind, a.size FROM attachments a LEFT JOIN messages m ON m.id=a.message
  WHERE a.id=? AND a.project=? AND (a.message IS NULL AND a.expires>? OR m.sender='human' OR m.recipient='human')`, which, p, time.Now().UnixMilli()).
 			Scan(&a.Name, &a.Kind, &a.Size)
 	})
@@ -312,7 +312,7 @@ func (s *Service) claim(tx *store.Tx, m *Message, to team.Recipient, list []Atta
 	}
 	for i, a := range list {
 		r, err := tx.Exec(`UPDATE attachments SET message=?, position=?, delivery=?, expires=0 WHERE id=? AND project=? AND message IS NULL AND expires>?`,
-			m.Number, i, delivery, a.ID, m.Project, time.Now().UnixMilli())
+			m.ID, i, delivery, a.ID, m.Project, time.Now().UnixMilli())
 		if err != nil {
 			return err
 		}
@@ -346,13 +346,13 @@ func attachments(tx *store.Tx, list []Message) error {
 	if len(list) == 0 {
 		return nil
 	}
-	at := map[int64]*Message{}
-	var numbers []int64
+	at := map[id.Message]*Message{}
+	var ids []id.Message
 	for i := range list {
-		at[list[i].Number] = &list[i]
-		numbers = append(numbers, list[i].Number)
+		at[list[i].ID] = &list[i]
+		ids = append(ids, list[i].ID)
 	}
-	wanted, err := json.Marshal(numbers)
+	wanted, err := json.Marshal(ids)
 	if err != nil {
 		return err
 	}
@@ -362,12 +362,12 @@ func attachments(tx *store.Tx, list []Message) error {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var number int64
+		var message id.Message
 		var a Attachment
-		if err := rows.Scan(&number, &a.ID, &a.Name, &a.Kind, &a.Size); err != nil {
+		if err := rows.Scan(&message, &a.ID, &a.Name, &a.Kind, &a.Size); err != nil {
 			return err
 		}
-		at[number].Attachments = append(at[number].Attachments, a)
+		at[message].Attachments = append(at[message].Attachments, a)
 	}
 	return rows.Err()
 }
