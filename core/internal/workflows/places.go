@@ -166,6 +166,9 @@ func (s Places) Remove(ctx context.Context, p id.Place) error {
 		if v.Machines != 0 || len(v.Projects) != 0 {
 			return problem.Conflict.Errorf("this place is still used by Machines or templates")
 		}
+		if err := s.Machines.DropTemplateRevisions(tx, p); err != nil {
+			return err
+		}
 		if err := s.Registry.Remove(tx, p); err != nil {
 			return err
 		}

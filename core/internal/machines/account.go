@@ -79,7 +79,7 @@ func (s *Service) Usage(tx *store.Tx, p id.Place) (int, []id.Project, error) {
 	if err := tx.QueryRow(`SELECT count(*) FROM machines WHERE place=?`, p).Scan(&count); err != nil {
 		return 0, nil, err
 	}
-	rows, err := tx.Query(`SELECT project FROM machines WHERE place=? AND project!='' UNION SELECT project FROM templates WHERE place=? ORDER BY project`, p, p)
+	rows, err := tx.Query(`SELECT project FROM machines WHERE place=? AND project!='' UNION SELECT project FROM templates WHERE place=? AND NOT (`+clearedTemplate+`) ORDER BY project`, p, p)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -93,4 +93,13 @@ func (s *Service) Usage(tx *store.Tx, p id.Place) (int, []id.Project, error) {
 		projects = append(projects, project)
 	}
 	return count, projects, rows.Err()
+}
+
+// A cleared template keeps its revision to fence stale edits. It is not a
+// draft or a live lease and can go when the place itself is removed.
+const clearedTemplate = `pending=0 AND body->>'state'='idle' AND body->>'script'='' AND body->>'active'=0`
+
+func (s *Service) DropTemplateRevisions(tx *store.Tx, p id.Place) error {
+	_, err := tx.Exec(`DELETE FROM templates WHERE place=? AND `+clearedTemplate, p)
+	return err
 }

@@ -108,6 +108,18 @@ func TestPlaceCredentials(t *testing.T) {
 	if list[0].State != "connected" {
 		t.Fatal("did not switch to the new credential")
 	}
+	// Even an idle draft is data; only an explicit clear releases it.
+	check(t, s.DB.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO templates(project,place,pending,body) VALUES('p',?,0,'{"state":"idle","script":"echo first","active":false}')`, a.ID)
+		return err
+	}))
+	if err := s.Remove(ctx, a.ID); !errors.Is(err, problem.Conflict) {
+		t.Fatal(err)
+	}
+	check(t, s.DB.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE templates SET body=json_set(body,'$.script','') WHERE place=?`, a.ID)
+		return err
+	}))
 	check(t, s.Remove(ctx, a.ID))
 }
 
