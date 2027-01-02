@@ -103,13 +103,20 @@ func testProvisioning(t *testing.T, creator team.Role) {
 			return p.Finished(tx, member.Machine)
 		}))
 	}
-	// None about its own Machine, and none while it is stopped itself.
+	// None about its own Machine. While it is stopped itself, the notice waits.
 	must(db.Write(ctx, func(tx *store.Tx) error {
-		err := errors.Join(p.Failed(tx, manager.Machine, "setup"), engine.Pause(tx, manager.Agent), p.Failed(tx, member.Machine, "setup"))
-		if in, e := engine.Inputs(tx, manager.Agent, 0, 10); e != nil || len(in) != 2 {
-			return errors.New("the Manager heard of its own Machine, or while it was paused")
+		for _, step := range []struct {
+			failed id.Machine
+			want   int
+		}{{manager.Machine, 2}, {member.Machine, 3}} {
+			if err := errors.Join(engine.Pause(tx, manager.Agent), p.Failed(tx, step.failed, "setup")); err != nil {
+				return err
+			}
+			if in, err := engine.Inputs(tx, manager.Agent, 0, 10); err != nil || len(in) != step.want {
+				return errors.Join(err, errors.New("wrong notices about its own Machine, or while it is paused"))
+			}
 		}
-		return err
+		return nil
 	}))
 	must(db.Read(ctx, func(tx *store.Tx) error {
 		all, err := log.Journal(tx, manager.Project, 0, 10)

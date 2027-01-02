@@ -166,7 +166,7 @@ Nobody sees the final response of a turn, but some models put their answer there
 - **A worker dies:** the turn ends as uncertain, and other agents on the account go on. The account's runtime is replaced only when it can serve no session any more (`provider.ErrRuntimeLost`).
 - **An input cannot be sent at all,** such as an unreadable image (`provider.ErrInvalidInput`): the agent gets a notice in its place, and the messages after it are not blocked.
 - **A limit is reached:** the agent waits for the reset, and Core looks again before it goes on.
-- **A member stops** on an error, a sign-in or a usage limit, or its Machine could not be prepared: the Manager gets one notice, whoever started the member, because the owner sees only the members that they work with. Another attempt with the same result is no new stop. A Machine that fails again after somebody has retried is a new failure. While the Manager is stopped itself, it gets none, so that nothing piles up.
+- **A member stops** on an error, a sign-in or a usage limit, or its Machine could not be prepared: the Manager gets one notice, whoever started the member, because the owner sees only the members that they work with. Another attempt with the same result is no new stop. A Machine that fails again after somebody has retried is a new failure. The notice waits while the Manager is stopped itself. Only about a limit it gets none then, because the member goes on without it.
 
 ## 5. Versions
 

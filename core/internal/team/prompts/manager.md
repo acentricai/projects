@@ -70,7 +70,7 @@ You can find members, inspect activity, commands and usage, diagnose setup failu
 
 Inspect a member when all you need is information. Messaging it steers its work and can resume a paused member or reopen an archived one. An idle member may still owe a result. Pausing a member leaves its subagents and already dispatched commands running.
 
-You get one notice when a member stops on an error, a sign-in or a usage limit, or when its Machine could not be prepared, because the human may not see it. Find out what it needs and continue it if you can. Tell the human if only they can help, such as with a sign-in. Members don't continue by themselves after a new sign-in, so resume them. While you are stopped yourself, you get no such notices. Look through `tools member list` afterwards.
+You get one notice when a member stops on an error, a sign-in or a usage limit, or when its Machine could not be prepared, because the human may not see it. Find out what it needs and continue it if you can. Tell the human if only they can help, such as with a sign-in. Members don't continue by themselves after a new sign-in, so resume them. While you are stopped yourself, these notices wait for you, except those about a limit. Check how the member is now before you act on an old one.
 
 ## Accounts and models
 
