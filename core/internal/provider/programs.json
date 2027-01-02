@@ -1,0 +1,154 @@
+{
+  "darwin/amd64": {
+    "node": {
+      "entry": "bin/node",
+      "archives": [
+        {
+          "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1-darwin-x64.tar.gz",
+          "size": 54382566,
+          "checksum": "d132557e7ee2b85af08b0c8c34338e65c6430f2238d01f727728ef42dc83b035",
+          "source": "node-v24.22.1-darwin-x64/bin/node",
+          "target": "bin/node"
+        }
+      ]
+    },
+    "codex": {
+      "entry": "bin/codex",
+      "archives": [
+        {
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-x64.tgz",
+          "size": 159255419,
+          "checksum": "01cb5ac96899d6c395402664644305cd1079784622f016a27ac6aff902d94a4c231fc6533cc45554cffd991907457bf42d876c8d8ac4afca242923cd8aa98708",
+          "source": "package/vendor/x86_64-apple-darwin/",
+          "target": "."
+        }
+      ]
+    },
+    "antigravity": {
+      "entry": "agy",
+      "archives": [
+        {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/darwin-x64/cli_mac_x64.tar.gz",
+          "size": 122829226,
+          "checksum": "88f5fd32f372ec3e2dff68422e1348b72e645546c633e53828d42b2741ebdd8e6d4d16bd8e2907909337c3f6345aa9b96dadc840b4796867f7d5f292e9e651ea",
+          "source": "antigravity",
+          "target": "agy"
+        }
+      ]
+    }
+  },
+  "darwin/arm64": {
+    "node": {
+      "entry": "bin/node",
+      "archives": [
+        {
+          "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1-darwin-arm64.tar.gz",
+          "size": 53062778,
+          "checksum": "89c682593d76cd44233fa53b1563264e7de9cbb189cad169135c5b4fadfbc0a7",
+          "source": "node-v24.22.1-darwin-arm64/bin/node",
+          "target": "bin/node"
+        }
+      ]
+    },
+    "codex": {
+      "entry": "bin/codex",
+      "archives": [
+        {
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-darwin-arm64.tgz",
+          "size": 147801584,
+          "checksum": "d7d206f1f3469b034fa9d90ff44bac7c324a08fd627b1afe5aaa6050c4810f97d2b2d2b6e69e06fa0e30e371b5325bb6f3a3c8fa71440d6c80d5b8d5493c4024",
+          "source": "package/vendor/aarch64-apple-darwin/",
+          "target": "."
+        }
+      ]
+    },
+    "antigravity": {
+      "entry": "agy",
+      "archives": [
+        {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/darwin-arm/cli_mac_arm64.tar.gz",
+          "size": 114308573,
+          "checksum": "664171a394974cad3fe068cc7bb3b3885afe2e4faf3bb65f1f3c296b9d2d764a984d763c5d7920ad107ebd30a49f9fe58761222b8d0d5bc9c38315f2eb69af4c",
+          "source": "antigravity",
+          "target": "agy"
+        }
+      ]
+    }
+  },
+  "linux/amd64": {
+    "node": {
+      "entry": "bin/node",
+      "archives": [
+        {
+          "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-x64.tar.gz",
+          "size": 58290700,
+          "checksum": "eb6728e77c576a35162c122c45ccadf224d89ff00abc8dae46cc2897c6002d7c",
+          "source": "node-v24.22.1-linux-x64/bin/node",
+          "target": "bin/node"
+        }
+      ]
+    },
+    "codex": {
+      "entry": "bin/codex",
+      "archives": [
+        {
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+          "size": 163489578,
+          "checksum": "27834356eb39a264c22bea2737e6bc28551c5e63f675d737141fc53e292b1907c8539789c8c67fe60bb96efa78f7ef696dbbf1d98c0ee950ccaa64fe6ab73242",
+          "source": "package/vendor/x86_64-unknown-linux-musl/",
+          "target": "."
+        }
+      ]
+    },
+    "antigravity": {
+      "entry": "agy",
+      "archives": [
+        {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-x64/cli_linux_x64.tar.gz",
+          "size": 134035597,
+          "checksum": "c094bc26f28e5fe1808ad9dc68362cb1e3d3baa02ddbc7431da85aee76a240887556cb34f412810cc953851b32e5cb9667013795d574b1bcfbb637c89f49c96a",
+          "source": "antigravity",
+          "target": "agy"
+        }
+      ]
+    }
+  },
+  "linux/arm64": {
+    "node": {
+      "entry": "bin/node",
+      "archives": [
+        {
+          "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1-linux-arm64.tar.gz",
+          "size": 58021129,
+          "checksum": "33c37be234ba8bee041961047b19160f4d7d0f164e8e246f78bdd10feff148b3",
+          "source": "node-v24.22.1-linux-arm64/bin/node",
+          "target": "bin/node"
+        }
+      ]
+    },
+    "codex": {
+      "entry": "bin/codex",
+      "archives": [
+        {
+          "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-arm64.tgz",
+          "size": 165824016,
+          "checksum": "f1b881aa3e572eb8df0753ca079fd69598ca506850f24a110558b908847083ded95e571dd37f6f8b327780e7ebff7cffd2c51a23ef51c7c19512d4be7ec439b0",
+          "source": "package/vendor/aarch64-unknown-linux-musl/",
+          "target": "."
+        }
+      ]
+    },
+    "antigravity": {
+      "entry": "agy",
+      "archives": [
+        {
+          "url": "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.6-5246849309868032/linux-arm/cli_linux_arm64.tar.gz",
+          "size": 122913570,
+          "checksum": "cadbc20a94043e7fd7d0c5441bdb98f8545171e8f9aa4f6cd68656278e12d6a9b1853928e26e334133bd6f0ecf25aaa74622f2f76960ee92f308c342e648e900",
+          "source": "antigravity",
+          "target": "agy"
+        }
+      ]
+    }
+  }
+}

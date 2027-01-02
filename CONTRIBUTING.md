@@ -29,7 +29,7 @@ Read [the architecture](docs/architecture.md) first. If something does not fit i
 
 ## Raising the version of a provider program
 
-1. Change it in `core/internal/provider/versions.go`. For Claude, first move `package.json` and its lock file to `claude/testdata/previous`, then update both beside the adapter. For Codex, put the old version into `codex/testdata/previous`. For Codex and Antigravity, change the checksum in `deploy/providers.sh`.
+1. Change it in `core/internal/provider/versions.go`. For Claude, first move `package.json` and its lock file to `claude/testdata/previous`, then update both beside the adapter and run `node dev/sdk-sizes.mjs`. For Codex, put the old version into `codex/testdata/previous`. For Codex, Antigravity or Node, update the URL, size in bytes and checksum for all four targets in `core/internal/provider/programs.json`. Use the npm registry integrity (SHA-512 in hex), Antigravity release manifests (SHA-512) or Node SHASUMS256. Keep `deploy/providers.sh` in sync for the Linux installer.
 2. Read the release notes for changes in sessions, steering, compaction, sign-in and limits. Our adapters depend on details there.
 3. `make contract` runs the adapters against the real programs with a scripted model, and opens sessions of the previous version with the new one. **A new version must never lock out existing profiles or sessions.** So don't store, compare or hash the version for them.
 4. Test with a real account by hand, in a signed-in profile that no Core uses. This uses its allowance: `CLAUDE_LIVE_HOME=… go test -tags live ./core/internal/provider/claude`, and the same with `CODEX_LIVE_HOME` and `AGY_LIVE_HOME`.

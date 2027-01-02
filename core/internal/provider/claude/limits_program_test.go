@@ -128,7 +128,7 @@ func madeUp(t *testing.T, env []string) *Provider {
 			t.Fatal(err)
 		}
 	}
-	p, err := open(t.Context(), Options{Profile: provider.Profile{AccountID: "a", Home: home}}, "")
+	p, err := open(t.Context(), Options{SDKDir: os.Getenv("TEST_CLAUDE_SDK"), Profile: provider.Profile{AccountID: "a", Home: home}}, "")
 	if err != nil {
 		t.Fatal(err)
 	}

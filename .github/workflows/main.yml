@@ -70,9 +70,4 @@ jobs:
         with: { go-version-file: go.mod }
       - uses: actions/setup-node@v7
         with: { node-version-file: .node-version }
-      - name: Install pinned Codex and Antigravity
-        run: |
-          bash deploy/providers.sh "$RUNNER_TEMP/runtimes" --cli-only
-          echo "$RUNNER_TEMP/runtimes/cli/codex" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/runtimes/cli/agy" >> "$GITHUB_PATH"
       - run: make contract

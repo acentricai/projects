@@ -135,6 +135,9 @@ func streamEndpoint(t *testing.T, answer func(int, wire, http.ResponseWriter, *h
 
 func openFixture(t *testing.T, opts Options, url string) *testProvider {
 	t.Helper()
+	if opts.SDKDir == "" {
+		opts.SDKDir = os.Getenv("TEST_CLAUDE_SDK")
+	}
 	p, err := open(t.Context(), opts, url)
 	if err != nil {
 		t.Fatal(err)
@@ -562,7 +565,7 @@ func TestPrivateHomeDoesNotInheritLogin(t *testing.T) {
 	needSDK(t)
 	t.Setenv("ANTHROPIC_API_KEY", "fixture")
 	t.Setenv("CLAUDE_CODE_OAUTH_TOKEN", "fixture")
-	p, err := New(t.Context(), Options{Profile: provider.Profile{Home: t.TempDir(), AccountID: "test"}})
+	p, err := New(t.Context(), Options{SDKDir: os.Getenv("TEST_CLAUDE_SDK"), Profile: provider.Profile{Home: t.TempDir(), AccountID: "test"}})
 	if p != nil {
 		p.Close()
 	}
@@ -740,6 +743,6 @@ func LoopFixture(t *testing.T, two, steer bool) func(context.Context, provider.P
 		return "answer"
 	})
 	return func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
-		return open(ctx, Options{Profile: p}, url)
+		return open(ctx, Options{SDKDir: os.Getenv("TEST_CLAUDE_SDK"), Profile: p}, url)
 	}
 }
