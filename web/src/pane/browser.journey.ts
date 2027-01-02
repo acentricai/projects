@@ -2,11 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Page } from "playwright-core";
 import { button, desktop, intercept, journeys, phone, shot } from "../../journeys/browser.ts";
-import { fakeProject } from "../../journeys/fake.ts";
+import { Failure, fakeProject } from "../../journeys/fake.ts";
 import { fakeChat } from "../../journeys/chat.ts";
 
 const { fake: start, paired } = journeys();
-const manager = "/v1/projects/pr-one/manager";
+const manager = "/v1/projects/pr-one/members/mb-managerone";
 const origin = "https://p-demo.preview.example.test";
 const exchange = origin + "/.well-known/projects-preview";
 const external = "https://docs.example.test";
@@ -162,6 +162,34 @@ test("phone: refuses unsafe input and loads the requested path only after a succ
   assert.deepEqual(tickets, ["ticket-1", "ticket-2", "ticket-3", "ticket-4"]);
   assert.deepEqual(ports, Array(6).fill({ port: 8080 }));
   await shot(page, "pane-preview-phone");
+});
+
+test("reads the ports only when somebody asks, so that the Machine can fall asleep", async () => {
+  const fake = await start();
+  fake.projects = [fakeProject("pr-one", "Design")];
+  fakeChat(fake);
+  let reads = 0;
+  fake.routes.set(`GET ${manager}/ports`, () => {
+    if (++reads === 1) throw new Failure("busy"); // Being set up. This is worth another try.
+    return [{ port: 5173, process: "vite" }];
+  });
+  const page = await paired(fake, { viewport: desktop });
+  await page.clock.install();
+  await button(page, "Open right pane").click();
+  assert.equal(reads, 0);
+  await button(page, "Browser").click();
+  await page.locator(".pane-hint").filter({ hasText: /\S/ }).waitFor();
+  while (reads < 2) await page.clock.runFor(1000);
+  await button(page, "localhost:5173 vite").waitFor();
+  await page.getByText(/^Checked at \d/).waitFor();
+  for (let i = 0; i < 20; i++) {
+    fake.changed("project", "pr-one");
+    await page.clock.runFor(60_000);
+  }
+  assert.equal(reads, 2);
+  await button(page, "Reload").click();
+  while (reads < 3) await page.clock.runFor(100);
+  assert.equal(reads, 3);
 });
 
 test("waits on the main origin for a first certificate, then opens the preview once", async () => {

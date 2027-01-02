@@ -25,6 +25,7 @@ import (
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
@@ -153,7 +154,7 @@ type deskHosts map[id.Host]link.Machine
 func (h deskHosts) Machine(host id.Host) (link.Machine, error) { return h[host], nil }
 func (h deskHosts) Ready(host id.Host) (int64, bool)           { return 1, h[host].Info().Online }
 
-// desk is Core with two Machines, of which the first belongs to the Manager.
+// desk is Core with two Machines, of which the first belongs to the member.
 type desk struct {
 	t        *testing.T
 	db       *store.DB
@@ -162,6 +163,7 @@ type desk struct {
 	machine  [2]*deskMachine
 	id       [2]id.Machine
 	project  id.Project
+	member   id.Member
 	client   *http.Client // On client.sock.
 	operator *http.Client
 
@@ -172,7 +174,7 @@ type desk struct {
 
 func newDesk(t *testing.T) *desk {
 	t.Helper()
-	d := &desk{t: t, log: events.New(), project: id.New[id.Project](), machine: [2]*deskMachine{new(deskMachine), new(deskMachine)}}
+	d := &desk{t: t, log: events.New(), project: id.New[id.Project](), member: id.New[id.Member](), machine: [2]*deskMachine{new(deskMachine), new(deskMachine)}}
 	d.db = storetest.Open(t, events.Schema, machines.Schema)
 	h := deskHosts{"h-0": d.machine[0], "h-1": d.machine[1]}
 	d.service = machines.New(d.db, d.log, h)
@@ -185,13 +187,13 @@ func newDesk(t *testing.T) *desk {
 		return nil
 	}))
 	d.assigned = d.id[0]
-	handlers := Workspace(d.db, d.log, d.service, func(_ *store.Tx, p id.Project) (id.Machine, string, error) {
+	handlers := Workspace(d.db, d.log, d.service, func(_ *store.Tx, p id.Project, m id.Member) (team.Subject, error) {
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if p != d.project {
-			return "", "", problem.NotFound.Errorf("no such project")
+		if p != d.project || m != d.member {
+			return team.Subject{}, problem.NotFound.Errorf("no such member")
 		}
-		return d.assigned, "/work", d.problem
+		return team.Subject{Machine: d.assigned, Cwd: "/work"}, d.problem
 	})
 	var routes []api.Route
 	for _, r := range api.Routes {
@@ -205,7 +207,7 @@ func newDesk(t *testing.T) *desk {
 	return d
 }
 
-// assign changes the answer about the Manager, as a transaction of team would.
+// assign changes the answer about the member, as a transaction of team would.
 func (d *desk) assign(m id.Machine, err error) {
 	d.t.Helper()
 	d.mu.Lock()
@@ -220,7 +222,7 @@ func (d *desk) touch() {
 }
 
 func (d *desk) path(rest string) string {
-	return "/v1/projects/" + string(d.project) + "/manager/" + rest
+	return "/v1/projects/" + string(d.project) + "/members/" + string(d.member) + "/" + rest
 }
 
 // removable waits until nothing holds the Machine any more, and removes it.
@@ -371,7 +373,9 @@ func TestPortsAndErrors(t *testing.T) {
 		t.Fatal(got)
 	}
 	d.call("GET", strings.Replace(d.path("ports"), string(d.project), string(id.New[id.Project]()), 1), "", "not_found")
-	d.call("GET", "/v1/projects/x/manager/ports", "", "invalid")
+	d.call("GET", strings.Replace(d.path("ports"), string(d.member), string(id.New[id.Member]()), 1), "", "not_found")
+	d.call("GET", "/v1/projects/x/members/"+string(d.member)+"/ports", "", "invalid")
+	d.call("GET", "/v1/projects/"+string(d.project)+"/members/manager/ports", "", "invalid")
 	d.assign("", problem.Busy.Errorf("starting"))
 	for _, path := range []string{"ports", "terminals"} {
 		d.call("GET", d.path(path), "", "busy")
@@ -407,7 +411,7 @@ func TestTerminalOpenLimit(t *testing.T) {
 			return near, nil
 		}}}
 		dial := func() *shell {
-			conn, _, err := websocket.Dial(t.Context(), "ws://core/v1/projects/x/manager/terminal", &websocket.DialOptions{HTTPClient: client})
+			conn, _, err := websocket.Dial(t.Context(), "ws://core/v1/projects/x/members/x/terminal", &websocket.DialOptions{HTTPClient: client})
 			check(t, err)
 			return &shell{t, conn}
 		}
@@ -536,10 +540,13 @@ func TestPreviewTime(t *testing.T) {
 			service := machines.New(db, log, hosts)
 			var machine id.Machine
 			check(t, db.Write(t.Context(), func(tx *store.Tx) (err error) { machine, err = service.Attach(tx, "h-0"); return err }))
-			ws := &workspace{db, log, service, func(*store.Tx, id.Project) (id.Machine, string, error) { return machine, "/work", nil }}
+			ws := &workspace{db, log, service, func(*store.Tx, id.Project, id.Member) (team.Subject, error) {
+				return team.Subject{Machine: machine, Cwd: "/work"}, nil
+			}}
 			r := httptest.NewRequest("POST", "/", strings.NewReader(`{"port":3000}`))
 			r.Header.Set("Content-Type", "application/json")
 			r.SetPathValue("project", string(id.New[id.Project]()))
+			r.SetPathValue("member", string(id.New[id.Member]()))
 			w, begin := httptest.NewRecorder(), time.Now()
 			ws.checkPreview(w, r)
 			if took := time.Since(begin); took != c.took || !strings.Contains(w.Body.String(), c.want) {
@@ -589,7 +596,7 @@ func TestMachineNotReady(t *testing.T) {
 	}
 }
 
-// When the Manager gets another Machine, everything that is open on the old one
+// When the member gets another Machine, everything that is open on the old one
 // ends, access to it is refused, and nothing holds it any more. Other changes do
 // not matter.
 func TestReassignment(t *testing.T) {
@@ -630,8 +637,8 @@ func TestReassignment(t *testing.T) {
 	if len(d.machine[1].opened) != 1 {
 		t.Fatal("not on the new Machine")
 	}
-	// The project is removed.
-	d.assign("", problem.NotFound.Errorf("no such project"))
+	// The member is deleted.
+	d.assign("", problem.NotFound.Errorf("no such member"))
 	s.ends(api.TerminalReassigned)
 	d.removable(d.id[1])
 }

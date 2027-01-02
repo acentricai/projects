@@ -11,7 +11,6 @@ import * as Tabs from "@radix-ui/react-tabs";
 import { Globe, PanelRight, Plus, SquareTerminal, X } from "lucide-react";
 import { Button, ChunkBoundary, ScrollFade } from "../ui/index.ts";
 import { BrowserView } from "./BrowserView.tsx";
-import type { Project } from "../data/projects.ts";
 import "./pane.css";
 
 const TerminalView = lazy(() => import("./TerminalView.tsx"));
@@ -45,9 +44,9 @@ function savedWidth() {
   return null;
 }
 
-/** Mounted only on the Manager screen. A blocking dialog hides the panel
+/** For the Machine of one member. Mounted only on the Manager screen for now. A blocking dialog hides the panel
  * without closing it: keep existing terminal sessions attached. */
-export function Pane({ project, blocked }: { project: Project; blocked: boolean }) {
+export function Pane({ project, member, blocked }: { project: string; member: string; blocked: boolean }) {
   const [visible, show] = useState(false);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const [active, select] = useState("");
@@ -323,7 +322,8 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
                   >
                     {t.view === "Browser" ? (
                       <BrowserView
-                        project={project.id}
+                        project={project}
+                        member={member}
                         initial={t.url}
                         visible={open && active === t.id}
                         onTitle={(name) =>
@@ -340,7 +340,8 @@ export function Pane({ project, blocked }: { project: Project; blocked: boolean 
                           fallback={<div className="pane-hint">Connecting…</div>}
                         >
                           <TerminalView
-                            project={project.id}
+                            project={project}
+                            member={member}
                             open={visible}
                             active={open && active === t.id}
                             onLink={(url) => add("Browser", url)}

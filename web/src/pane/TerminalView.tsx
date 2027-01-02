@@ -3,42 +3,21 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { Plus, SquareTerminal } from "lucide-react";
-import { call, CallError, explain } from "../api/client.ts";
+import { call, explain } from "../api/client.ts";
 import type { Terminal as ShellInfo, TerminalMessage, TerminalOpen, TerminalResize } from "../api/generated.ts";
 import { Button, useToast } from "../ui/index.ts";
 import { address } from "./address.ts";
+import { readMachine, retryDelay, timeout } from "./machine.ts";
 import { PaneBar, BarTab } from "./PaneBar.tsx";
 import "@xterm/xterm/css/xterm.css";
 import "./terminal.css";
 
-const timeout = 90_000; // The Machine may need to wake up.
-const retryDelay = 3000;
-
-// Read once, retrying transient failures while this pane needs the result.
 // A background refresh of a healthy shell must never start or take over a PTY.
-function listShells(project: string, loaded: (items: ShellInfo[]) => void, delay = 0, failed?: (error: string) => void) {
-  const controller = new AbortController();
-  const { signal } = controller;
-  let timer: number;
-  async function read() {
-    let items: ShellInfo[];
-    try {
-      items = await call("GET /v1/projects/{project}/manager/terminals", { params: { project }, timeout, signal });
-    } catch (err) {
-      if (signal.aborted) return;
-      failed?.(explain(err));
-      if (err instanceof CallError && ["busy", "offline", "timeout", "unreachable", "unavailable"].includes(err.code))
-        timer = window.setTimeout(read, retryDelay);
-      return;
-    }
-    if (!signal.aborted) loaded(items);
-  }
-  if (delay) timer = window.setTimeout(read, delay);
-  else void read();
-  return () => {
-    controller.abort();
-    clearTimeout(timer);
-  };
+function listShells(project: string, member: string, loaded: (items: ShellInfo[]) => void, delay = 0, failed?: (error: string) => void) {
+  return readMachine(
+    (signal) => call("GET /v1/projects/{project}/members/{member}/terminals", { params: { project, member }, timeout, signal }),
+    loaded, delay, failed,
+  );
 }
 
 type Shell = {
@@ -71,6 +50,7 @@ const hints = {
 
 function Session({
   project,
+  member,
   shell,
   onReady,
   onExit,
@@ -78,6 +58,7 @@ function Session({
   active,
 }: {
   project: string;
+  member: string;
   shell: Shell;
   onReady: (id: string) => void;
   onExit: () => void;
@@ -97,13 +78,13 @@ function Session({
     if (!active || (status !== "disconnected" && status !== "busy")) return;
     // The shell could now belong to another window. Check before reattaching:
     // opening the socket directly would silently displace that window.
-    return listShells(project, (items) => {
+    return listShells(project, member, (items) => {
       const item = items.find((s) => s.id === shell.id);
       if (item?.attached) setStatus("detached");
       else if (shell.id && !item) exited();
       else reconnect((n) => n + 1);
     }, retryDelay);
-  }, [active, project, shell.id, status, retry]);
+  }, [active, project, member, shell.id, status, retry]);
   // The ready message fills in a new shell’s id. Only use it on the next connection.
   useEffect(() => {
     if (shell.attached && !retry) return;
@@ -166,7 +147,7 @@ function Session({
       if (closed || !container.clientWidth || !container.clientHeight) return;
       fit.fit();
       if (socket) return;
-      const ws = new WebSocket(`/v1/projects/${encodeURIComponent(project)}/manager/terminal`);
+      const ws = new WebSocket(`/v1/projects/${encodeURIComponent(project)}/members/${encodeURIComponent(member)}/terminal`);
       socket = ws;
       timer = window.setTimeout(() => {
         end("");
@@ -207,7 +188,7 @@ function Session({
       socket?.close();
       term.dispose();
     };
-  }, [project, shell.key, shell.attached, retry]);
+  }, [project, member, shell.key, shell.attached, retry]);
   return (
     <div className="term-body">
       <div className="term-host" ref={host} aria-label="Shell" role="group" />
@@ -236,12 +217,14 @@ function pick(list: Shell[], shell?: Shell) {
 
 export default function TerminalView({
   project,
+  member,
   open,
   active,
   onLink,
   onEmpty,
 }: {
   project: string;
+  member: string;
   open: boolean;
   active: boolean;
   onLink: (url: string) => void;
@@ -259,7 +242,7 @@ export default function TerminalView({
   useEffect(() => {
     if (!attach) return;
     failure("");
-    const stop = listShells(project, (items) => {
+    const stop = listShells(project, member, (items) => {
       const list: Shell[] = items.map((item) => ({ ...item, key: item.id }));
       if (!list.length) list.push(blank());
       set(pick(list, list.find((s) => s.id === preferred.current) ?? list.find((s) => !s.attached) ?? list[0]));
@@ -268,7 +251,7 @@ export default function TerminalView({
       stop();
       set(undefined);
     };
-  }, [project, attach, attempt]);
+  }, [project, member, attach, attempt]);
   useEffect(() => {
     if (tabs && !tabs.list.length) onEmpty();
   }, [tabs, onEmpty]);
@@ -285,8 +268,8 @@ export default function TerminalView({
   async function close(shell: Shell) {
     try {
       if (shell.id)
-        await call("DELETE /v1/projects/{project}/manager/terminals/{terminal}", {
-          params: { project, terminal: shell.id },
+        await call("DELETE /v1/projects/{project}/members/{member}/terminals/{terminal}", {
+          params: { project, member, terminal: shell.id },
           timeout,
         });
       remove(shell.key);
@@ -332,6 +315,7 @@ export default function TerminalView({
           {shell.mounted && (
             <Session
               project={project}
+              member={member}
               active={active && selected === shell.key}
               shell={shell}
               onLink={onLink}

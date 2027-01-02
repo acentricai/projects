@@ -420,9 +420,9 @@ func TestPreviewRoutes(t *testing.T) {
 			return
 		}
 		switch r.Method + " " + r.URL.String() {
-		case "POST /v1/projects/pr-1/manager/previews":
+		case "POST /v1/projects/pr-1/members/mb-1/previews":
 			fmt.Fprint(w, `{"machine":"`+machine+`","left_ms":5000}`)
-		case "GET /v1/projects/pr-1/manager/previews/3000?machine=" + machine:
+		case "GET /v1/projects/pr-1/members/mb-1/previews/3000?machine=" + machine:
 			conn, rw, err := http.NewResponseController(w).Hijack()
 			if err != nil {
 				return
@@ -439,13 +439,13 @@ func TestPreviewRoutes(t *testing.T) {
 	})
 	d, cookie := pairBrowser(t, s)
 	device.Store(d.ID)
-	const path = "/v1/projects/pr-1/manager/previews"
+	const path = "/v1/projects/pr-1/members/mb-1/previews"
 	call(t, s, nil, "POST", path, `{"port":3000}`, "401 signed_out")
 	for _, body := range []string{``, `{}`, `{"port":0}`, `{"port":65536}`, `{"port":80,"machine":"anything"}`} {
 		call(t, s, cookie, "POST", path, body, "400 invalid")
 	}
-	call(t, s, cookie, "POST", "/v1/projects/pr-2/manager/previews", `{"port":3000}`, "503 offline")
-	call(t, s, cookie, "POST", "/v1/projects/..%2f..%2foperator/manager/previews", `{"port":3000}`, "503 offline")
+	call(t, s, cookie, "POST", "/v1/projects/pr-1/members/mb-2/previews", `{"port":3000}`, "503 offline")
+	call(t, s, cookie, "POST", "/v1/projects/..%2f..%2foperator/members/mb-1/previews", `{"port":3000}`, "503 offline")
 	ticket := decode[previews.Ticket](t, call(t, s, cookie, "POST", path, `{"port":3000}`, "200"))
 
 	ask := func(host, query string, want int) {

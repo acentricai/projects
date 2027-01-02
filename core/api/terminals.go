@@ -1,10 +1,11 @@
 package api
 
-// The terminals of the Manager's Machine. "busy" means that the project is still
-// being set up or that the Machine restarts, and "offline" that it cannot be used.
-// Allow 90 seconds, because the Machine may have to wake up.
+// The terminals of a member's Machine, also of the Manager's. An archived member still
+// has its Machine, and using it does not reopen the member. "busy" means that the
+// Machine is still being set up or restarts, and "offline" that it cannot be used.
+// Every request here wakes the Machine, so allow 90 seconds.
 //
-// GET …/manager/terminal is a WebSocket. The client first sends a TerminalOpen as
+// GET …/terminal is a WebSocket. The client first sends a TerminalOpen as
 // text. The first answer is a TerminalMessage "ready". From then on, binary
 // messages are what the terminal reads and writes. The client sends a
 // TerminalResize as text when its size changes. At the end the reason of the close
@@ -12,9 +13,9 @@ package api
 //
 // Closing the WebSocket leaves the shell running. DELETE ends it.
 var terminalRoutes = []Route{
-	{Method: "GET", Path: "/v1/projects/{project}/manager/terminals", For: Browser, Response: []Terminal{}},
-	{Method: "DELETE", Path: "/v1/projects/{project}/manager/terminals/{terminal}", For: Browser},
-	{Method: "GET", Path: "/v1/projects/{project}/manager/terminal", For: Browser},
+	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/terminals", For: Browser, Response: []Terminal{}},
+	{Method: "DELETE", Path: "/v1/projects/{project}/members/{member}/terminals/{terminal}", For: Browser},
+	{Method: "GET", Path: "/v1/projects/{project}/members/{member}/terminal", For: Browser},
 }
 
 type Terminal struct {
@@ -55,9 +56,9 @@ const (
 	TerminalExited       TerminalEnd = "exited"       // After the message "exit".
 	TerminalGone         TerminalEnd = "gone"         // There is no such terminal any more.
 	TerminalDetached     TerminalEnd = "detached"     // Someone else took it over, or the client read too slowly.
-	TerminalReassigned   TerminalEnd = "reassigned"   // The Manager has another Machine now.
+	TerminalReassigned   TerminalEnd = "reassigned"   // The member has another Machine now, or is deleted.
 	TerminalDisconnected TerminalEnd = "disconnected" // The connection to the Machine was lost.
-	TerminalBusy         TerminalEnd = "busy"         // The project is being set up, or its Machine restarts. Try again shortly.
+	TerminalBusy         TerminalEnd = "busy"         // The Machine is being set up or restarts. Try again shortly.
 	TerminalUnavailable  TerminalEnd = "unavailable"  // It could not be opened, for example because the Machine is offline.
 	TerminalInvalid      TerminalEnd = "invalid"      // The client sent something else than described.
 )

@@ -26,7 +26,7 @@ func TestSharedTurnInstructions(t *testing.T) {
 					t.Errorf("wrong scope for %s", section)
 				}
 			}
-			if strings.Contains(prompt, "{{") || strings.Contains(prompt, "Machine's terminal") != (who.Role == Manager) {
+			if strings.Contains(prompt, "{{") || strings.Contains(prompt, "such as `localhost:3000`") != (who.Role != Subagent) {
 				t.Error("unresolved placeholder or wrong terminal scope")
 			}
 			wants := []string{"nonempty final response", "one to four words", "never sent to anyone automatically", "Don't poll", "wake you automatically", "send_message", "tools --help", "tools use", "private project network"}
@@ -37,7 +37,7 @@ func TestSharedTurnInstructions(t *testing.T) {
 			case Manager:
 				wants = append(wants, "Delegate execution", "Prefer an existing member", "Project memory", "on disk", "tools project template", "temporary GitHub access", "independent work")
 			case Member:
-				wants = append(wants, "Acknowledge a longer task immediately", "human has final authority", "normally ask it first", "omit routine progress updates", "Delegate only when explicitly asked", "tools help subagent", "Manager's Machine, not yours")
+				wants = append(wants, "Acknowledge a longer task immediately", "human has final authority", "normally ask it first", "omit routine progress updates", "Delegate only when explicitly asked", "tools help subagent", "through the Manager")
 			case Subagent:
 				wants = append(wants, "You are a subagent", "send your parent the outcome or blocker", "Your parent is your only recipient", "tools transcript")
 			}

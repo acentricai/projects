@@ -1,9 +1,9 @@
-// Package previews shows web servers on a Manager's Machine to paired browsers.
+// Package previews shows web servers on the members' Machines to paired browsers.
 //
 // Does: gives every project, Machine and port a hostname of its own, lets a browser
 // in with a ticket and then a cookie, and passes its requests to the port.
 // Owns: the table previews.
-// Not here: who is paired (devices), and which Machine a Manager has. Core checks
+// Not here: who is paired (devices), and which Machine a member has. Core checks
 // that for every connection.
 //
 // What a preview shows is not trusted. It may be anything that runs on a Machine. It
@@ -12,11 +12,13 @@
 // One limit is accepted. A page that knows the hostname of another open preview can
 // load it in a frame or a window. It cannot read the answer, but the program there
 // gets this GET with the browser's access. For Gateway it looks just like the frame
-// of the web client. Hostnames are no secret, because certificates are public.
+// of the web client. Hostnames are no secret, because certificates are public. A page
+// can also set a cookie for all previews, as for any site with subdomains, and the
+// programs there receive it. They must not trust a cookie only because it is there.
 //
 // A browser opens one in three steps:
 //
-//  1. POST /v1/projects/{project}/manager/previews with {"port": 3000}. Gateway answers
+//  1. POST /v1/projects/{project}/members/{member}/previews with {"port": 3000}. Gateway answers
 //     it itself, with {"origin": "https://p-….preview.HOST", "ticket": "…"}.
 //     While waiting for a certificate, it answers 202 {"preparing":"…"} instead.
 //     Repeat step 1 with that field alongside port. Only 200 gives an origin.
