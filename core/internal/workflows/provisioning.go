@@ -2,7 +2,6 @@ package workflows
 
 import (
 	"errors"
-	"fmt"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
@@ -26,7 +25,7 @@ func (s Provisioning) Finished(tx *store.Tx, m id.Machine) error {
 	return s.changed(tx, m, "")
 }
 
-// Failed commits the outage and the creator's notice with the failed attempt.
+// Failed commits the outage and the notice to the Manager with the failed attempt.
 // The owner sees the reason on the Machine, not in the agent's conversation.
 func (s Provisioning) Failed(tx *store.Tx, m id.Machine, reason string) error {
 	return s.changed(tx, m, reason)
@@ -46,19 +45,8 @@ func (s Provisioning) changed(tx *store.Tx, m id.Machine, reason string) error {
 	if err := s.Log.SetOutage(tx, who.Project, who.Member, reason); err != nil || reason == "" {
 		return err
 	}
-	if by, err := team.Creator(tx, who.Member); err != nil || by != team.Manager {
-		return err
-	}
-	manager, err := team.Primary(tx, who.Project, "")
-	if err != nil {
-		return err
-	}
-	// The lifecycle worker settles once per attempt. A failed commit also
-	// rolls back this input, so it is safe to generate its ID here.
-	return s.Loop.Enqueue(tx, manager.Agent, loop.Input{
-		Key: string(id.New[id.Input]()), Kind: loop.KindSystem, Delivery: team.Notice,
-		Text: fmt.Sprintf("The Machine of member %s failed during %s. Inspect it with tools member get %s before you retry.", who.Member, reason, who.Member),
-	})
+	// The lifecycle worker settles once per attempt, so there is one notice for each.
+	return s.Loop.TellManager(tx, who, "has a Machine that failed during "+reason+". Inspect it before you retry.")
 }
 
 func (s Provisioning) touch(tx *store.Tx, who team.Subject) error {

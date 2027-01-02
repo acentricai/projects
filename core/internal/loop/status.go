@@ -80,7 +80,7 @@ func (s *Service) halt(tx *store.Tx, who team.Subject, p Problem, refusal provid
 			return err
 		}
 		if last == "" {
-			if err := s.tellManager(tx, who, "has stopped with "+string(p)+" and waits for somebody to act.", nil); err != nil {
+			if err := s.tellStop(tx, who, "has stopped with "+string(p)+" and waits for somebody to act.", nil); err != nil {
 				return err
 			}
 		}

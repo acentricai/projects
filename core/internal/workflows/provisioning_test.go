@@ -21,6 +21,12 @@ import (
 )
 
 func TestProvisioning(t *testing.T) {
+	for _, by := range []team.Role{team.Manager, team.Human} {
+		t.Run("member of "+string(by), func(t *testing.T) { testProvisioning(t, by) })
+	}
+}
+
+func testProvisioning(t *testing.T, creator team.Role) {
 	must := func(err error) {
 		t.Helper()
 		if err != nil {
@@ -64,7 +70,13 @@ func TestProvisioning(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		member, err = group.CreateMember(tx, manager, team.NewMember{Name: "worker", Machine: m, Choice: choice})
+		by := manager
+		if creator == team.Human {
+			if by, err = team.Resolve(tx, team.Owner(manager.Project)); err != nil {
+				return err
+			}
+		}
+		member, err = group.CreateMember(tx, by, team.NewMember{Name: "worker", Machine: m, Choice: choice})
 		if err != nil {
 			return err
 		}
@@ -83,7 +95,7 @@ func TestProvisioning(t *testing.T) {
 		must(db.Write(ctx, func(tx *store.Tx) error {
 			in, err := engine.Inputs(tx, manager.Agent, 0, 10)
 			if err != nil || len(in) != attempt || in[0].Delivery != team.Notice || !strings.Contains(in[0].Text, string(member.Member)) {
-				return errors.New("expected one creator notice per attempt")
+				return errors.New("expected one notice to the Manager per attempt")
 			}
 			if attempt == 1 {
 				return p.RetrySetup(tx, member, seen, false)
@@ -91,6 +103,14 @@ func TestProvisioning(t *testing.T) {
 			return p.Finished(tx, member.Machine)
 		}))
 	}
+	// None about its own Machine, and none while it is stopped itself.
+	must(db.Write(ctx, func(tx *store.Tx) error {
+		err := errors.Join(p.Failed(tx, manager.Machine, "setup"), engine.Pause(tx, manager.Agent), p.Failed(tx, member.Machine, "setup"))
+		if in, e := engine.Inputs(tx, manager.Agent, 0, 10); e != nil || len(in) != 2 {
+			return errors.New("the Manager heard of its own Machine, or while it was paused")
+		}
+		return err
+	}))
 	must(db.Read(ctx, func(tx *store.Tx) error {
 		all, err := log.Journal(tx, manager.Project, 0, 10)
 		if err != nil {

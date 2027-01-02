@@ -116,7 +116,7 @@ func (s *Service) hold(tx *store.Tx, who team.Subject, saved accounts.Choice, fa
 		}
 	}
 	if w.news(last) {
-		if err := s.tellManager(tx, who, w.limitText(), &w); err != nil {
+		if err := s.tellStop(tx, who, w.limitText(), &w); err != nil {
 			return err
 		}
 	}
