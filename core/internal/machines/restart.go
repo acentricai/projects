@@ -88,11 +88,11 @@ func (s *Service) restart(r record) {
 		if s.life.Err() != nil {
 			return
 		}
-		if next != "" && next == r.restartStep && issue == r.restartIssue {
+		if next == r.restartStep && issue == r.restartIssue && (next != "" || issue == "restart_retry") {
 			return
 		}
 		state := Restarting
-		if next == "" {
+		if next == "" && issue != "restart_retry" {
 			state = Attached
 		}
 		err := s.db.Write(s.life, func(tx *store.Tx) error {

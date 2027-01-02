@@ -3,7 +3,6 @@ package workflows
 import (
 	"context"
 	"errors"
-	"sync"
 
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
@@ -58,11 +57,9 @@ func (s Places) List(ctx context.Context) ([]Place, error) {
 	if err != nil {
 		return nil, err
 	}
-	var group sync.WaitGroup
-	for i, c := range connections {
-		group.Go(func() { out[i].Entry = c.Inspect(ctx) })
+	for i, e := range places.InspectAll(ctx, connections) {
+		out[i].Entry = e
 	}
-	group.Wait()
 	return out, nil
 }
 

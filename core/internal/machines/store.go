@@ -84,7 +84,7 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 	m := id.New[id.Machine]()
 	var err error
 	if q.Host != "" {
-		if q.Size != "" {
+		if q.Size != "" || q.Folder != "" || q.Place != "" {
 			return "", problem.Invalid.Errorf("choose a Host or a sandbox")
 		}
 		ok, err := hosts.Registered(tx, q.Host)

@@ -3,17 +3,20 @@ package machines
 import (
 	"context"
 	"errors"
+	"slices"
+
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
-	"slices"
 )
 
 func (s *Service) defaultPlace(tx *store.Tx) (id.Place, error) { return s.registry.First(tx) }
+
 func (s *Service) ensureDefaultPlace(tx *store.Tx) (id.Place, error) {
 	return s.registry.EnsureFirst(tx)
 }
+
 func (s *Service) Connected(tx *store.Tx) (bool, error) {
 	p, err := s.defaultPlace(tx)
 	if errors.Is(err, problem.NotFound) {
@@ -25,6 +28,7 @@ func (s *Service) Connected(tx *store.Tx) (bool, error) {
 	c, err := s.registry.Get(tx, p)
 	return c.State == "connected", err
 }
+
 func (s *Service) size(tx *store.Tx, p id.Place, size string) (string, error) {
 	c, err := s.registry.Get(tx, p)
 	if err != nil {
@@ -41,11 +45,16 @@ func (s *Service) size(tx *store.Tx, p id.Place, size string) (string, error) {
 	}
 	return size, nil
 }
+
 func (s *Service) connection(ctx context.Context, p id.Place) (places.Service, error) {
 	var c places.Connection
 	err := s.db.Read(ctx, func(tx *store.Tx) error { var err error; c, err = s.registry.Get(tx, p); return err })
+	if err == nil && c.Service == nil {
+		return nil, problem.Offline
+	}
 	return c.Service, err
 }
+
 func (s *Service) machinePlace(ctx context.Context, m id.Machine) (places.Service, error) {
 	var c places.Connection
 	err := s.db.Read(ctx, func(tx *store.Tx) error {
@@ -57,6 +66,9 @@ func (s *Service) machinePlace(ctx context.Context, m id.Machine) (places.Servic
 		c, err = s.registry.Get(tx, p)
 		return err
 	})
+	if err == nil && c.Service == nil {
+		return nil, problem.Offline
+	}
 	return c.Service, err
 }
 

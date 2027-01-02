@@ -5,16 +5,25 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )
 
+// Automatic is supplied by Core's configuration, not by a user entering a key.
+// A provider has at most one such place on this Core.
+type Automatic struct {
+	Provider, Name string
+	Service        Service
+}
+
 // Registry builds connections on demand from the committed credential. A
 // network operation keeps the credential it started with; new operations see
 // the replacement immediately. No request waits on network I/O in SQLite.
 type Registry struct {
+	Automatic      *Automatic
 	Provider, Name string
 	Sizes          []string
 	Open           func(string) Service
@@ -25,11 +34,12 @@ type Registry struct {
 
 // Entry contains no credential or private endpoint.
 type Entry struct {
-	ID                                           id.Place
-	Name, Provider, Kind, Owner, State, Revision string
-	Machine                                      id.Machine
-	Managed                                      bool
-	Sizes                                        []string
+	ID                     id.Place
+	Name, Provider, Kind   string
+	Owner, State, Revision string
+	Machine                id.Machine
+	Managed                bool
+	Sizes                  []string
 }
 
 type Connection struct {
@@ -60,6 +70,15 @@ func (r *Registry) EnsureFirst(tx *store.Tx) (id.Place, error) {
 // Bootstrap runs before any workers. Never replace the account that owns
 // existing Machines with an unrelated server key.
 func (r *Registry) Bootstrap(tx *store.Tx, key string) error {
+	if a := r.Automatic; a != nil {
+		if a.Provider == "" || a.Name == "" || a.Service == nil || a.Provider == r.Provider || a.Provider == r.Enrollment {
+			return problem.Invalid.Errorf("invalid automatic place")
+		}
+		// Reuse the same place after restarts, including a name chosen by the owner.
+		if _, err := tx.Exec(`INSERT INTO places(id,provider,name,automatic) VALUES(?,?,?,1) ON CONFLICT(provider) WHERE automatic=1 DO NOTHING`, id.New[id.Place](), a.Provider, a.Name); err != nil {
+			return err
+		}
+	}
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return nil
@@ -99,7 +118,8 @@ func (r *Registry) Get(tx *store.Tx, p id.Place) (Connection, error) {
 	var c Connection
 	var key string
 	var h id.Host
-	err := tx.QueryRow(`SELECT id,provider,name,owner,revision,credential,coalesce(machine,''),coalesce(host,'') FROM places WHERE id=?`, p).Scan(&c.ID, &c.Provider, &c.Name, &c.Owner, &c.Revision, &key, &c.Machine, &h)
+	var automatic bool
+	err := tx.QueryRow(`SELECT id,provider,name,owner,revision,credential,automatic,coalesce(machine,''),coalesce(host,'') FROM places WHERE id=?`, p).Scan(&c.ID, &c.Provider, &c.Name, &c.Owner, &c.Revision, &key, &automatic, &c.Machine, &h)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, problem.NotFound.Errorf("no such place")
 	}
@@ -107,6 +127,15 @@ func (r *Registry) Get(tx *store.Tx, p id.Place) (Connection, error) {
 		return c, err
 	}
 	c.State = "connected"
+	if automatic {
+		c.Kind, c.Managed = "computer", true
+		if a := r.Automatic; a != nil && a.Provider == c.Provider {
+			c.Service = a.Service
+		} else {
+			c.State = "away"
+		}
+		return c, nil
+	}
 	switch c.Provider {
 	case r.Provider:
 		c.Kind = "sandbox"
@@ -144,7 +173,7 @@ func (r *Registry) All(tx *store.Tx) ([]id.Place, error) {
 
 func (c Connection) Inspect(ctx context.Context) Entry {
 	e := c.Entry
-	if c.State == "disconnected" {
+	if c.State == "disconnected" || c.Service == nil {
 		return e
 	}
 	info, err := c.Service.Check(ctx)
@@ -163,9 +192,24 @@ func (c Connection) Inspect(ctx context.Context) Entry {
 }
 
 func (r *Registry) Remove(tx *store.Tx, p id.Place) error {
-	if p == r.managed {
+	c, err := r.Get(tx, p)
+	if err != nil {
+		return err
+	}
+	if c.Managed {
 		return problem.Denied.Errorf("the server supplies this place")
 	}
-	_, err := tx.Exec(`DELETE FROM places WHERE id=?`, p)
+	_, err = tx.Exec(`DELETE FROM places WHERE id=?`, p)
 	return err
+}
+
+// InspectAll probes independent services in parallel outside the database.
+func InspectAll(ctx context.Context, connections []Connection) []Entry {
+	out := make([]Entry, len(connections))
+	var group sync.WaitGroup
+	for i, c := range connections {
+		group.Go(func() { out[i] = c.Inspect(ctx) })
+	}
+	group.Wait()
+	return out
 }

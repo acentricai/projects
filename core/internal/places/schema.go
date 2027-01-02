@@ -2,6 +2,7 @@ package places
 
 import (
 	"embed"
+
 	"github.com/acentricai/projects/core/internal/store"
 )
 

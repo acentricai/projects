@@ -1,10 +1,11 @@
 package machines
 
 import (
+	"testing"
+
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/store"
-	"testing"
 )
 
 func (s *Service) usePlace(t *testing.T, service places.Service) id.Place {
