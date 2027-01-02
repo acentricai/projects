@@ -99,7 +99,7 @@ type act func(context.Context, workflows.Who, Call) (any, error)
 func (o *office) call(run act, want error, args ...string) (out struct {
 	ID, Name, Account, Model, Reasoning string
 	MachineState                        string `json:"machine_state"`
-	Paused, Archived                    *bool
+	Paused, Archived, Topic             *bool
 }) {
 	o.t.Helper()
 	v, err := run(o.t.Context(), func(tx *store.Tx) (team.Subject, error) { return team.Find(tx, o.manager.Agent) }, Call{Args: args})
@@ -196,6 +196,62 @@ func TestMemberCreateCLI(t *testing.T) {
 	}
 	if _, _, err = parseNewMember(Call{Args: append(base, "--message", "x"), Stdin: []byte("y")}); !errors.Is(err, errUsage) {
 		t.Fatal("two messages", err)
+	}
+}
+
+// The Manager decides with an option whether the human works with a member directly.
+func TestMemberTopicCLI(t *testing.T) {
+	o := newOffice(t)
+	is := func(member string, want bool) {
+		t.Helper()
+		v, err := o.list(t.Context(), func(tx *store.Tx) (team.Subject, error) { return team.Find(tx, o.manager.Agent) }, Call{})
+		o.check(err)
+		for _, m := range v.(memberPage).Members {
+			if string(m.ID) == member && m.Topic != want {
+				t.Fatal("in the list", m)
+			}
+		}
+		if d := o.details(member); d.Topic != want {
+			t.Fatal("alone", d)
+		}
+	}
+	plain, design := o.add("Plain", "--message", "a brief"), o.add("Design", "--topic", "--message", "a brief", "--idempotency-key", "once")
+	is(plain, false)
+	is(design, true)
+	if again := o.add("Design", "--topic", "--message", "a brief", "--idempotency-key", "once"); again != design {
+		t.Fatal("created it twice")
+	}
+	for range 2 {
+		if v := o.call(o.update, nil, plain, "--topic"); v.Topic == nil || !*v.Topic || v.Name != "" || v.Model != "" {
+			t.Fatal(v)
+		}
+		is(plain, true)
+	}
+	if v := o.call(o.update, nil, design, "--topic=false", "--name", "Done"); v.Topic == nil || *v.Topic || v.Name != "Done" {
+		t.Fatal(v)
+	}
+	is(design, false)
+	o.call(o.update, problem.Invalid, plain, "--topic", "false") // Not what it looks like.
+	o.call(o.update, problem.Invalid, plain, "--topic=maybe")
+	is(plain, true)
+	if v := o.call(o.update, nil, plain, "--name", "New"); v.Topic != nil {
+		t.Fatal(v)
+	}
+	is(plain, true)
+	o.call(o.control("archived", true, o.Work.Archive), nil, plain)
+	if o.details(plain).Topic {
+		t.Fatal("archived, but still a topic")
+	}
+	o.call(o.update, problem.Conflict, plain, "--topic", "--name", "Not")
+	if d := o.details(plain); d.Name != "New" || d.Topic {
+		t.Fatal("changed a part", d)
+	}
+}
+
+// A request without the option is the one that an earlier release has stored.
+func TestNewMemberWithoutTopic(t *testing.T) {
+	if data, err := json.Marshal(workflows.NewMember{}); err != nil || strings.Contains(string(data), "Topic") {
+		t.Fatal(string(data), err)
 	}
 }
 

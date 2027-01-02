@@ -34,8 +34,9 @@ func Instructions(tx *store.Tx, who Subject, now time.Time, boat bool) (string, 
 	if err != nil {
 		return "", err
 	}
-	env := map[string]string{"project": project, "working_directory": cmp.Or(who.Cwd, "~"), "timezone": cmp.Or(zone, "UTC")}
-	place, err := time.LoadLocation(env["timezone"])
+	zone = cmp.Or(zone, "UTC")
+	env := map[string]any{"project": project, "working_directory": cmp.Or(who.Cwd, "~"), "timezone": zone}
+	place, err := time.LoadLocation(zone)
 	if err != nil {
 		return "", err
 	}
@@ -48,6 +49,14 @@ func Instructions(tx *store.Tx, who Subject, now time.Time, boat bool) (string, 
 	case Manager:
 		role = managerPrompt
 		env["project_id"] = string(who.Project)
+		topics, more, err := newestTopics(tx, who.Project)
+		if err != nil {
+			return "", err
+		}
+		env["topics"] = topics
+		if more > 0 {
+			env["topics_not_shown"] = more
+		}
 	case Member:
 		role = memberPrompt
 		env["member_name"], env["member_id"], env["created_by"] = member, string(who.Member), creator

@@ -2,11 +2,15 @@ package team
 
 import (
 	"encoding/json"
-	"maps"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/store"
 )
 
@@ -35,9 +39,9 @@ func TestSharedTurnInstructions(t *testing.T) {
 			}
 			switch who.Role {
 			case Manager:
-				wants = append(wants, "Delegate execution", "Prefer an existing member", "Project memory", "on disk", "tools project template", "temporary GitHub access", "independent work")
+				wants = append(wants, "Delegate execution", "Prefer an existing member", "Project memory", "on disk", "tools project template", "temporary GitHub access", "independent work", "--topic=false", "(member:mb-…)")
 			case Member:
-				wants = append(wants, "Acknowledge a longer task immediately", "human has final authority", "normally ask it first", "omit routine progress updates", "Delegate only when explicitly asked", "tools help subagent", "through the Manager")
+				wants = append(wants, "Acknowledge a longer task immediately", "human has final authority", "normally ask it first", "omit routine progress updates", "Delegate only when explicitly asked", "tools help subagent", "through the Manager", "(member:mb-…)")
 			case Subagent:
 				wants = append(wants, "You are a subagent", "send your parent the outcome or blocker", "Your parent is your only recipient", "tools transcript")
 			}
@@ -83,7 +87,7 @@ func TestEnvironmentAcrossTurns(t *testing.T) {
 				t.Fatal("unstable or unsafe prompt")
 			}
 			previous = prefix
-			want := map[string]string{"project": label, "working_directory": "~/repo", "timezone": "Asia/Kolkata", "current_date": date}
+			want := map[string]any{"project": label, "working_directory": "~/repo", "timezone": "Asia/Kolkata", "current_date": date}
 			if next {
 				want["machine"] = "Linux sandbox with root privileges and internet access"
 			}
@@ -93,6 +97,7 @@ func TestEnvironmentAcrossTurns(t *testing.T) {
 					t.Fatal("changed saved instructions")
 				}
 				want["project_id"] = string(who.Project)
+				want["topics"] = []any{}
 				want["working_directory"] = "~"
 			case Member:
 				want["member_name"], want["member_id"], want["created_by"] = who.Name, string(who.Member), "manager"
@@ -102,11 +107,57 @@ func TestEnvironmentAcrossTurns(t *testing.T) {
 			case Subagent:
 				want["name"], want["agent_id"], want["parent_member"] = who.Name, string(who.Agent), f.member.Name
 			}
-			var got map[string]string
+			var got map[string]any
 			check(t, json.Unmarshal([]byte(raw), &got))
-			if !maps.Equal(got, want) {
+			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("%s environment %v, want %v", who.Role, got, want)
 			}
 		}
+	}
+}
+
+// Only the Manager hears of topics, in the order in which the human sees them.
+func TestTopicsInInstructions(t *testing.T) {
+	f := newFamily(t)
+	told := func(who Subject) (topics []topic, more int) {
+		t.Helper()
+		var prompt string
+		check(t, f.db.Read(t.Context(), func(tx *store.Tx) (err error) { prompt, err = Instructions(tx, who, time.Now(), false); return err }))
+		_, raw, _ := strings.Cut(prompt, "metadata for this turn.\n\n")
+		var env struct {
+			Topics []topic `json:"topics"`
+			More   int     `json:"topics_not_shown"`
+		}
+		check(t, json.Unmarshal([]byte(raw), &env))
+		return env.Topics, env.More
+	}
+	at := func(second int64) time.Time { return time.Unix(second, 0) }
+	check(t, f.write(t, func(tx *store.Tx) error {
+		return errors.Join(f.s.AddTopic(tx, f.second, at(1)), f.s.AddTopic(tx, f.member, at(2)), f.s.AddTopic(tx, f.otherMember, at(3)))
+	}))
+	topics, more := told(f.manager)
+	if want := []topic{{f.second.Member, f.second.Name}, {f.member.Member, f.member.Name}}; !slices.Equal(topics, want) || more != 0 {
+		t.Fatal(topics, more)
+	}
+	for _, who := range []Subject{f.member, f.helper} {
+		if topics, _ := told(who); topics != nil {
+			t.Fatal(who.Role, topics)
+		}
+	}
+	check(t, f.write(t, func(tx *store.Tx) error {
+		for i := range maxTopics {
+			m, err := f.s.CreateMember(tx, f.manager, NewMember{Name: fmt.Sprint("Topic ", i), Machine: id.New[id.Machine](), Choice: f.choice})
+			if err == nil {
+				err = f.s.AddTopic(tx, m, at(int64(10+i)))
+			}
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+	topics, more = told(f.manager)
+	if len(topics) != maxTopics || more != 2 || topics[0].Name != "Topic 0" || topics[maxTopics-1].Name != fmt.Sprint("Topic ", maxTopics-1) {
+		t.Fatal(topics, more)
 	}
 }
