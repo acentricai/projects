@@ -7,6 +7,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -21,7 +23,7 @@ func (h sampleHosts) Ready(id.Host) (int64, bool)           { return 1, true }
 func (h sampleHosts) Machine(id.Host) (link.Machine, error) { return h.host, nil }
 
 func TestMachineSamples(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, machines.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, places.Schema, machines.Schema)
 	log := events.New()
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
@@ -30,7 +32,7 @@ func TestMachineSamples(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := new(linktest.Machine)
-	ms := machines.New(db, log, sampleHosts{host})
+	ms := machines.New(db, log, sampleHosts{host}, placestest.Config())
 	people := team.New(log)
 	sample := machineSamples(ms)
 	err = db.Write(t.Context(), func(tx *store.Tx) error {

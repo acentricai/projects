@@ -79,7 +79,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 		next.started = time.Now().UnixMilli()
 		err = s.db.Write(ctx, func(tx *store.Tx) error {
 			if s.handlers.Template != nil && r.Project != "" {
-				snapshot, err := s.handlers.Template(tx, r.ID, r.Project)
+				snapshot, err := s.handlers.Template(tx, r.ID, r.Project, r.Place)
 				if err != nil {
 					return err
 				}
@@ -102,7 +102,11 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	}
 	if r.Environment == "" {
 		fault.Point("machines/allocate/before-create")
-		env, err := s.place.Create(ctx, r.ref(), places.Options{Size: r.Size, Template: r.snapshot})
+		service, err := s.connection(ctx, r.Place)
+		if err != nil {
+			return setupFailure(r.ID, "allocation", err)
+		}
+		env, err := service.Create(ctx, r.ref(), places.Options{Size: r.Size, Template: r.snapshot, Folder: r.folder})
 		if err != nil || env == "" {
 			return setupFailure(r.ID, "allocation", err)
 		}
@@ -146,7 +150,11 @@ func (r record) ref() places.Ref {
 // The place supplies the public key. Bind its ID before trusting or probing
 // the service. Replacement must present the very same key as the first install.
 func (s *Service) install(ctx context.Context, r *record, version string) error {
-	return s.place.Install(ctx, r.ref(), places.Program{Version: version, Accept: func(ctx context.Context, host places.Host) error {
+	service, err := s.connection(ctx, r.Place)
+	if err != nil {
+		return err
+	}
+	return service.Install(ctx, r.ref(), places.Program{Version: version, Accept: func(ctx context.Context, host places.Host) error {
 		peer, err := identity.PeerFromKey(host.Key)
 		if err != nil {
 			return problem.Invalid

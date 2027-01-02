@@ -26,6 +26,9 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/network"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/boat"
+	computer "github.com/acentricai/projects/core/internal/places/personal"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/resources"
 	"github.com/acentricai/projects/core/internal/store"
@@ -46,7 +49,7 @@ type Config struct {
 }
 
 // schemas are in the order in which their tables refer to each other.
-var schemas = []store.Schema{events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, commands.Schema, network.Schema,
+var schemas = []store.Schema{events.Schema, accounts.Schema, github.Schema, hosts.Schema, places.Schema, machines.Schema, commands.Schema, network.Schema,
 	team.Schema, resources.Schema, loop.Schema, messages.Schema, automations.Schema}
 
 // Data is the number of the newest data that this version can work with.
@@ -88,7 +91,6 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 
-	ms := machines.New(db, log, links)
 	if c.MachineOrigin != "" && (c.Inbound == "" || c.HostReleases == "") {
 		return errors.New("machine origin requires inbound and Host releases")
 	}
@@ -96,10 +98,10 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err != nil {
 		return err
 	}
-	personal := workflows.Personal{DB: db, Hosts: links, Machines: ms, Links: invitations}
+
 	// The key belongs only to Core. Do not pass it on to provider processes.
-	key := os.Getenv("BOAT_API_KEY")
-	if err := os.Unsetenv("BOAT_API_KEY"); err != nil {
+	key, err := boat.Environment()
+	if err != nil {
 		return err
 	}
 	// Deployments place verified Host releases next to the Core binary.
@@ -112,7 +114,15 @@ func Run(ctx context.Context, c Config) (err error) {
 		releases = filepath.Join(filepath.Dir(exe), "hosts")
 	}
 	deploy := &hosts.Deployer{Core: links, Dir: releases}
-	if err := ms.LoadBoat(ctx, key, deploy); err != nil {
+	placeRegistry := &places.Registry{
+		Provider: boat.Kind, Name: boat.Name, Sizes: boat.Sizes(),
+		Open:       func(key string) places.Service { b := boat.New(key); b.Deploy = deploy; return b },
+		Enrollment: computer.Kind, Enrolled: func(m id.Machine, h id.Host) places.Service { return computer.New(m, h, links) },
+	}
+	ms := machines.New(db, log, links, placeRegistry)
+	personal := workflows.Personal{DB: db, Hosts: links, Machines: ms, Links: invitations}
+	connections := workflows.Places{DB: db, Log: log, Registry: placeRegistry, Machines: ms, Hosts: links}
+	if err := db.Write(ctx, func(tx *store.Tx) error { return placeRegistry.Bootstrap(tx, key) }); err != nil {
 		return err
 	}
 	jobs := commands.New(db, ms)
@@ -200,7 +210,8 @@ func Run(ctx context.Context, c Config) (err error) {
 		handlers.Machines(db, ms),
 		handlers.MachineLifecycle(db, ms),
 		handlers.MachineRestart(db, ms),
-		handlers.Boat(ms),
+		handlers.Boat(connections),
+		handlers.Places(connections),
 		handlers.Templates(db, log, ms),
 		handlers.Workspace(db, log, ms, team.Primary),
 		handlers.Commands(jobs),

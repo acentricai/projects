@@ -8,6 +8,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -16,12 +18,12 @@ import (
 
 func TestNetworkAssignment(t *testing.T) {
 	ctx := t.Context()
-	db := storetest.Open(t, events.Schema, hosts.Schema, Schema)
+	db := storetest.Open(t, events.Schema, hosts.Schema, places.Schema, Schema)
 	enrollment, err := hosts.New(db, storetest.Dir(t))
 	check(t, err)
 	key, _, err := ed25519.GenerateKey(nil)
 	check(t, err)
-	s := New(db, events.New(), registry{&linktest.Machine{}})
+	s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
 	var m id.Machine
 	var host id.Host
 	project := id.New[id.Project]()
@@ -68,8 +70,8 @@ func TestNetworkAssignment(t *testing.T) {
 
 func TestPersonalDisconnectAndAssignment(t *testing.T) {
 	ctx := t.Context()
-	db := storetest.Open(t, events.Schema, Schema)
-	s := New(db, events.New(), nil)
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
+	s := New(db, events.New(), nil, placestest.Config())
 	var managed, personal id.Machine
 	project := id.New[id.Project]()
 	check(t, db.Write(ctx, func(tx *store.Tx) error {

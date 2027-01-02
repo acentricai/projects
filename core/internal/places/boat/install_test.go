@@ -64,7 +64,7 @@ func TestBoatInstallerStdinLimit(t *testing.T) {
 			w.WriteHeader(400)
 		}
 	})
-	b.SetKey(key)
+	b.key = key
 	ctx := t.Context()
 	_, err := b.exec(ctx, "bx", "owned", "wc -c", archive)
 	var f *failure

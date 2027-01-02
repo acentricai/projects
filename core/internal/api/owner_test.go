@@ -14,6 +14,8 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -22,13 +24,13 @@ import (
 )
 
 func TestOwner(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, github.Schema, hosts.Schema, machines.Schema, team.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, github.Schema, hosts.Schema, places.Schema, machines.Schema, team.Schema)
 	log := events.New()
 	group := team.New(log)
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
 	mux := http.NewServeMux()
-	for _, group := range []Handlers{Owner(db, log, group), Setup(db, log, ac, machines.New(db, log, commandRegistry{&linktest.Machine{}}))} {
+	for _, group := range []Handlers{Owner(db, log, group), Setup(db, log, ac, machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config()))} {
 		for pattern, h := range group {
 			mux.HandleFunc(pattern, h)
 		}

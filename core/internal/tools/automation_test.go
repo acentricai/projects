@@ -12,6 +12,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -19,7 +21,7 @@ import (
 )
 
 func TestAutomationTriggerCLI(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, machines.Schema, automations.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, places.Schema, machines.Schema, automations.Schema)
 	log := events.New()
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
@@ -27,7 +29,7 @@ func TestAutomationTriggerCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ms := machines.New(db, log, nil)
+	ms := machines.New(db, log, nil, placestest.Config())
 	rules := automations.New(db, log, nil, nil, ms.Ready)
 	var mgr team.Subject
 	err = db.Write(t.Context(), func(tx *store.Tx) error {

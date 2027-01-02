@@ -15,6 +15,7 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -121,7 +122,10 @@ func (b *sandbox) RunSetup(_ context.Context, _ id.Machine, key, script string, 
 }
 func (b *sandbox) handlers() Handlers {
 	return Handlers{Commands: b, Installer: b,
-		Template:        func(*store.Tx, id.Machine, id.Project) (string, error) { b.snapshots++; return "snapshot", nil },
+		Template: func(*store.Tx, id.Machine, id.Project, id.Place) (string, error) {
+			b.snapshots++
+			return "snapshot", nil
+		},
 		ReleaseTemplate: func(*store.Tx, id.Machine) error { b.releases++; return nil },
 		Finished:        func(*store.Tx, id.Machine) error { b.notifications++; return nil },
 	}
@@ -136,10 +140,10 @@ func TestManagedRecovery(t *testing.T) {
 			b := newSandbox(t)
 			var m id.Machine
 			open := func() (*Service, func()) {
-				db, err := store.Open(ctx, dir, events.Schema, hosts.Schema, Schema)
+				db, err := store.Open(ctx, dir, events.Schema, hosts.Schema, places.Schema, Schema)
 				check(t, err)
-				s := New(db, events.New(), registry{&linktest.Machine{}})
-				s.place = b
+				s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
+				s.usePlace(t, b)
 				check(t, s.Start(ctx, b.handlers()))
 				return s, func() { s.Close(); check(t, db.Close()) }
 			}
@@ -214,9 +218,9 @@ func TestManagedRecovery(t *testing.T) {
 func TestMissingReleaseAndUntouchedReservation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	db := storetest.Open(t, events.Schema, Schema)
-	s := New(db, events.New(), nil)
-	s.place = nil // any allocation would fail the test
+	db := storetest.Open(t, events.Schema, places.Schema, Schema)
+	s := New(db, events.New(), nil, placestest.Config())
+	s.usePlace(t, struct{ places.Service }{}) // any allocation would fail the test
 	var m, other id.Machine
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		var err error
@@ -280,10 +284,10 @@ func (r *lostObservation) RunSetup(ctx context.Context, m id.Machine, key, scrip
 func TestSetupObservationErrorIsNotAFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	db := storetest.Open(t, events.Schema, hosts.Schema, Schema)
+	db := storetest.Open(t, events.Schema, hosts.Schema, places.Schema, Schema)
 	b := newSandbox(t)
-	s := New(db, events.New(), registry{&linktest.Machine{}})
-	s.place = b
+	s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
+	s.usePlace(t, b)
 	h := b.handlers()
 	h.Commands = &lostObservation{sandbox: b, service: s}
 	check(t, s.Start(ctx, h))
@@ -316,16 +320,16 @@ func (b newRelease) Release(v string) (string, error) {
 func TestRetryInstallationAfterUpgrade(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	db := storetest.Open(t, events.Schema, hosts.Schema, Schema)
+	db := storetest.Open(t, events.Schema, hosts.Schema, places.Schema, Schema)
 	b := newSandbox(t)
-	s := New(db, events.New(), registry{&linktest.Machine{}})
-	s.place = b
+	s := New(db, events.New(), registry{&linktest.Machine{}}, placestest.Config())
+	place := s.usePlace(t, b)
 	h := b.handlers()
 	h.Installer = newRelease{b}
 	check(t, s.Start(ctx, h))
 	defer s.Close()
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,token,state,problem,started,version,environment,script) VALUES('m','original','provisioning','installation',1,'v0.9.0','existing','saved')`)
+		_, err := tx.Exec(`INSERT INTO machines(place,id,token,state,problem,started,version,environment,script) VALUES(?,'m','original','provisioning','installation',1,'v0.9.0','existing','saved')`, place)
 		if err != nil {
 			return err
 		}

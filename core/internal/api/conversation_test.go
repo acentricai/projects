@@ -18,6 +18,8 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -29,7 +31,7 @@ import (
 // Whichever way somebody reads the conversation, each turn that was given up is on
 // exactly one page and after the same message.
 func TestAbandonedTurnsPage(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, places.Schema, machines.Schema, commands.Schema, team.Schema, loop.Schema, messages.Schema)
 	log := events.New()
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
@@ -37,7 +39,7 @@ func TestAbandonedTurnsPage(t *testing.T) {
 	check(t, err)
 	engine, err := loop.New(t.Context(), db, log, ac)
 	check(t, err)
-	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}})
+	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config())
 	mail, err := messages.Open(t.Context(), db, log, engine, ms, storetest.Dir(t))
 	check(t, err)
 	teams := team.New(log)

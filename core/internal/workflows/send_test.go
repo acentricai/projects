@@ -19,6 +19,8 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/network"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
@@ -128,7 +130,7 @@ func newDesk(t *testing.T) *desk {
 	d.old = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both", "old"}, fine, nil}
 	d.new = &shop{scripted.New(func(x *scripted.Turn) { d.turns <- x }), []string{scripted.Model, "both"}, fine, nil}
 	homes := map[string]*shop{}
-	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema, hosts.Schema, machines.Schema, network.Schema, resources.Schema)
+	d.DB = storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema, hosts.Schema, places.Schema, machines.Schema, network.Schema, resources.Schema)
 	d.Log = events.New()
 	d.Accounts = accounts.New(d.DB, d.Log, map[string]accounts.Factory{"scripted": func(ctx context.Context, p provider.Profile) (provider.Provider, error) {
 		s := homes[p.Home]
@@ -145,7 +147,7 @@ func newDesk(t *testing.T) *desk {
 	}
 	d.one, d.two = register(d.old), register(d.new)
 	d.Team = team.New(d.Log)
-	d.machines = machines.New(d.DB, d.Log, d)
+	d.machines = machines.New(d.DB, d.Log, d, placestest.Config())
 	var err error
 	d.Loop, err = loop.New(t.Context(), d.DB, d.Log, d.Accounts)
 	check(t, err)

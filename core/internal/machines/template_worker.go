@@ -9,21 +9,14 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/fault"
-	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/places"
-	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
-	"github.com/acentricai/projects/internal/link"
 )
 
-// Existing templates reuse one snapshot name. Until receipts include a
-// unique name per build we must also verify the builder and snapshot IDs.
-type snapshots interface {
-	RunBuild(context.Context, string, string, string, map[string]string, func(string) error) error
-	SaveSnapshot(context.Context, string, string, string) error
-	Snapshot(context.Context, string) (boat.SavedSnapshot, error)
-	DeleteSnapshot(context.Context, string) error
+type templatePlace interface {
+	places.Service
+	places.Templates
 }
 
 func (s *Service) signalTemplates() {
@@ -33,26 +26,26 @@ func (s *Service) signalTemplates() {
 	}
 }
 
-func (s *Service) pendingTemplates(ctx context.Context) (ids []id.Project, err error) {
+func (s *Service) pendingTemplates(ctx context.Context) (ids []templateKey, err error) {
 	err = s.db.Read(ctx, func(tx *store.Tx) error {
-		rows, err := tx.Query(`SELECT project FROM templates WHERE pending=1`)
+		rows, err := tx.Query(`SELECT project,place FROM templates WHERE pending=1`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var p id.Project
-			if err := rows.Scan(&p); err != nil {
+			var k templateKey
+			if err := rows.Scan(&k.project, &k.place); err != nil {
 				return err
 			}
-			ids = append(ids, p)
+			ids = append(ids, k)
 		}
 		return rows.Err()
 	})
 	return ids, err
 }
 
-// A single supervisor owns each pending project until its worker exits.
+// A single supervisor owns each pending template until its worker exits.
 // On restart an interrupted script is never executed a second time.
 func (s *Service) serveTemplates() {
 	ctx := s.life
@@ -82,68 +75,79 @@ func (s *Service) serveTemplates() {
 	}
 }
 
-func (s *Service) checkpointTemplate(ctx context.Context, p id.Project, t *templateRecord) error {
-	return s.db.Write(ctx, func(tx *store.Tx) error { return s.saveTemplate(tx, p, t) })
+func (s *Service) checkpointTemplate(ctx context.Context, k templateKey, t *templateRecord) error {
+	return s.db.Write(ctx, func(tx *store.Tx) error { return s.saveTemplate(tx, k, t) })
 }
 
-func (s *Service) runTemplate(ctx context.Context, p id.Project) error {
+func (s *Service) runTemplate(ctx context.Context, k templateKey) error {
 	var t templateRecord
 	err := s.db.Read(ctx, func(tx *store.Tx) (err error) {
-		t, err = loadTemplate(tx, p)
-		if err != nil || t.State != "clearing" {
-			return err
-		}
-		// Clearing prevents new leases. An allocation whose outcome was
-		// lost keeps the old lease until cleanup confirms its Machine gone.
-		return checkTemplateLease(tx, p, false)
-	})
-	if err != nil || !t.Busy {
+		t, err = loadTemplate(tx, k)
 		return err
+	})
+	if err != nil || !t.Busy && len(t.Retiring) == 0 {
+		return err
+	}
+	service, err := s.connection(ctx, k.place)
+	if err != nil {
+		return err
+	}
+	place, ok := service.(templatePlace)
+	if !ok {
+		return problem.Invalid.Errorf("this place cannot build templates")
+	}
+	if !t.Busy {
+		return s.retireSnapshots(ctx, k, place, t.Retiring)
 	}
 	switch t.State {
 	case "clearing":
-		err := s.removeSnapshot(ctx, p, t)
-		if t.Deleting {
-			if err != nil && !errors.Is(err, errForeignSnapshot) {
+		if t.Active {
+			if err := s.forgetSnapshot(ctx, k, place, t.Name); err != nil {
 				return err
 			}
-			return s.db.Write(ctx, func(tx *store.Tx) error { _, err := tx.Exec(`DELETE FROM templates WHERE project=?`, p); return err })
 		}
-		if err == nil {
-			t = templateRecord{Template: Template{State: "idle", Revision: t.Revision}}
-		} else {
-			t.State, t.Error = "failed", "Could not remove the project snapshot. Check Boat and retry."
+		if t.Deleting {
+			if err := s.retireSnapshots(ctx, k, place, t.Retiring); err != nil {
+				return err
+			}
+			return s.db.Write(ctx, func(tx *store.Tx) error {
+				_, err := tx.Exec(`DELETE FROM templates WHERE project=? AND place=?`, k.project, k.place)
+				return err
+			})
 		}
-		return s.finishTemplate(ctx, p, &t, false)
+		t = templateRecord{Template: Template{State: "idle", Revision: t.Revision}, Retiring: t.Retiring}
+		return s.finishTemplate(ctx, k, &t, false)
 	case "queued":
 		t.State = "building"
-		if err := s.checkpointTemplate(ctx, p, &t); err != nil {
+		if err := s.checkpointTemplate(ctx, k, &t); err != nil {
 			return err
 		}
 		fault.Point("templates/build/claimed")
-		if err := s.buildTemplate(ctx, p, &t); err != nil {
+		if err := s.buildTemplate(ctx, k, place, &t); err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
 			t.Error = err.Error()
 		}
 	case "building":
-		t.Error = "Core restarted during the build. The script was not rerun."
+		if t.Error == "" {
+			t.Error = "Core restarted during the build. The script was not rerun."
+		}
 	}
 	if t.State == "saving" {
-		if err := s.waitForSnapshot(ctx, p, &t); err != nil {
+		if err := waitForSnapshot(ctx, place, &t); err != nil {
 			return err
 		}
 	}
 	if t.State != "cleaning" {
 		t.State = "cleaning"
-		if err := s.checkpointTemplate(ctx, p, &t); err != nil {
+		if err := s.checkpointTemplate(ctx, k, &t); err != nil {
 			return err
 		}
 	}
 	fault.Point("templates/cleanup/before-delete")
 	if t.Token != "" {
-		if err := s.place.Delete(ctx, places.Ref{ID: t.Builder, Key: t.Token, Asked: t.StartedAt}); err != nil {
+		if err := place.Delete(ctx, t.ref()); err != nil {
 			return err
 		}
 	}
@@ -152,12 +156,19 @@ func (s *Service) runTemplate(ctx context.Context, p id.Project) error {
 	if t.Error != "" {
 		t.State = "failed"
 	}
-	return s.finishTemplate(ctx, p, &t, true)
+	if err := s.finishTemplate(ctx, k, &t, true); err != nil {
+		return err
+	}
+	return s.retireSnapshots(ctx, k, place, t.Retiring)
+}
+
+func (t templateRecord) ref() places.Ref {
+	return places.Ref{ID: t.Builder, Key: t.Token, Asked: t.StartedAt}
 }
 
 // Build timeout does not include reconciliation or cleanup. Only fixed
-// diagnostics and an exit status may cross from Boat into the project log.
-func (s *Service) buildTemplate(ctx context.Context, p id.Project, t *templateRecord) error {
+// diagnostics and an exit status may cross from a place into the project log.
+func (s *Service) buildTemplate(ctx context.Context, k templateKey, place templatePlace, t *templateRecord) error {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 	var env map[string]string
@@ -169,26 +180,26 @@ func (s *Service) buildTemplate(ctx context.Context, p id.Project, t *templateRe
 			return errors.New("Could not prepare GitHub access.")
 		}
 	}
-	t.Builder, err = s.place.Create(ctx, places.Ref{Key: t.Token, Asked: t.StartedAt}, places.Options{Size: t.Size})
+	t.Builder, err = place.Create(ctx, t.ref(), places.Options{Size: t.Size})
 	if err != nil {
 		if errors.Is(err, problem.Denied) || errors.Is(err, problem.Invalid) {
 			t.Token = ""
 		}
-		return errors.New("Could not start the Boat builder.")
+		return errors.New("Could not start the template builder.")
 	}
 	fault.Point("templates/build/allocated")
-	if err := s.checkpointTemplate(ctx, p, t); err != nil {
-		return errors.New("Could not checkpoint the Boat builder.")
+	if err := s.checkpointTemplate(ctx, k, t); err != nil {
+		return errors.New("Could not checkpoint the template builder.")
 	}
-	err = s.place.(snapshots).RunBuild(ctx, t.Builder, t.Token, t.Script, env, func(logs string) error {
+	err = place.Run(ctx, t.ref(), t.Script, env, func(logs string) error {
 		if t.Logs == logs {
 			return nil
 		}
 		t.Logs = logs
-		return s.checkpointTemplate(ctx, p, t)
+		return s.checkpointTemplate(ctx, k, t)
 	})
 	if err != nil {
-		var exit boat.BuildFailure
+		var exit places.ExitError
 		if errors.As(err, &exit) {
 			return exit
 		}
@@ -199,70 +210,61 @@ func (s *Service) buildTemplate(ctx context.Context, p id.Project, t *templateRe
 	}
 	fault.Point("templates/build/ran")
 	t.State, t.SavingAt = "saving", time.Now().UTC()
-	if err := s.checkpointTemplate(ctx, p, t); err != nil {
+	if err := s.checkpointTemplate(ctx, k, t); err != nil {
 		t.State = "building"
 		return errors.New("Could not record the save request.")
 	}
 	return nil
 }
 
-// A stop after checkpointing "saving" may precede the POST or lose its
-// reply. Boat makes the name unique, reports the source builder even while
-// saving, and rejects concurrent saves under that name. Reconcile first on
-// both paths. Never allocate a second builder or repeat the script.
-func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *templateRecord) error {
-	name := templateName(p)
+// A stop after checkpointing "saving" may precede the request or lose its
+// reply. Reconcile this build's private name before asking to save it.
+// Never allocate a second builder or repeat the script.
+func waitForSnapshot(ctx context.Context, place places.Templates, t *templateRecord) error {
 	requested := false
 	for {
-		snap, err := s.place.(snapshots).Snapshot(ctx, name)
-		if err != nil && !errors.Is(err, link.ErrNotFound) {
-			return err
-		}
-		if err == nil && snap.SourceSandboxID == t.Builder {
-			requested = true
-			switch snap.Status {
-			case "ready":
-				if snap.SnapshotID == "" {
-					return link.ErrUnavailable
-				}
-				t.SnapshotID, t.ActiveHash = snap.SnapshotID, sha256.Sum256([]byte(t.Script))
-				t.BuiltAt, t.Error = time.Now().UTC(), ""
-				return nil
-			case "failed":
-				t.Error = "Boat failed to save the snapshot."
-				return nil
-			}
-		}
-		if !requested {
-			// Only the project's prior artifact or a vacant name may be used.
-			if err == nil && (snap.SnapshotID != t.SnapshotID || snap.Status == "saving" || (t.SnapshotID == "" && snap.Status != "failed")) {
-				t.Error = "The Boat snapshot changed outside this project."
-				return nil
-			}
-			requested = true
-			t.SavingAt = time.Now().UTC()
-			fault.Point("templates/save/before-request")
-			// SaveSnapshot verifies that this exact builder is still ours.
-			err = s.place.(snapshots).SaveSnapshot(ctx, name, t.Builder, t.Token)
-			fault.Point("templates/save/after-request")
-			if errors.Is(err, link.ErrNotFound) {
-				t.Error = "The template builder is no longer available. Build again."
-				return nil
-			}
-			if err != nil {
-				t.Error = "Could not save the Boat snapshot."
-				if errors.Is(err, link.ErrDenied) {
+		progress, err := place.Saved(ctx, t.Token)
+		switch {
+		case errors.Is(err, problem.NotFound):
+			if !requested {
+				requested = true
+				t.SavingAt = time.Now().UTC()
+				fault.Point("templates/save/before-request")
+				err = place.Save(ctx, t.ref(), t.Token)
+				fault.Point("templates/save/after-request")
+				switch {
+				case errors.Is(err, problem.NotFound):
+					t.Error = "The template builder is no longer available. Build again."
+					return nil
+				case errors.Is(err, problem.Denied), errors.Is(err, problem.Invalid), errors.Is(err, problem.Conflict):
+					t.Error = "Could not save the snapshot."
 					return nil
 				}
-				// A lost response or save_in_progress conflict may still settle.
+				// A lost response may still settle.
+				continue
 			}
-			continue
-		}
-		if snap.Status != "saving" && time.Since(t.SavingAt) > 30*time.Second {
-			if t.Error == "" {
-				t.Error = "Boat did not publish the new snapshot."
+			if time.Since(t.SavingAt) > 30*time.Second {
+				t.Error = "The place did not publish the new snapshot."
+				t.Retiring = append(t.Retiring, t.Token)
+				return nil
 			}
+		case err != nil:
+			return err
+		case progress == places.Saved:
+			if t.Name != "" {
+				t.Retiring = append(t.Retiring, t.Name)
+			}
+			t.Name, t.ActiveHash = t.Token, sha256.Sum256([]byte(t.Script))
+			t.BuiltAt, t.Error = time.Now().UTC(), ""
 			return nil
+		case progress == places.Failed:
+			t.Error = "Could not save the snapshot."
+			t.Retiring = append(t.Retiring, t.Token)
+			return nil
+		case progress == places.Saving:
+			requested = true
+		default:
+			return problem.Unavailable
 		}
 		select {
 		case <-ctx.Done():
@@ -272,36 +274,52 @@ func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *template
 	}
 }
 
-var errForeignSnapshot = problem.Conflict.Errorf("snapshot changed outside the project")
-
-func (s *Service) removeSnapshot(ctx context.Context, p id.Project, t templateRecord) error {
-	if !t.Active {
-		return nil
-	}
-
-	name := templateName(p)
-	snap, err := s.place.(snapshots).Snapshot(ctx, name)
-	if errors.Is(err, link.ErrNotFound) {
-		return nil
-	}
-	if err != nil {
+// Only clearing or replaced names reach here. Neither can acquire another
+// lease after the check. Lost allocation replies keep theirs until cleanup.
+func (s *Service) forgetSnapshot(ctx context.Context, k templateKey, place places.Templates, name string) error {
+	if err := s.db.Read(ctx, func(tx *store.Tx) error {
+		return checkTemplateLease(tx, k.project, name, false)
+	}); err != nil {
 		return err
 	}
-	if snap.SnapshotID != t.SnapshotID {
-		return errForeignSnapshot
-	}
-	if snap.Status != "ready" {
-		return link.ErrUnavailable
-	}
-	return s.place.(snapshots).DeleteSnapshot(ctx, name)
+	return place.Forget(ctx, name)
 }
 
-func (s *Service) finishTemplate(ctx context.Context, p id.Project, t *templateRecord, notify bool) error {
+// Only this worker changes the retirement list. A long-lived lease on one
+// name must not hold up the others, a new build, or new allocations.
+func (s *Service) retireSnapshots(ctx context.Context, k templateKey, place places.Templates, names []string) error {
+	var pending []string
+	var first error
+	for _, name := range names {
+		if err := s.forgetSnapshot(ctx, k, place, name); err != nil {
+			pending = append(pending, name)
+			if first == nil {
+				first = err
+			}
+		}
+	}
+	if len(pending) == len(names) {
+		return first
+	}
+	fault.Point("templates/retire/after-forget")
+	// The draft or next request may have changed during Forget.
+	err := s.db.Write(ctx, func(tx *store.Tx) error {
+		t, err := loadTemplate(tx, k)
+		if err != nil {
+			return err
+		}
+		t.Retiring = pending
+		return s.saveTemplate(tx, k, &t)
+	})
+	return errors.Join(first, err)
+}
+
+func (s *Service) finishTemplate(ctx context.Context, k templateKey, t *templateRecord, notify bool) error {
 	t.Busy = false
 	t.Revision++
 	fault.Point("templates/finish/before-commit")
 	return s.db.Write(ctx, func(tx *store.Tx) error {
-		if err := s.saveTemplate(tx, p, t); err != nil {
+		if err := s.saveTemplate(tx, k, t); err != nil {
 			return err
 		}
 		if !notify || s.handlers.Templates.Notice == nil {
@@ -311,6 +329,6 @@ func (s *Service) finishTemplate(ctx context.Context, p id.Project, t *templateR
 		if t.Error != "" {
 			msg = "Project template build failed. " + t.Error + " See tools project template logs."
 		}
-		return s.handlers.Templates.Notice(tx, p, fmt.Sprintf("template:%s:%d", p, t.Revision), msg)
+		return s.handlers.Templates.Notice(tx, k.project, fmt.Sprintf("template:%s:%s:%d", k.project, k.place, t.Revision), msg)
 	})
 }

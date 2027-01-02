@@ -2,6 +2,7 @@ package hosts
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -26,8 +27,8 @@ type dialPace struct {
 	next time.Time
 }
 
-func (p *dialPace) forHost(h id.Host) *boatDials {
-	return &boatDials{host: h, pace: p}
+func (p *dialPace) forHost(h id.Host) *hostDials {
+	return &hostDials{host: h, pace: p}
 }
 
 func (p *dialPace) wait(ctx context.Context) error {
@@ -55,9 +56,9 @@ func waitUntil(ctx context.Context, at time.Time) error {
 	return ctx.Err()
 }
 
-// The saved-route reconnect and the new-generation pin check take turns
+// The saved-route reconnect and the replacement pin check take turns
 // on the same Host. Only a pin check can interrupt a saved-route dial.
-type boatDials struct {
+type hostDials struct {
 	host id.Host
 	pace *dialPace
 
@@ -67,7 +68,7 @@ type boatDials struct {
 	neededUntil time.Time
 
 	// Accessed only by the caller holding the turn.
-	generation   string
+	route        [sha256.Size]byte
 	retry        time.Time
 	status       int
 	passiveAfter time.Time
@@ -75,7 +76,7 @@ type boatDials struct {
 
 // A pin check passes nil. Wait for the interrupted dial to unwind so there
 // is still only one request in flight. Never hold mu over network I/O.
-func (d *boatDials) acquire(ctx context.Context, interrupt context.CancelFunc) error {
+func (d *hostDials) acquire(ctx context.Context, interrupt context.CancelFunc) error {
 	for ctx.Err() == nil {
 		d.mu.Lock()
 		done := d.done
@@ -97,7 +98,7 @@ func (d *boatDials) acquire(ctx context.Context, interrupt context.CancelFunc) e
 	return ctx.Err()
 }
 
-func (d *boatDials) release() {
+func (d *hostDials) release() {
 	d.mu.Lock()
 	close(d.done)
 	d.done, d.interrupt = nil, nil
@@ -107,20 +108,20 @@ func (d *boatDials) release() {
 // A wake, lease renewal or install needs the saved route even if it was
 // redirecting while idle. Keep ordinary retries available through the wake
 // window. This never overrides Retry-After or the shared dial budget.
-func (d *boatDials) demand() {
+func (d *hostDials) demand() {
 	d.mu.Lock()
 	d.neededUntil = time.Now().Add(90 * time.Second)
 	d.mu.Unlock()
 }
 
-func (d *boatDials) connect(ctx context.Context, endpoint string) (net.Conn, error) {
+func (d *hostDials) connect(ctx context.Context, endpoint string) (net.Conn, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := d.acquire(ctx, cancel); err != nil {
 		return nil, err
 	}
 	defer d.release()
-	// Boat redirects sleeping sandboxes. Don't spend the fleet's request
+	// A sleeping sandbox may redirect. Don't spend the fleet's request
 	// allowance on the same redirect every time the link worker retries.
 	if d.status == http.StatusFound && time.Now().Before(d.passiveAfter) {
 		d.mu.Lock()
@@ -130,7 +131,7 @@ func (d *boatDials) connect(ctx context.Context, endpoint string) (net.Conn, err
 			return nil, handshakeStatus(http.StatusFound)
 		}
 	}
-	return d.open(ctx, endpoint, "")
+	return d.open(ctx, endpoint, false)
 }
 
 // Keep only the status. The provider URL, body and raw WebSocket error can
@@ -156,11 +157,13 @@ func retryAt(now time.Time, value string) time.Time {
 }
 
 // Caller owns the Host turn, never a service or database lock.
-func (d *boatDials) open(ctx context.Context, endpoint, generation string) (net.Conn, error) {
-	// Only a pin check supplies a new generation. An old unavailable
+func (d *hostDials) open(ctx context.Context, endpoint string, checking bool) (net.Conn, error) {
+	// Keep an opaque marker, not a second copy of the private URL.
+	route := sha256.Sum256([]byte(endpoint))
+	// Only a pin check can override a cooldown. An old unavailable
 	// service doesn't delay its replacement, but an explicit rate limit
 	// (429) can cover both routes. A retry of the same check still waits.
-	if generation != "" && generation != d.generation && d.status != http.StatusTooManyRequests {
+	if checking && route != d.route && d.status != http.StatusTooManyRequests {
 		d.retry, d.status = time.Time{}, 0
 	}
 	err := waitUntil(ctx, d.retry)
@@ -180,7 +183,7 @@ func (d *boatDials) open(ctx context.Context, endpoint, generation string) (net.
 		if ctx.Err() != nil && resp == nil {
 			return nil, ctx.Err()
 		}
-		d.generation = generation
+		d.route = route
 		now := time.Now()
 		d.retry = now.Add(time.Second)
 		if resp == nil {
@@ -190,7 +193,7 @@ func (d *boatDials) open(ctx context.Context, endpoint, generation string) (net.
 		if at := retryAt(now, resp.Header.Get("Retry-After")); at.After(d.retry) {
 			d.retry = at
 		}
-		if resp.StatusCode == http.StatusFound && generation == "" {
+		if resp.StatusCode == http.StatusFound && !checking {
 			d.passiveAfter = now.Add(5 * time.Minute)
 		}
 		// One log per status change, not one per retry on a sleeping sandbox.

@@ -11,6 +11,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -25,7 +27,7 @@ func (r registry) Machine(id.Host) (link.Machine, error) { return r.host, nil }
 
 func TestBash(t *testing.T) {
 	ctx := t.Context()
-	db := storetest.Open(t, events.Schema, machines.Schema, commands.Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, machines.Schema, commands.Schema)
 	host := &linktest.Machine{}
 	launched := make(chan link.CommandID, 4)
 	host.AfterStart = func(_ context.Context, c link.CommandID) error {
@@ -36,7 +38,7 @@ func TestBash(t *testing.T) {
 		}
 		return nil
 	}
-	ms := machines.New(db, events.New(), registry{host})
+	ms := machines.New(db, events.New(), registry{host}, placestest.Config())
 	scope := Scope{Agent: "a", Run: "turn"}
 	if err := db.Write(ctx, func(tx *store.Tx) error { var err error; scope.Machine, err = ms.Attach(tx, "h"); return err }); err != nil {
 		t.Fatal(err)

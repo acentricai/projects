@@ -12,6 +12,8 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -50,22 +52,22 @@ func TestPaneAndBashJoinWake(t *testing.T) {
 func testJoinWake(t *testing.T, powerErr error) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	db := storetest.Open(t, events.Schema, machines.Schema, commands.Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, machines.Schema, commands.Schema)
 	check := func(err error) {
 		t.Helper()
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
-	check(db.Write(ctx, func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
-		return err
-	}))
 	r := registry{&linktest.Machine{}, make(chan struct{}, 8), make(chan struct{}, 8)}
 	r.host.SetOnline(false)
-	ms := machines.New(db, events.New(), r)
+	ms := machines.New(db, events.New(), r, placestest.Config())
 	calls, finish := make(chan bool, 2), make(chan error, 1)
-	ms.SetTestPower(calls, finish)
+	place := ms.SetTestPower(t, calls, finish)
+	check(db.Write(ctx, func(tx *store.Tx) error {
+		_, err := tx.Exec(`INSERT INTO machines(place,id,host,token,environment) VALUES(?,'m','h','token','bx_owned')`, place)
+		return err
+	}))
 	check(ms.Start(ctx, machines.Handlers{}))
 	defer ms.Close()
 	jobs := commands.New(db, ms)

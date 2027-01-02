@@ -159,6 +159,12 @@ export interface Choice {
   persistent?: boolean;
 }
 
+export interface ConnectPlace {
+  provider: string;
+  name: string;
+  key: string;
+}
+
 /**
  * Conversation is one page of what the owner and a member wrote to each other, and
  * the member at the same moment. What an agent thinks or does is not part of it.
@@ -271,6 +277,12 @@ export interface EditOwner {
   avatar?: NewAvatar;
   /** Empty means UTC. An unknown one is "invalid". */
   timezone?: string;
+}
+
+export interface EditPlace {
+  revision: string;
+  name?: string;
+  key?: string;
 }
 
 /**
@@ -591,6 +603,28 @@ export interface PersonalMachine {
 /** Phase is a part of a turn. A new one is announced as a change, at most once a second. */
 export type Phase = "starting" | "inference" | "tools" | "compacting" | "settling" | "recovering";
 
+/** Place describes a connection and its use, never its credential. */
+export interface Place {
+  id: string;
+  name: string;
+  provider: string;
+  kind: PlaceKind;
+  owner: string;
+  state: PlaceState;
+  /** The server supplies the key. */
+  managed: boolean;
+  revision: string;
+  sizes: string[];
+  /** A computer already enrolled as a Machine. */
+  machine?: string;
+  machines: number;
+  projects: string[];
+}
+
+export type PlaceKind = "sandbox" | "computer";
+
+export type PlaceState = "connected" | "rejected" | "unavailable" | "disconnected" | "away";
+
 /** Port is a TCP port on which a program on the member's Machine listens. */
 export interface Port {
   port: number;
@@ -888,6 +922,10 @@ export interface Routes {
   "PATCH /v1/owner": { key: false; request: EditOwner; response: Owner };
   "DELETE /v1/personal-machines/{machine}": { key: false };
   "GET /v1/personal-machines": { key: false; response: PersonalMachine[] };
+  "DELETE /v1/places/{place}": { key: false };
+  "PATCH /v1/places/{place}": { key: false; request: EditPlace; response: Place };
+  "GET /v1/places": { key: false; response: Place[] };
+  "POST /v1/places": { key: true; request: ConnectPlace; response: Place };
   "GET /v1/projects/{project}/accounts/{account}/models/{model}": { key: false; response: Model };
   "GET /v1/projects/{project}/accounts/{account}/models": { key: false; response: Model[] };
   "PUT /v1/projects/{project}/accounts/{account}": { key: false; request: EditProjectGrants; response: ProjectGrants };

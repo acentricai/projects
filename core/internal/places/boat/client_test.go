@@ -270,18 +270,14 @@ func TestBoatAccountValidation(t *testing.T) {
 			t.Error("wrong Boat path")
 		}
 	})
-	if _, err := b.Verify(t.Context(), "boat_bad"); !errors.Is(err, link.ErrDenied) {
+	b.key = "boat_bad"
+	if _, err := b.Check(t.Context()); !errors.Is(err, problem.Denied) {
 		t.Fatal(err)
 	}
-	name, err := b.Verify(t.Context(), "boat_good")
-	check(t, err)
-	if name != "user@example.test" || b.key != "secret-key" {
-		t.Fatal("unexpected validation side effect")
-	}
-	b.SetKey("boat_good")
+	b.key = "boat_good"
 	info, err := b.Check(t.Context())
 	check(t, err)
-	if info.Owner != name || len(info.Sizes) != 4 || info.Sizes[0] != "small" || info.Version != "" || info.Computer != nil {
+	if info.Owner != "user@example.test" || len(info.Sizes) != 4 || info.Sizes[0] != "small" || info.Version != "" || info.Computer != nil {
 		t.Fatal(info)
 	}
 	check(t, b.call(t.Context(), "GET", "", nil, nil))
@@ -313,7 +309,8 @@ func TestNoRedirectOrErrorBody(t *testing.T) {
 		w.WriteHeader(307)
 		fmt.Fprint(w, "provider body")
 	})
-	if _, err := b.Verify(t.Context(), "boat_test"); !errors.Is(err, link.ErrUnavailable) || strings.Contains(err.Error(), "provider body") {
+	b.key = "boat_test"
+	if _, err := b.Check(t.Context()); !errors.Is(err, problem.Unavailable) || strings.Contains(err.Error(), "provider body") {
 		t.Fatal("unexpected provider error")
 	}
 }

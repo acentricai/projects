@@ -13,6 +13,8 @@ import (
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/core/internal/workflows"
@@ -20,10 +22,10 @@ import (
 )
 
 func TestMachineLifecycleOperator(t *testing.T) {
-	db := storetest.Open(t, events.Schema, machines.Schema)
+	db := storetest.Open(t, events.Schema, places.Schema, machines.Schema)
 	host := &linktest.Machine{}
 	host.SetOnline(false)
-	ms := machines.New(db, events.New(), commandRegistry{host})
+	ms := machines.New(db, events.New(), commandRegistry{host}, placestest.Config())
 	var attached, managed, free id.Machine
 	project := id.New[id.Project]()
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
@@ -89,11 +91,11 @@ func TestMachineLifecycleOperator(t *testing.T) {
 }
 
 func TestDisconnectRejectsBusyAndManagedMachines(t *testing.T) {
-	db := storetest.Open(t, events.Schema, hosts.Schema, machines.Schema)
+	db := storetest.Open(t, events.Schema, hosts.Schema, places.Schema, machines.Schema)
 	log := events.New()
 	hs, err := hosts.New(db, storetest.Dir(t))
 	check(t, err)
-	ms := machines.New(db, log, hs)
+	ms := machines.New(db, log, hs, placestest.Config())
 	var managed, personal id.Machine
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
 		var err error

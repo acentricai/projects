@@ -21,6 +21,8 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/network"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -42,9 +44,9 @@ type projectTest struct {
 
 func projectFixture(t *testing.T) *projectTest {
 	t.Helper()
-	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, machines.Schema, network.Schema, team.Schema, loop.Schema, automations.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, places.Schema, machines.Schema, network.Schema, team.Schema, loop.Schema, automations.Schema)
 	log := events.New()
-	s := &projectTest{db: db, log: log, mux: http.NewServeMux(), ms: machines.New(db, log, commandRegistry{&linktest.Machine{}}), group: team.New(log)}
+	s := &projectTest{db: db, log: log, mux: http.NewServeMux(), ms: machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config()), group: team.New(log)}
 	model := scripted.New(nil)
 	s.ac = accounts.New(db, log, map[string]accounts.Factory{scripted.Model: model.Open})
 	t.Cleanup(s.ac.Close)

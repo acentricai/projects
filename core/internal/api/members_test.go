@@ -21,6 +21,8 @@ import (
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
 	"github.com/acentricai/projects/core/internal/network"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
@@ -31,7 +33,7 @@ import (
 )
 
 func TestOwnerMembers(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, places.Schema, machines.Schema, commands.Schema, network.Schema, team.Schema, loop.Schema, messages.Schema, automations.Schema)
 	log := events.New()
 	turns := make(chan *scripted.Turn, 1)
 	model := scripted.New(func(x *scripted.Turn) {
@@ -47,7 +49,7 @@ func TestOwnerMembers(t *testing.T) {
 	check(t, err)
 	engine, err := loop.New(t.Context(), db, log, ac)
 	check(t, err)
-	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}})
+	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config())
 	mail, err := messages.Open(t.Context(), db, log, engine, ms, storetest.Dir(t))
 	check(t, err)
 	work := workflows.Members{Machines: ms, Mail: workflows.Mail{DB: db, Log: log, Accounts: ac, Team: team.New(log), Loop: engine, Messages: mail,

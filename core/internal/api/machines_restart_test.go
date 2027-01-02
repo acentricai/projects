@@ -11,6 +11,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -19,14 +21,14 @@ import (
 )
 
 func TestRestartAuthority(t *testing.T) {
-	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, machines.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, places.Schema, machines.Schema)
 	log := events.New()
 	model := scripted.New(func(*scripted.Turn) {})
 	ac := accounts.New(db, log, map[string]accounts.Factory{scripted.Model: model.Open})
 	defer ac.Close()
 	account, err := ac.Register(t.Context(), scripted.Model, "Test", storetest.Dir(t))
 	check(t, err)
-	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}})
+	ms := machines.New(db, log, commandRegistry{&linktest.Machine{}}, placestest.Config())
 	var owner team.Subject
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
 		m, err := ms.Attach(tx, "personal")
@@ -69,7 +71,7 @@ func TestRestartAuthority(t *testing.T) {
 	request(route, "", yes, 400)
 	request(route, "k", "{}", 400)
 	request(strings.Replace(route, string(owner.Project), string(id.New[id.Project]()), 1), "k", yes, 404)
-	if !strings.Contains(request(route, "k", yes, 400), "Boat") {
+	if !strings.Contains(request(route, "k", yes, 400), "place") {
 		t.Fatal("wrong reason for personal Manager")
 	}
 }

@@ -24,8 +24,8 @@ var modules = map[string]module{
 	"provider":    {"internal/runtimes"},
 	"accounts":    {"store events provider provider/codex provider/claude provider/antigravity internal/runtimes"},
 	"hosts":       {"store link internal/release"},
-	"places":      {"link hosts"},
-	"machines":    {"store events link hosts places places/boat"},
+	"places":      {"store link hosts"},
+	"machines":    {"store events link hosts places"},
 	"commands":    {"store link machines"},
 	"team":        {"store events accounts"},
 	"loop":        {"store events provider accounts team"},
@@ -35,10 +35,10 @@ var modules = map[string]module{
 	"automations": {"store events team messages commands"},
 	"github":      {"store events link"},
 
-	"workflows": {"store events accounts hosts machines commands commands/bash team loop messages resources network automations"},
+	"workflows": {"store events accounts hosts places machines commands commands/bash team loop messages resources network automations"},
 	"tools":     {"* commands/bash link"},
 	"api":       {"* link core/api"},
-	"app":       {"* tools api commands/bash core/api"},
+	"app":       {"* tools api commands/bash core/api places/boat places/personal"},
 }
 
 func (m module) mayUse(name string) bool {

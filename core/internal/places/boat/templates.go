@@ -6,74 +6,118 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/internal/link"
 )
 
-type SavedSnapshot struct {
-	Name            string
-	Status          string
-	SourceSandboxID string
-	SnapshotID      string
-}
+var _ places.Templates = (*Client)(nil)
 
 var snapshotName = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,62}$")
+
+type snapshot struct {
+	Name, Status, SourceSandboxID, SnapshotID string
+}
 
 func (b *Client) snapshots(ctx context.Context, method, path string, body, reply any) error {
 	return b.request(ctx, strings.TrimSuffix(b.base, "/sandboxes")+"/saved-snapshots", method, path, body, reply)
 }
 
-func (b *Client) Snapshot(ctx context.Context, name string) (SavedSnapshot, error) {
-	var result struct{ Snapshot SavedSnapshot }
+func (b *Client) snapshot(ctx context.Context, name string) (snapshot, error) {
+	var result struct{ Snapshot snapshot }
 	if !snapshotName.MatchString(name) {
-		return SavedSnapshot{}, link.ErrInvalid
+		return snapshot{}, problem.Invalid
 	}
-	err := b.snapshots(ctx, http.MethodGet, "/"+name, nil, &result)
-	if err == nil && (result.Snapshot.Name != name || result.Snapshot.Status == "") {
-		err = link.ErrUnavailable
+	if err := b.snapshots(ctx, http.MethodGet, "/"+name, nil, &result); err != nil {
+		return snapshot{}, placeError(err)
 	}
-	return result.Snapshot, err
+	if result.Snapshot.Name != name || result.Snapshot.Status == "" {
+		return snapshot{}, problem.Unavailable
+	}
+	return result.Snapshot, nil
 }
 
-func (b *Client) SaveSnapshot(ctx context.Context, name, id, token string) error {
+// A name belongs to one build. Boat reports the source sandbox even during
+// a save, so a lost reply doesn't require a second POST or a second build.
+func (b *Client) Save(ctx context.Context, r places.Ref, name string) error {
 	if !snapshotName.MatchString(name) {
-		return link.ErrInvalid
+		return problem.Invalid
 	}
-	if err := b.owned(ctx, id, token); err != nil {
+	if err := b.owned(ctx, r.ID, r.Key); err != nil {
+		return placeError(err)
+	}
+	prev, err := b.snapshot(ctx, name)
+	if err == nil {
+		if prev.SourceSandboxID != r.ID {
+			return problem.Conflict
+		}
+		return nil
+	}
+	if !errors.Is(err, problem.NotFound) {
 		return err
 	}
-	return b.snapshots(ctx, http.MethodPost, "", map[string]any{"name": name, "sandboxId": id, "exact": true}, nil)
+	body := map[string]any{"name": name, "sandboxId": r.ID, "exact": true}
+	return placeError(b.snapshots(ctx, http.MethodPost, "", body, nil))
 }
 
-func (b *Client) DeleteSnapshot(ctx context.Context, name string) error {
+func (b *Client) Saved(ctx context.Context, name string) (places.Progress, error) {
+	snap, err := b.snapshot(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	switch snap.Status {
+	case "saving":
+		return places.Saving, nil
+	case "ready":
+		if snap.SnapshotID != "" {
+			return places.Saved, nil
+		}
+	case "failed":
+		return places.Failed, nil
+	}
+	return "", problem.Unavailable
+}
+
+func (b *Client) Forget(ctx context.Context, name string) error {
 	if !snapshotName.MatchString(name) {
-		return link.ErrInvalid
+		return problem.Invalid
 	}
 	err := b.snapshots(ctx, http.MethodDelete, "/"+name, nil, nil)
 	if errors.Is(err, link.ErrNotFound) {
 		return nil
 	}
-	return err
+	return placeError(err)
 }
 
-// BuildFailure is safe for the project log; never surface raw transport errors.
-type BuildFailure struct{ ExitCode int }
-
-func (f BuildFailure) Error() string {
-	return fmt.Sprintf("Build script exited with status %d", f.ExitCode)
+// Replace longer values first when one secret is a prefix of another.
+func redactions(env map[string]string) *strings.Replacer {
+	var values []string
+	for _, v := range env {
+		if v != "" {
+			values = append(values, v)
+		}
+	}
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	var pairs []string
+	for _, v := range values {
+		pairs = append(pairs, v, "[redacted]")
+	}
+	return strings.NewReplacer(pairs...)
 }
 
-// RunBuild uses a bare sandbox. Neither a Host nor a Core identity is
-// installed. Boat excludes command stdin and env from command history.
-// The bounded output callback gets the latest tail, never the environment.
-func (b *Client) RunBuild(ctx context.Context, id, token, script string, env map[string]string, output func(string) error) error {
-	if err := b.maintain(ctx, id, token, true, boatLeaseSeconds); err != nil {
+// Run uses a bare sandbox. Neither a Host nor a Core identity is installed.
+// Boat excludes command stdin and env from command history.
+func (b *Client) Run(ctx context.Context, r places.Ref, script string, env map[string]string, output func(string) error) error {
+	const lease = boatLeaseSeconds * time.Second
+	if err := b.KeepAwake(ctx, r, lease, true); err != nil {
 		return err
 	}
 	var start struct{ ProcessID int }
-	path := "/" + id + "/commands"
+	path := "/" + r.ID + "/commands"
 	// Boat supplies stdin as a socket. Read it once into a private file
 	// outside the snapshot so commands cannot consume subsequent script lines.
 	const command = `set -e
@@ -83,16 +127,17 @@ cat > "$script"
 bash -eo pipefail "$script" </dev/null`
 	body := map[string]any{"command": command, "stdin": script + "\n", "env": env, "detached": true}
 	if err := b.call(ctx, "POST", path, body, &start); err != nil {
-		return err
+		return placeError(err)
 	}
 	if start.ProcessID < 1 {
-		return link.ErrUnavailable
+		return problem.Unavailable
 	}
 	path += fmt.Sprintf("/%d?tailBytes=32768", start.ProcessID)
+	redact := redactions(env)
 	renew := time.Now().Add(45 * time.Second)
 	for {
 		if time.Now().After(renew) {
-			if err := b.maintain(ctx, id, token, true, boatLeaseSeconds); err != nil {
+			if err := b.KeepAwake(ctx, r, lease, true); err != nil {
 				return err
 			}
 			renew = time.Now().Add(45 * time.Second)
@@ -102,30 +147,24 @@ bash -eo pipefail "$script" </dev/null`
 			ExitCode               *int
 		}
 		if err := b.call(ctx, "GET", path, nil, &result); err != nil {
-			return err
+			return placeError(err)
 		}
-		logs := result.Stdout + result.Stderr
-		for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
-			if secret := env[name]; secret != "" {
-				logs = strings.ReplaceAll(logs, secret, "[redacted]")
-			}
-		}
-		if err := output(logs); err != nil {
+		if err := output(redact.Replace(result.Stdout + result.Stderr)); err != nil {
 			return err
 		}
 		switch result.Status {
 		case "exited":
 			if result.ExitCode == nil {
-				return link.ErrUnavailable
+				return problem.Unavailable
 			}
 			if *result.ExitCode != 0 {
-				return BuildFailure{*result.ExitCode}
+				return places.ExitError{Code: *result.ExitCode}
 			}
 			// Keep compute available for the asynchronous save.
-			return b.maintain(ctx, id, token, false, idleSeconds)
+			return b.KeepAwake(ctx, r, idleSeconds*time.Second, false)
 		case "running":
 		default:
-			return errors.New("Boat lost the build process")
+			return problem.Unavailable
 		}
 		select {
 		case <-ctx.Done():

@@ -55,7 +55,11 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 			if active {
 				duration = 2 * time.Minute
 			}
-			err = s.place.KeepAwake(ctx, places.Ref{ID: environment, Key: token}, duration, active)
+			service, e := s.machinePlace(ctx, id)
+			err = e
+			if err == nil {
+				err = service.KeepAwake(ctx, places.Ref{ID: environment, Key: token}, duration, active)
+			}
 			if err == nil && active && !waking {
 				s.refreshRoute(ctx, id, environment, token)
 			}
@@ -226,7 +230,7 @@ func (s *Service) refreshRoute(ctx context.Context, m id.Machine, environment, t
 
 func (s *Service) verifyRoute(ctx context.Context, m id.Machine, environment, token string) {
 	registry, ok := s.hosts.(interface {
-		RefreshBoat(context.Context, id.Host, string) error
+		RefreshRoute(context.Context, id.Host, string) error
 	})
 	if !ok {
 		return
@@ -236,14 +240,18 @@ func (s *Service) verifyRoute(ctx context.Context, m id.Machine, environment, to
 	if err != nil || s.hostStatus(h).Online {
 		return
 	}
-	endpoint, err := s.place.Address(ctx, places.Ref{ID: environment, Key: token})
+	service, err := s.machinePlace(ctx, m)
+	if err != nil {
+		return
+	}
+	endpoint, err := service.Address(ctx, places.Ref{ID: environment, Key: token})
 	if err == nil && endpoint != "" {
 		// A changed generation makes the saved URL useless. The first
 		// 10-second pin check can expire before the Host starts listening.
 		// Retry that check, not the command, and never bypass a rejected pin.
 		for ctx.Err() == nil && !s.hostStatus(h).Online {
-			err = registry.RefreshBoat(ctx, h, endpoint)
-			if err == nil || errors.Is(err, problem.Conflict) || errors.Is(err, link.ErrDenied) || errors.Is(err, link.ErrInvalid) {
+			err = registry.RefreshRoute(ctx, h, endpoint)
+			if err == nil || errors.Is(err, problem.Conflict) || errors.Is(err, problem.Invalid) || errors.Is(err, link.ErrDenied) || errors.Is(err, link.ErrInvalid) {
 				break
 			}
 			select {

@@ -12,6 +12,8 @@ import (
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/provider"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
@@ -35,9 +37,9 @@ func testProvisioning(t *testing.T, creator team.Role) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	db := storetest.Open(t, events.Schema, accounts.Schema, machines.Schema, team.Schema, loop.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, places.Schema, machines.Schema, team.Schema, loop.Schema)
 	log := events.New()
-	ms := machines.New(db, log, nil)
+	ms := machines.New(db, log, nil, placestest.Config())
 	ac := accounts.New(db, log, map[string]accounts.Factory{scripted.Model: func(context.Context, provider.Profile) (provider.Provider, error) {
 		return scripted.New(nil), nil
 	}})

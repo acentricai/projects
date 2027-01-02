@@ -14,15 +14,15 @@ import (
 // project, and the table that the column names. See "A project can move" in
 // docs/architecture.md.
 var belongs = map[string]string{
-	"accounts":         "core",
-	"changes":          "core", // For screens. Another Core announces everything anew.
-	"github":           "core",
-	"hosts":            "core",
-	"install_links":    "core",
-	"machine_defaults": "core",
-	"owner":            "core",
-	"receipts":         "core",
-	"schema_files":     "core",
+	"accounts":      "core",
+	"changes":       "core", // For screens. Another Core announces everything anew.
+	"github":        "core",
+	"hosts":         "core",
+	"install_links": "core",
+	"owner":         "core",
+	"places":        "core",
+	"receipts":      "core",
+	"schema_files":  "core",
 
 	"projects":        "id projects",
 	"agents":          "member members",

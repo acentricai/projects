@@ -43,7 +43,7 @@ type Service struct {
 
 type binding struct {
 	machine        *remote.ManagedMachine
-	dials          *boatDials
+	dials          *hostDials
 	epoch          string
 	reverse        bool
 	cancel         context.CancelFunc
@@ -135,7 +135,7 @@ func (s *Service) sync() error {
 	for host, r := range records {
 		ctx, cancel := context.WithCancel(s.ctx)
 		var dial remote.Dialer
-		var dials *boatDials
+		var dials *hostDials
 		if r.endpoint != "" {
 			dials = s.pace.forHost(host)
 			dial = func(ctx context.Context) (net.Conn, error) { return dials.connect(ctx, r.endpoint) }

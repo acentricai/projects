@@ -15,6 +15,8 @@ import (
 	"github.com/acentricai/projects/core/internal/loop"
 	"github.com/acentricai/projects/core/internal/machines"
 	"github.com/acentricai/projects/core/internal/messages"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/provider/scripted"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -32,10 +34,10 @@ type office struct {
 func fixture(t *testing.T) *office {
 	t.Helper()
 	log := events.New()
-	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, machines.Schema, commands.Schema, Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, team.Schema, loop.Schema, messages.Schema, places.Schema, machines.Schema, commands.Schema, Schema)
 	l, err := loop.New(t.Context(), db, log, nil)
 	must(t, err)
-	ms := machines.New(db, log, nil)
+	ms := machines.New(db, log, nil, placestest.Config())
 	o := &office{t: t, Service: New(db, log, messages.New(log, l), commands.New(db, ms), ms.Ready), people: team.New(log), loop: l}
 	ac := accounts.New(db, log, map[string]accounts.Factory{"scripted": scripted.New(nil).Open})
 	t.Cleanup(ac.Close)
