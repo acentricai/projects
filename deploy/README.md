@@ -150,10 +150,12 @@ with it any more.** The file `data` in a release is the number of the newest
 data it can read, also shown by `core data`. Every upgrade first makes its
 changes in a copy of the database, while the running release goes on working.
 If that fails, nothing has been stopped or changed. If the new release then still
-fails to start, and the previous one can't read the data any more, the installer
-stops both services and prints two ways on: install a release that fixes it, or
-return to the copy from just before the upgrade, with the exact commands.
-Returning loses everything that happened after that copy.
+fails to start, the installer stops it and looks at the database. Only if the
+previous release can read it, that one starts again. Otherwise both stay stopped,
+and there are two ways on: install a release that fixes it, or return to the
+previous release and the copy from just before the upgrade, with the command that
+the installer prints. Returning loses everything that happened after that copy.
+The state of the failed upgrade is kept beside it, until you delete it.
 
 ### Daily and manual backups
 

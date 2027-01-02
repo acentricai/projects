@@ -371,6 +371,9 @@ INSERT INTO new SELECT id, text FROM notes%s; DROP TABLE notes; ALTER TABLE new 
 		t.Fatal("the previous version opened it", err)
 	}
 	check(t, Try(t.Context(), dir, next)) // Nothing was changed by that.
+	if err := Try(t.Context(), privateDir(t), next); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("tried a database that isn't there", err)
+	}
 }
 
 func TestDataNumbers(t *testing.T) {
@@ -396,6 +399,17 @@ func TestDataNumbers(t *testing.T) {
 		if got != c.want || (err == nil) != (c.want > 0) {
 			t.Errorf("%v: got %d, %v", c, got, err)
 		}
+	}
+
+	// Tests of a module open only what it needs.
+	check(t, open(t, privateDir(t), module("a", "SELECT 1", "-- data: 3\nSELECT 1")).Close())
+
+	// The tables of the store count too.
+	before := own
+	defer func() { own = before }()
+	own = module("store", "SELECT 1", "-- data: 2\nSELECT 1")
+	if got, err := Data(module("a", "SELECT 1")); got != 2 || err != nil {
+		t.Error(got, err)
 	}
 }
 

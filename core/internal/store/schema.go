@@ -8,7 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -46,33 +50,13 @@ func data(text string) (int, error) {
 	return strconv.Atoi(m[1])
 }
 
-// Data returns the highest number of the schemas, which is also the newest data
-// that they can read. It fails if two files share a number or one is missing.
+// Data returns the number of the newest data that a version with these schemas can
+// read. It wants the schemas of all modules, and fails if two files share a number
+// or one is missing.
 func Data(schemas ...Schema) (int, error) {
-	from := map[int]string{1: "the beginning"}
-	for _, s := range schemas {
-		names, err := fs.Glob(s.Files, "schema/*.sql")
-		if err != nil {
-			return 0, err
-		}
-		for _, name := range names {
-			text, err := fs.ReadFile(s.Files, name)
-			if err != nil {
-				return 0, err
-			}
-			where := s.Module + ", " + name
-			n, err := data(string(text))
-			if err != nil {
-				return 0, fmt.Errorf("%s: %w", where, err)
-			}
-			if n == 0 {
-				continue
-			}
-			if other, taken := from[n]; taken {
-				return 0, fmt.Errorf("%s and %s both have the data number %d", other, where, n)
-			}
-			from[n] = where
-		}
+	from, err := numbers(append([]Schema{own}, schemas...))
+	if err != nil {
+		return 0, err
 	}
 	for n := range len(from) {
 		if _, ok := from[n+1]; !ok {
@@ -82,15 +66,47 @@ func Data(schemas ...Schema) (int, error) {
 	return len(from), nil
 }
 
+// numbers says where each data number comes from. Tests open a database with the
+// schemas of a few modules only, so some can be missing.
+func numbers(schemas []Schema) (map[int]string, error) {
+	from := map[int]string{1: "the beginning"}
+	for _, s := range schemas {
+		names, err := fs.Glob(s.Files, "schema/*.sql")
+		if err != nil {
+			return nil, err
+		}
+		for _, name := range names {
+			text, err := fs.ReadFile(s.Files, name)
+			if err != nil {
+				return nil, err
+			}
+			where := s.Module + ", " + name
+			n, err := data(string(text))
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", where, err)
+			}
+			if n == 0 {
+				continue
+			}
+			if other, taken := from[n]; taken {
+				return nil, fmt.Errorf("%s and %s both have the data number %d", other, where, n)
+			}
+			from[n] = where
+		}
+	}
+	return from, nil
+}
+
 // apply runs the files a database does not have yet, each in its own transaction.
 func apply(ctx context.Context, db *sql.DB, schemas []Schema) error {
 	const versions = `CREATE TABLE IF NOT EXISTS schema_files (
  module TEXT NOT NULL, file TEXT NOT NULL, digest BLOB NOT NULL, PRIMARY KEY (module, file)
 ) STRICT, WITHOUT ROWID`
-	newest, err := Data(schemas...)
+	from, err := numbers(schemas)
 	if err != nil {
 		return err
 	}
+	newest := slices.Max(slices.Collect(maps.Keys(from)))
 	var have int
 	if err := db.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&have); err != nil {
 		return err
@@ -192,6 +208,10 @@ func intact(ctx context.Context, q interface {
 // Try applies the schemas to a copy of a database and checks the result. An
 // upgrade does this first, while the previous version is still at work.
 func Try(ctx context.Context, dir string, schemas ...Schema) (err error) {
+	// Open would create a new one, and that always works.
+	if _, err := os.Stat(filepath.Join(dir, "core.db")); err != nil {
+		return err
+	}
 	d, err := Open(ctx, dir, schemas...)
 	if err != nil {
 		return err

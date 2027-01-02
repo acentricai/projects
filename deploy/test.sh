@@ -53,39 +53,61 @@ backup=(/var/backups/projects/*.tar.gz)
 [[ $(stat -c %a "${backup[0]}") = 600 ]]
 tar -tzf "${backup[0]}" var/lib/projects-core/{core.db,test-attachment} var/lib/projects-gateway "${release#/}/hosts" >/dev/null
 
-# A candidate that cannot change the database stops nothing.
-stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
-cp -a "$release/." "$stage/"
-printf '%040d\n' 2 > "$stage/commit"
-printf '#!/bin/sh\necho "no such column" >&2\nexit 1\n' > "$stage/core"
+# Candidates that cannot change the database, or not even copy it, stop nothing.
 running=$(systemctl show -p MainPID --value projects-core projects-gateway)
-if bash "$stage/manage.sh" install; then fail 'An upgrade without a working database succeeded'; fi
-[[ $(systemctl show -p MainPID --value projects-core projects-gateway) = "$running" ]]
-[[ -z $(find /var/lib -maxdepth 1 -name '.projects-try.*') ]]
+for part in core backup.py; do
+    stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
+    cp -a "$release/." "$stage/"
+    printf '%040d\n' 2 > "$stage/commit"
+    case $part in
+        core) printf '#!/bin/sh\necho "no such column" >&2\nexit 1\n' > "$stage/core" ;;
+        backup.py) echo 'raise SystemExit("not enough space")' > "$stage/backup.py" ;;
+    esac
+    if bash "$stage/manage.sh" install >"$work/output" 2>&1; then fail 'An upgrade without a working database succeeded'; fi
+    grep -q 'Nothing was changed' "$work/output"
+    [[ $(systemctl show -p MainPID --value projects-core projects-gateway) = "$running" ]]
+    [[ -z $(find /var/lib -maxdepth 1 -name '.projects-try.*') ]]
+    rm -rf "$root/releases/$(printf '%040d' 2)"*
+done
 assert_running
 
-# A candidate that changes the database for good and then fails. The previous
-# release must not touch it, and the steps on the screen must lead back.
-stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
-cp -a "$release/." "$stage/"
-printf '%040d\n' 3 > "$stage/commit"
-echo 2 > "$stage/data"
-cat > "$stage/core" <<'CORE'
-#!/bin/sh
-[ "$1" = try ] && exec /usr/bin/test -f "$2/core.db"
-exec python3 -c 'import sqlite3, sys
-sqlite3.connect("/var/lib/projects-core/core.db").execute("PRAGMA user_version=2")
-sys.exit(1)'
+# Upgrades the accepted release to one whose Core never gets ready and runs the
+# given Python code when it is stopped. The previous release must not start on what
+# that leaves behind, and the command on the screen must lead back.
+return_from() {
+    local previous stage
+    previous=$(readlink "$root/accepted")
+    stage=$(mktemp -d "$root/releases/.stage.XXXXXXXX")
+    cp -a "$previous/." "$stage/"
+    printf '%040d\n' 3 > "$stage/commit"
+    echo 2 > "$stage/data"
+    { printf '#!/usr/bin/python3 -I\nchange = """%s"""\n' "$1"; cat <<'CORE'; } > "$stage/core"
+import signal, sqlite3, sys
+from pathlib import Path
+if sys.argv[1] == 'try':
+    sys.exit(not Path(sys.argv[2], 'core.db').is_file())
+db = Path('/var/lib/projects-core/core.db')
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+signal.sigwait([signal.SIGTERM])
+exec(change)
 CORE
-if bash "$stage/manage.sh" install >"$work/output" 2>&1; then fail 'A release that fails to start succeeded'; fi
-if systemctl is-active --quiet projects-core; then fail 'The previous release runs on newer data'; fi
-if runuser -u projects-core -- "$release/core" -state /var/lib/projects-core -client /run/none 2>"$work/refused"; then fail 'Opened newer data'; fi
-grep -q 'a newer version has changed this database' "$work/refused"
-sed -n 's/^  sudo //p' "$work/output" > "$work/steps"
-[[ $(wc -l < "$work/steps") = 6 ]]
-bash -e "$work/steps"
+    if bash "$stage/manage.sh" install >"$work/output" 2>&1; then fail 'A release that fails to start succeeded'; fi
+    if systemctl is-active --quiet projects-core; then fail 'The previous release runs on newer data'; fi
+    [[ $(readlink "$root/accepted") = "$previous" && $(readlink "$root/current") != "$previous" ]]
+    if bash "$previous/manage.sh" backup; then fail 'Backed up an unfinished upgrade'; fi
+    if systemctl is-active --quiet projects-core; then fail 'A backup started the previous release on newer data'; fi
+    sed -n 's/^  sudo //p' "$work/output" > "$work/steps"
+    [[ $(wc -l < "$work/steps") = 1 ]]
+    bash -e "$work/steps"
+    [[ $(readlink "$root/current") = "$previous" && $(readlink "$root/accepted") = "$previous" ]]
+    bash "$previous/manage.sh" healthy
+}
+return_from 'sqlite3.connect(db).execute("PRAGMA user_version=2")'
 assert_running
-rm -rf /var/lib/projects-{core,gateway}.failed
+newer=(/var/lib/projects-core.*)
+if runuser -u projects-core -- "$release/core" -state "${newer[0]}" -client /run/none 2>"$work/refused"; then fail 'Opened newer data'; fi
+grep -q 'a newer version has changed this database' "$work/refused"
+rm -rf /var/lib/projects-{core,gateway}.*
 
 # State after a hard interruption between the two atomic renames.
 ln -sfn "$root/releases/$(printf '%040d' 1)" "$root/current"
@@ -155,6 +177,9 @@ bash "$stage/manage.sh" install --tls-port 18443 projects.example.test
 probe=(curl -ksS --noproxy '*' --max-time 5 --connect-to projects.example.test:443:127.0.0.1:18443 -o /dev/null -w '%{http_code}')
 [[ $("${probe[@]}" https://projects.example.test/pair) = 200 ]]
 [[ $("${probe[@]}" https://projects.example.test/machine/connect) = 403 ]]
+# Also with the proxy, and if nobody can tell what happened to the database.
+return_from 'db.rename(db.with_name("gone"))'
+[[ $("${probe[@]}" https://projects.example.test/pair) = 200 ]]
 # A tab from before the upgrade still gets its script files.
 [[ $("${probe[@]}" "https://projects.example.test/assets/$script") = 200 ]]
 # Check that a Host release resolves and uses the public address. Never print the link.

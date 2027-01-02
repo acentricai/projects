@@ -74,20 +74,25 @@ healthy() {
     fail 'Startup check failed; see journalctl -u projects-core -u projects-gateway -u projects-caddy'
 }
 
-# Whether a release can work with the database as it is now. Releases from before
-# there were data numbers read the first one.
-reads() {
-    local have
+# Whether the previous release may run again. Only if the database could be read
+# and has not been changed for good. The new release may be changing it right now,
+# so it is stopped first. Releases from before there were data numbers read the
+# first one. Every step is checked here: in a condition, Bash ignores "set -e".
+can_go_back() {
+    local have reads
+    "${ctl[@]}" stop projects-gateway projects-core || return 1
     have=$(python3 -I - "$state/projects-core/core.db" <<'PY'
 import sqlite3, sys
 from pathlib import Path
 print(sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True).execute('PRAGMA user_version').fetchone()[0])
 PY
-)
-    (( have <= $(cat "$1/data" 2>/dev/null || echo 1) ))
+    ) || return 1
+    reads=$(cat "$previous/data" 2>/dev/null || echo 1)
+    [[ $have =~ ^[0-9]+$ && $reads =~ ^[0-9]+$ ]] && (( have <= reads ))
 }
 
 # The new release changes a copy of the database first. Nothing is stopped yet.
+# Never call it in a condition: it relies on "set -e".
 rehearse() (
     copy=$(mktemp -d "$state/.projects-try.XXXXXXXX")
     trap 'rm -rf "$copy"' EXIT
@@ -144,44 +149,62 @@ select_release() {
 }
 
 recover() {
-    if [[ -n $previous ]] && ! reads "$previous"; then
-        "${ctl[@]}" stop "${units[@]}" || :
-        how_to_return >&2
-    elif [[ -n $previous ]]; then
-        echo "Restoring $previous" >&2
-        select_release "$previous"
-    else
+    if [[ -z $previous ]]; then
         "${ctl[@]}" disable --now projects-backup.timer || :
         "${ctl[@]}" disable --now "${units[@]}" || :
         rm -f "$root/current"
+    elif can_go_back; then
+        echo "Restoring $previous" >&2
+        select_release "$previous"
+        rm -f "$root/before-upgrade"
+    else
+        "${ctl[@]}" stop "${units[@]}" || :
+        how_to_return >&2
     fi
 }
 
 how_to_return() {
-    local sudo='sudo ' name
+    local sudo='sudo '
     if (( EUID != 0 )); then sudo=; fi
     echo "
-The new release did not start, but it has already changed the database, so the
-previous one can't work with it any more. Both services are stopped. Nothing is lost.
+The new release did not start, and the previous one can't work with the database
+as it is now. Both are stopped. Nothing is lost.
 
-Either install a release that fixes this, in the usual way.
+Either install a release that fixes this, in the usual way."
+    if [[ -f $root/before-upgrade ]]; then
+        echo "
+Or return to the previous release and the copy from just before the upgrade. What
+happened after that is lost, and commands and paid work from then may run again:
 
-Or return to the copy from just before the upgrade. Everything that happened
-after that is lost. Commands and paid work from then may run a second time:
+  ${sudo}bash ${release:-$(readlink "$root/current")}/manage.sh return
 "
-    echo "  $sudo${ctl[*]} stop projects-gateway projects-core"
+    fi
+}
+
+# Everything that can fail for lack of space comes before the first change, and it
+# can be repeated after an interruption.
+return_to_copy() {
+    local copy name stamp
+    [[ -n $previous && -f $root/before-upgrade ]] || fail 'There is no failed upgrade to return from'
+    copy=$(mktemp -d "$state/.projects-return.XXXXXXXX")
+    # shellcheck disable=SC2064
+    trap "rm -rf '$copy'" EXIT
+    tar -C "$copy" -xzf "$(cat "$root/before-upgrade")" "${state#/}"/projects-{core,gateway}
+    "${ctl[@]}" stop projects-gateway projects-core
+    stamp=$(date -u +%Y%m%dT%H%M%SZ)
     for name in projects-core projects-gateway; do
-        echo "  ${sudo}mv $state/$name $state/$name.failed"
+        if [[ -e $state/$name ]]; then mv "$state/$name" "$state/$name.$stamp"; fi
+        mv "$copy/${state#/}/$name" "$state/$name"
     done
-    echo "  ${sudo}tar -C / -xzf $(cat "$root/before-upgrade") ${state#/}/projects-core ${state#/}/projects-gateway"
-    echo "  ${sudo}ln -sfn $previous $root/current"
-    echo "  $sudo${ctl[*]} start projects-core projects-gateway"
+    select_release "$previous"
+    rm "$root/before-upgrade"
+    echo "Running $previous again. The state of the failed upgrade is in $state/projects-*.$stamp"
 }
 
 case ${1:-} in
     healthy) healthy; exit ;;
-    install|backup|daily) ;;
-    *) fail "Usage: bash $0 backup|daily" ;;
+    install|backup|daily|return) ;;
+    *) fail "Usage: bash $0 backup|daily|return" ;;
 esac
 umask 022
 exec 9>"$root/lock"
@@ -193,13 +216,18 @@ if [[ $1 = daily ]]; then
     backup daily
     exit 0
 fi
-if [[ $(readlink "$root/current" || :) != "$previous" ]]; then
-    if [[ -z $previous ]] || reads "$previous"; then
-        echo 'Recovering interrupted activation' >&2
-        recover
-    elif [[ $1 = backup ]]; then
-        fail 'Backup skipped: the last upgrade did not finish'
-    fi
+if [[ $1 = return ]]; then
+    return_to_copy
+    exit 0
+fi
+if [[ $(readlink "$root/current" || :) = "$previous" ]]; then
+    rm -f "$root/before-upgrade" # Of an upgrade that is over.
+elif [[ -z $previous ]] || can_go_back; then
+    echo 'Recovering interrupted activation' >&2
+    recover
+elif [[ $1 = backup ]]; then
+    how_to_return >&2
+    fail 'Backup skipped: the last upgrade did not finish'
 fi
 if [[ $1 = backup ]]; then
     [[ -n $previous ]]
@@ -271,7 +299,8 @@ if [[ ! -d $release ]]; then
 fi
 
 if [[ -n $previous && $release != "$previous" ]]; then
-    rehearse || fail 'This release cannot upgrade the database. Nothing was changed, and the previous one is still running'
+    trap 'echo "This release cannot upgrade the database. Nothing was changed" >&2' EXIT
+    rehearse
 fi
 trap recover EXIT
 trap 'exit 1' HUP TERM INT
@@ -279,7 +308,8 @@ if [[ -n $previous && $release != "$previous" ]]; then
     touch "$previous/.accepted"
     "${ctl[@]}" stop projects-core projects-gateway
     backup
-    if reads "$previous"; then
+    # A fix for an unfinished upgrade keeps the copy from before the first attempt.
+    if [[ ! -f $root/before-upgrade ]]; then
         find "$backups" -name '2*.tar.gz' -printf '%C@ %p\n' | sort -n | tail -1 | cut -d' ' -f2- > "$root/before-upgrade"
     fi
 fi
@@ -287,6 +317,7 @@ select_release "$release"
 ln -sfn "$release" "$root/next"
 mv -Tf "$root/next" "$root/accepted"
 trap - EXIT
+rm -f "$root/before-upgrade"
 backup prune "$release" || echo 'Could not prune old releases' >&2
 echo "Running $rev"
 # Do not issue a credential into CI output or a redirected install log.
