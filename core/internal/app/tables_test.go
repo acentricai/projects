@@ -25,6 +25,7 @@ var belongs = map[string]string{
 	"schema_files":  "core",
 
 	"projects":        "id projects",
+	"project_places":  "project projects",
 	"agents":          "member members",
 	"archives":        "agent agents",
 	"attachments":     "project projects",

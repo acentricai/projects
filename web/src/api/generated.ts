@@ -199,6 +199,8 @@ export interface CreateMember {
   /** Up to 256. */
   attachments?: string[];
   choice: Choice;
+  place?: string;
+  folder?: string;
 }
 
 /**
@@ -216,10 +218,12 @@ export interface CreateProject {
   avatar?: NewAvatar;
   grants: Grants;
   manager: Choice;
-  /**
-   * The Manager's Machine: the size of a new sandbox, or an own Machine of the
-   * owner that is free.
-   */
+  /** A place for the Manager does not give members access to it. */
+  manager_place?: string;
+  folder?: string;
+  /** An empty list allows no places for new members. */
+  places?: string[];
+  /** Without ManagerPlace, choose a sandbox size or a free personal Machine. */
   size?: string;
   machine?: string;
 }
@@ -294,6 +298,8 @@ export interface EditProject {
   name?: string;
   timezone?: string;
   avatar?: NewAvatar;
+  /** Replaces the list. An empty list clears it. */
+  places?: string[];
 }
 
 /**
@@ -435,10 +441,13 @@ export interface Limits {
   windows: LimitWindow[];
 }
 
-/** MachineDefaults apply only to new sandboxes, not existing reservations. */
+/**
+ * MachineDefaults apply only to new sandboxes, not existing reservations.
+ * GET and PATCH take ?place= for a place-specific size. The script is shared by the project.
+ */
 export interface MachineDefaults {
   revision: number;
-  /** small, default, large or xlarge. */
+  /** One of the sizes offered by the place. */
   size: string;
   /** Bash. Empty means no project setup. */
   script: string;
@@ -497,6 +506,9 @@ export interface Member {
   last_active?: string;
   /** How its Machine is. A member can think and answer while it is not ready. */
   machine: MemberMachine;
+  /** Left out if the Machine is gone. */
+  place?: string;
+  folder?: string;
   /** Message.Number of the newest unread message to the owner. 0 if there is none. */
   unread: number;
 }
@@ -639,6 +651,11 @@ export interface Project {
   timezone: string;
   avatar: Avatar;
   manager: string;
+  manager_place: string;
+  /** The Manager's working folder on a computer. */
+  folder?: string;
+  /** Places allowed for new members, independent of the Manager's place. */
+  places: string[];
   /** Includes archived members. Excludes the Manager and subagents. */
   member_count: number;
   /** Goes up with every edit. */

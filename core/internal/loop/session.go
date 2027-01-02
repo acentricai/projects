@@ -38,14 +38,15 @@ func (s *Service) admit(ctx context.Context, agent id.Agent) (a admission, err e
 		if a.choice, a.grants, a.revision, err = team.Assignment(tx, agent); err != nil {
 			return err
 		}
-		var boat bool
-		if s.IsBoat != nil {
-			boat, err = s.IsBoat(tx, a.Machine)
+		var sandbox bool
+		var places []team.PlaceSummary
+		if s.Environment != nil {
+			sandbox, places, err = s.Environment(tx, a.Subject)
 			if err != nil {
 				return err
 			}
 		}
-		a.instructions, err = team.Instructions(tx, a.Subject, time.Now(), boat)
+		a.instructions, err = team.Instructions(tx, a.Subject, time.Now(), sandbox, places...)
 		return err
 	})
 	return a, err

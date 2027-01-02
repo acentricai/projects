@@ -56,6 +56,8 @@ type Member struct {
 	LastActive time.Time `json:"last_active,omitzero"`
 	// How its Machine is. A member can think and answer while it is not ready.
 	Machine MemberMachine `json:"machine"`
+	Place   id.Place      `json:"place,omitzero"` // Left out if the Machine is gone.
+	Folder  string        `json:"folder,omitzero"`
 	Unread  int64         `json:"unread"` // Message.Number of the newest unread message to the owner. 0 if there is none.
 }
 
@@ -142,6 +144,8 @@ type CreateMember struct {
 	Content     string          `json:"content"`               // Up to 2 MiB.
 	Attachments []id.Attachment `json:"attachments,omitempty"` // Up to 256.
 	Choice      Choice          `json:"choice"`
+	Place       id.Place        `json:"place,omitzero"`
+	Folder      string          `json:"folder,omitzero"`
 }
 
 // EditMember changes what it has. A new account is for the subagents too. Revision is

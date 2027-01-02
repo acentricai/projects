@@ -12,6 +12,8 @@ import (
 // ProjectEdit never updates an existing reservation, grant or assignment.
 // A nil field preserves the current value; an empty script clears it.
 type ProjectEdit struct {
+	Places         *[]id.Place
+	Place          id.Place
 	Name, Timezone *string
 	Size, Script   *string
 	Description    *string
@@ -25,7 +27,7 @@ func (e ProjectEdit) validate() error {
 	if e.Name != nil && !validName(*e.Name) {
 		return errName
 	}
-	if e.Size != nil {
+	if e.Size != nil && e.Place == "" {
 		switch *e.Size {
 		case "small", "default", "large", "xlarge":
 		default:
@@ -61,11 +63,15 @@ func (s *Service) EditProject(tx *store.Tx, key id.Project, revision int64, e Pr
 	if e.Avatar != nil {
 		a = *e.Avatar
 	}
+	size := e.Size
+	if e.Place != "" {
+		size = nil
+	}
 	r, err := tx.Exec(`UPDATE projects SET name=coalesce(?,name), timezone=coalesce(?,timezone),
  size=coalesce(?,size), setup=coalesce(?,setup), description=coalesce(?,description),
  gradient=iif(?6,?7,gradient), avatar=iif(?6,?8,avatar), picture=iif(?6,?9,picture),
  settings_revision=settings_revision+1 WHERE id=?10 AND settings_revision=?11`,
-		e.Name, e.Timezone, e.Size, e.Script, e.Description, e.Avatar != nil, a.Gradient, a.Version, a.PNG, key, revision)
+		e.Name, e.Timezone, size, e.Script, e.Description, e.Avatar != nil, a.Gradient, a.Version, a.PNG, key, revision)
 	if err != nil {
 		return Project{}, false, err
 	}
@@ -74,6 +80,16 @@ func (s *Service) EditProject(tx *store.Tx, key id.Project, revision int64, e Pr
 		return Project{}, false, err
 	}
 	if n != 0 {
+		if e.Places != nil {
+			if err := setPlaces(tx, key, *e.Places); err != nil {
+				return Project{}, false, err
+			}
+		}
+		if e.Place != "" && e.Size != nil {
+			if _, err := tx.Exec(`INSERT INTO project_places(project,place,size) VALUES(?,?,?) ON CONFLICT(project,place) DO UPDATE SET size=excluded.size`, key, e.Place, *e.Size); err != nil {
+				return Project{}, false, err
+			}
+		}
 		if err = s.log.Touch(tx, events.Project, string(key)); err != nil {
 			return Project{}, false, err
 		}

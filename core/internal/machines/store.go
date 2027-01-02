@@ -25,8 +25,8 @@ const (
 	Removing     State = "removing"
 )
 
-// Spec selects an enrolled Host or, with Host empty, a new Boat sandbox.
-// Local and SSH installs enroll via hosts before reaching this point.
+// Spec selects an enrolled Host or a new Machine at a place. A folder
+// uses the program already provided there, not a Core bundle.
 type Spec struct {
 	Place          id.Place
 	Folder         string
@@ -54,6 +54,7 @@ type Status struct {
 	Problem                     string
 	Created                     time.Time
 	Size, Version, Environment  string
+	Folder                      string
 	Setup                       SetupStatus
 	Active                      int
 	PowerProblem, Online, Ready bool
@@ -61,7 +62,6 @@ type Status struct {
 
 // The endpoint, token and setup inputs must never enter Status.
 type record struct {
-	folder                    string
 	updating                  bool
 	updateTarget, updateIssue string
 	updateAttempts            int
@@ -75,6 +75,9 @@ type record struct {
 	holds                             int
 }
 
+// Only a new Machine without a folder takes Core's Host and system setup.
+func (r record) usesBundle() bool { return r.token != "" && r.Folder == "" }
+
 // Reserve snapshots the setup and options. No network or provider work.
 func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 	if err := validateSetup(q.SetupScript, q.SetupTimeoutMS); err != nil {
@@ -85,7 +88,7 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 	var err error
 	if q.Host != "" {
 		if q.Size != "" || q.Folder != "" || q.Place != "" {
-			return "", problem.Invalid.Errorf("choose a Host or a sandbox")
+			return "", problem.Invalid.Errorf("choose an enrolled Host or a new Machine")
 		}
 		ok, err := hosts.Registered(tx, q.Host)
 		if err != nil {
@@ -100,13 +103,20 @@ func (s *Service) Reserve(tx *store.Tx, q Spec) (id.Machine, error) {
 		}
 	} else {
 		if q.Place == "" {
-			q.Place, err = s.ensureDefaultPlace(tx)
+			q.Place, err = s.registry.EnsureFirst(tx)
 			if err != nil {
 				return "", err
 			}
 		}
-		q.Size, err = s.size(tx, q.Place, q.Size)
-		if err != nil {
+		if q.Folder != "" {
+			c, err := s.Place(tx, q.Place)
+			if err != nil {
+				return "", err
+			}
+			if c.Kind != "computer" || c.Machine != "" || q.Size != "" {
+				return "", problem.Invalid.Errorf("choose a folder on a computer or a sandbox size")
+			}
+		} else if q.Size, err = s.Size(tx, q.Place, q.Size); err != nil {
 			return "", err
 		}
 		token = rand.Text()
@@ -130,7 +140,7 @@ func load(tx *store.Tx, m id.Machine) (record, error) {
 	r := record{Status: Status{ID: m}}
 	var created int64
 	err := tx.QueryRow(`SELECT place,folder,coalesce(host,''),state,problem,project,created,size,version,coalesce(environment,''),generation,coalesce(token,''),snapshot,script,timeout_ms,started,preexisting,command_holds,
- attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,restart_step,restart_issue,updating,update_target,update_attempts,update_after,update_issue FROM machines WHERE id=?`, m).Scan(&r.Place, &r.folder, &r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.restartStep, &r.restartIssue, &r.updating, &r.updateTarget, &r.updateAttempts, &r.updateAfter, &r.updateIssue)
+ attempt,coalesce(setup_key,''),coalesce(setup_command,''),setup_state,reason,exit_code,restart_step,restart_issue,updating,update_target,update_attempts,update_after,update_issue FROM machines WHERE id=?`, m).Scan(&r.Place, &r.Folder, &r.Host, &r.State, &r.Problem, &r.Project, &created, &r.Size, &r.Version, &r.Environment, &r.generation, &r.token, &r.snapshot, &r.script, &r.timeoutMS, &r.started, &r.preexisting, &r.holds, &r.Setup.Attempt, &r.setupKey, &r.Setup.Command, &r.Setup.State, &r.Setup.Reason, &r.Setup.ExitCode, &r.restartStep, &r.restartIssue, &r.updating, &r.updateTarget, &r.updateAttempts, &r.updateAfter, &r.updateIssue)
 	if errors.Is(err, sql.ErrNoRows) {
 		return record{}, problem.NotFound.Errorf("no such Machine")
 	}

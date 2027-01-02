@@ -37,6 +37,9 @@ func (s *Service) awaitUpdate(ctx context.Context, m id.Machine) error {
 			if s.hostStatus(r.Host).Problem != hosts.Outdated {
 				return nil
 			}
+			if !r.usesBundle() {
+				return problem.Unavailable.Errorf("This computer needs a Host update")
+			}
 			if !hosts.Newer(s.bundled, r.Version) || r.updateTarget == s.bundled && (r.updateAttempts >= maxUpdates || r.updateAfter > time.Now().UnixMilli()) {
 				return problem.Unavailable.Errorf("The sandbox needs a Host update before it can connect")
 			}
@@ -64,10 +67,13 @@ func (s *Service) update(m id.Machine) {
 		if err != nil {
 			return err
 		}
+		if !r.usesBundle() {
+			return problem.Conflict
+		}
 		if r.updating {
 			return nil
 		}
-		if r.token == "" || r.State != Attached && r.State != SettingUp || !hosts.Newer(s.bundled, r.Version) || (!s.needsUpdate(r.Host) && r.updateIssue != "installation") {
+		if r.State != Attached && r.State != SettingUp || !hosts.Newer(s.bundled, r.Version) || (!s.needsUpdate(r.Host) && r.updateIssue != "installation") {
 			return problem.Conflict
 		}
 		if r.updateTarget != s.bundled {

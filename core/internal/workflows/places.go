@@ -11,6 +11,7 @@ import (
 	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/team"
 )
 
 type Places struct {
@@ -106,6 +107,11 @@ func (s Places) apply(tx *store.Tx, c places.Change) (Place, error) {
 	if err != nil && e.ID == "" {
 		return Place{}, err
 	}
+	if err == nil {
+		if err := s.Backfill(tx); err != nil {
+			return Place{}, err
+		}
+	}
 	out, readErr := s.view(tx, e)
 	if readErr != nil {
 		return Place{}, readErr
@@ -174,4 +180,10 @@ func (s Places) Remove(ctx context.Context, p id.Place) error {
 		}
 		return s.Log.Touch(tx, events.Machine, string(p))
 	})
+}
+
+// Backfill runs alongside Bootstrap and whenever a credential is connected.
+// A draft without credentials cannot give a project a usable place.
+func (s Places) Backfill(tx *store.Tx) error {
+	return team.BackfillPlaces(tx, s.Registry)
 }

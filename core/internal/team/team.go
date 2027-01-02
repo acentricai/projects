@@ -28,13 +28,16 @@ type Service struct{ log *events.Log }
 func New(log *events.Log) *Service { return &Service{log} }
 
 type NewProject struct {
-	ID       id.Project // When a Machine was reserved for this project in the same transaction.
-	Size     string
-	Avatar   Avatar
-	Name     string
-	Timezone string // Empty is that of the owner.
-	Grants   accounts.Grants
-	Manager  NewMember
+	ManagerPlace id.Place
+	Places       *[]id.Place
+	Folder       string
+	ID           id.Project // When a Machine was reserved for this project in the same transaction.
+	Size         string
+	Avatar       Avatar
+	Name         string
+	Timezone     string // Empty is that of the owner.
+	Grants       accounts.Grants
+	Manager      NewMember
 }
 
 type NewMember struct {
@@ -71,6 +74,11 @@ func (s *Service) CreateProject(tx *store.Tx, n NewProject) (Subject, error) {
 	if _, err := tx.Exec(`INSERT INTO projects(id, name, timezone, size, gradient, avatar, picture, created)
  VALUES(?, ?, ?, ?, ?, ?, ?, ?)`, p, strings.TrimSpace(n.Name), zone, n.Size, n.Avatar.Gradient, n.Avatar.Version, n.Avatar.PNG, now()); err != nil {
 		return Subject{}, err
+	}
+	if n.Places != nil {
+		if err := setPlaces(tx, p, *n.Places); err != nil {
+			return Subject{}, err
+		}
 	}
 	if err := insertGrants(tx, p, n.Grants); err != nil {
 		return Subject{}, err

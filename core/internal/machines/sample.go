@@ -128,7 +128,7 @@ func (s *Service) finishSample(sample *events.MachineSample, h id.Host, target s
 		} else if sample.Existing {
 			sample.UpdateReason = s.PersonalUpdate(st)
 		} else if st.Problem == hosts.Outdated {
-			sample.UpdateReason = "This sandbox needs a newer Host to connect."
+			sample.UpdateReason = "This Machine needs a newer Host to connect."
 		}
 		if !sample.Existing && !online {
 			st.Problem, held = s.sandboxProblem(sample.Machine, st, held, powerProblem)
@@ -147,6 +147,8 @@ func (s *Service) finishSample(sample *events.MachineSample, h id.Host, target s
 // Health is a passive, display-safe view. A sleeping sandbox is offline,
 // not an outage. Starting/failed setup is tracked separately.
 type Health struct {
+	Place             id.Place
+	Folder            string
 	State, Reason     string
 	Restartable, Idle bool
 	Since             time.Time
@@ -183,7 +185,7 @@ func (s *Service) Healths(tx *store.Tx, ids []id.Machine) (map[id.Machine]Health
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.Query(`SELECT m.id, m.state, m.updating, m.update_target, m.update_attempts, m.update_issue, coalesce(m.host, ''), m.token IS NULL, m.problem, m.restart_issue, CASE WHEN m.token IS NULL THEN 0 ELSE m.generation END
+	rows, err := tx.Query(`SELECT m.id, m.state, m.place, m.folder, m.updating, m.update_target, m.update_attempts, m.update_issue, coalesce(m.host, ''), m.token IS NULL, m.problem, m.restart_issue, CASE WHEN m.token IS NULL THEN 0 ELSE m.generation END
  FROM json_each(?) given JOIN machines m ON m.id = given.value WHERE m.state != 'removing'`, string(list))
 	if err != nil {
 		return nil, err
@@ -193,6 +195,8 @@ func (s *Service) Healths(tx *store.Tx, ids []id.Machine) (map[id.Machine]Health
 	type row struct {
 		id           id.Machine
 		state        State
+		place        id.Place
+		folder       string
 		sample       events.MachineSample
 		host         id.Host
 		target       string
@@ -205,7 +209,7 @@ func (s *Service) Healths(tx *store.Tx, ids []id.Machine) (map[id.Machine]Health
 	scanned := make([]row, 0, len(unique))
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.id, &r.state, &r.sample.Updating, &r.target, &r.attempts, &r.issue, &r.host,
+		if err := rows.Scan(&r.id, &r.state, &r.place, &r.folder, &r.sample.Updating, &r.target, &r.attempts, &r.issue, &r.host,
 			&r.sample.Existing, &r.sample.Problem, &r.sample.RestartIssue, &r.sample.RestartGeneration); err != nil {
 			return nil, err
 		}
@@ -228,7 +232,7 @@ func (s *Service) Healths(tx *store.Tx, ids []id.Machine) (map[id.Machine]Health
 	for i := range scanned {
 		r := &scanned[i]
 		if r.state != Attached && r.state != Restarting {
-			out[r.id] = Health{State: "starting"}
+			out[r.id] = Health{State: "starting", Place: r.place, Folder: r.folder}
 			continue
 		}
 		r.sample.Restarting = r.state == Restarting
@@ -236,6 +240,7 @@ func (s *Service) Healths(tx *store.Tx, ids []id.Machine) (map[id.Machine]Health
 			s.finishSample(&r.sample, r.host, r.target, r.attempts, r.issue, r.powerProblem, r.held)
 		}
 		result := health(r.sample)
+		result.Place, result.Folder = r.place, r.folder
 		if r.previous.State == result.State && r.previous.Idle == result.Idle {
 			result.Since = r.previous.Since
 		}

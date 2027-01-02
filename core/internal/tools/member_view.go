@@ -93,6 +93,8 @@ func machineState(st machines.Status, err error) (string, *failure) {
 type overview struct {
 	ID         id.Member `json:"id"`
 	Name       string    `json:"name"`
+	Place      id.Place  `json:"place,omitempty"`
+	Folder     string    `json:"folder,omitempty"`
 	Topic      bool      `json:"topic"`  // The human works with it directly.
 	Active     []string  `json:"active"` // What works now, see the help of member list.
 	Paused     bool      `json:"paused"`
@@ -255,12 +257,16 @@ func (m Members) list(ctx context.Context, who workflows.Who, call Call) (any, e
 	if err != nil {
 		return nil, err
 	}
-	broken := map[id.Machine]*failure{}
+	status := make(map[id.Machine]machines.Status, len(states))
 	for _, st := range states {
-		_, broken[st.ID] = machineState(st, nil)
+		status[st.ID] = st
 	}
 	err = m.DB.Read(ctx, func(tx *store.Tx) error {
 		by, err := who(tx)
+		if err != nil {
+			return err
+		}
+		visible, err := workflows.VisiblePlaces(tx, m.Machines, by)
 		if err != nil {
 			return err
 		}
@@ -278,7 +284,10 @@ func (m Members) list(ctx context.Context, who workflows.Who, call Call) (any, e
 			if p.Role != team.Member || p.Archived != q.archived || p.Created.Before(from) || p.Created.Equal(from) && p.Member <= last {
 				continue
 			}
-			v, f := now.overview(p, broken[p.Machine])
+			st := status[p.Machine]
+			_, broken := machineState(st, nil)
+			v, f := now.overview(p, broken)
+			v.setPlace(st, visible)
 			if !is(q.active, len(v.Active) > 0) || !is(q.paused, v.Paused) || !is(q.failed, f != nil) {
 				continue
 			}
@@ -377,7 +386,12 @@ func (m Members) get(ctx context.Context, who workflows.Who, call Call) (any, er
 	state, broken := machineState(st, err)
 	var d memberDetails
 	err = m.DB.Read(ctx, func(tx *store.Tx) error {
-		if _, err := who(tx); err != nil {
+		by, err := who(tx)
+		if err != nil {
+			return err
+		}
+		visible, err := workflows.VisiblePlaces(tx, m.Machines, by)
+		if err != nil {
 			return err
 		}
 		p, err := team.FindMember(tx, member.Project, member.Member)
@@ -397,6 +411,7 @@ func (m Members) get(ctx context.Context, who workflows.Who, call Call) (any, er
 			choices[s.Agent] = s.Choice
 		}
 		v, f := now.overview(p, broken)
+		v.setPlace(st, visible)
 		if v.LastActive, err = m.lastActive(tx, p); err != nil {
 			return err
 		}

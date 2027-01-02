@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/acentricai/projects/core/internal/accounts"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
@@ -16,11 +17,12 @@ import (
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
+	"github.com/acentricai/projects/core/internal/team"
 )
 
 func placeSetup(t *testing.T, registry *places.Registry) Places {
 	t.Helper()
-	db := storetest.Open(t, events.Schema, hosts.Schema, places.Schema, machines.Schema)
+	db := storetest.Open(t, events.Schema, accounts.Schema, hosts.Schema, places.Schema, machines.Schema, team.Schema)
 	log := events.New()
 	links, err := hosts.New(db, storetest.Dir(t))
 	check(t, err)

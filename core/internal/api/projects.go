@@ -22,9 +22,9 @@ import (
 
 func Projects(db *store.DB, log *events.Log, ac *accounts.Service, ms *machines.Service, group *team.Service) Handlers {
 	return Handlers{
-		"PATCH /v1/projects/{project}":          editProject(db, group),
-		"GET /v1/projects/{project}/machines":   machineDefaults(db),
-		"PATCH /v1/projects/{project}/machines": editMachineDefaults(db, group),
+		"PATCH /v1/projects/{project}":          editProject(db, group, ms),
+		"GET /v1/projects/{project}/machines":   machineDefaults(db, ms),
+		"PATCH /v1/projects/{project}/machines": editMachineDefaults(db, group, ms),
 		"GET /v1/projects": func(w http.ResponseWriter, r *http.Request) {
 			var list []api.Project
 			var head int64
@@ -128,6 +128,11 @@ func projectView(tx *store.Tx, p team.Project) (api.Project, error) {
 	if err != nil {
 		return api.Project{}, err
 	}
+	out.ManagerPlace, out.Folder = st.Place, st.Folder
+	out.Places, _, err = team.MemberPlaces(tx, p.ID)
+	if err != nil {
+		return api.Project{}, err
+	}
 	if st.State != machines.Attached || st.Problem != "" {
 		out.Setup = &api.ProjectSetup{Problem: st.Problem, Attempt: st.Setup.Attempt, Reason: st.Setup.Reason}
 	}
@@ -205,8 +210,14 @@ func createProject(db *store.DB, ac *accounts.Service, ms *machines.Service, gro
 }
 
 func projectDraft(ctx context.Context, ac *accounts.Service, in api.CreateProject) (team.NewProject, error) {
-	n := team.NewProject{Name: in.Name, Size: in.Size, Grants: accountGrants(in.Grants), Manager: team.NewMember{Machine: in.Machine}}
-	if (in.Size == "") == (in.Machine == "") {
+	n := team.NewProject{
+		Name: in.Name, Size: in.Size, Grants: accountGrants(in.Grants), Manager: team.NewMember{Machine: in.Machine},
+		ManagerPlace: in.ManagerPlace, Places: in.Places, Folder: in.Folder,
+	}
+	if in.ManagerPlace != "" && in.Machine != "" {
+		return n, problem.Invalid.Errorf("choose a place or a Machine, not both")
+	}
+	if in.ManagerPlace == "" && (in.Size == "") == (in.Machine == "") {
 		return n, problem.Invalid.Errorf("choose a Machine or a sandbox size")
 	}
 	if in.Avatar != nil {

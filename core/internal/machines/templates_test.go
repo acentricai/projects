@@ -2,6 +2,7 @@ package machines
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -95,9 +96,9 @@ func templateService(t *testing.T, db *store.DB, b *templateProvider) (*Service,
 	s := New(db, events.New(), nil, placestest.Config())
 	place := s.usePlace(t, b)
 	s.handlers.Templates = TemplateHandlers{
-		Project:     func(*store.Tx, id.Project) (string, error) { return "small", nil },
+		Project:     func(*store.Tx, id.Project, id.Place) (string, string, error) { return "small", "", nil },
 		Environment: func(context.Context) (map[string]string, error) { return map[string]string{"GH_TOKEN": "secret"}, nil },
-		Notice: func(tx *store.Tx, p id.Project, key, text string) error {
+		Notice: func(tx *store.Tx, p id.Project, place id.Place, key, text string) error {
 			if b.failNotice {
 				return problem.Unavailable
 			}
@@ -454,7 +455,7 @@ func TestTemplateRetiresLeasedLegacyName(t *testing.T) {
 
 func TestTemplateBeforeConnection(t *testing.T) {
 	s := New(storetest.Open(t, events.Schema, places.Schema, Schema), events.New(), nil, placestest.Config())
-	s.handlers.Templates.Project = func(*store.Tx, id.Project) (string, error) { return "", nil }
+	s.handlers.Templates.Project = func(*store.Tx, id.Project, id.Place) (string, string, error) { return "", "", nil }
 	if v := readDraft(t, s); v.State != "idle" || v.Revision != 1 {
 		t.Fatal("missing initial draft")
 	}
@@ -470,5 +471,86 @@ func TestTemplateBeforeConnection(t *testing.T) {
 	check(t, s.runTemplate(t.Context(), templateKey{sampleProject, place}))
 	if !readDraft(t, s).Active {
 		t.Fatal("build with default size failed")
+	}
+}
+
+func TestTemplateSelection(t *testing.T) {
+	ctx := t.Context()
+	first, second := new(templateProvider), new(templateProvider)
+	s, k := templateService(t, storetest.Open(t, events.Schema, places.Schema, Schema), first)
+	other := id.New[id.Place]()
+	var unsupported id.Place
+	check(t, s.db.Write(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO places(id,provider,name,credential) VALUES(?,'test','Other','second')`, other); err != nil {
+			return err
+		}
+		var err error
+		unsupported, err = s.registry.Enroll(tx, id.New[id.Machine](), id.New[id.Host]())
+		return err
+	}))
+	s.registry.Open = func(key string) places.Service {
+		if key == "second" {
+			return second
+		}
+		return first
+	}
+	s.handlers.Templates.Project = func(_ *store.Tx, _ id.Project, at id.Place) (string, string, error) {
+		if at == other {
+			return "small", "", nil
+		}
+		return "large", "", nil
+	}
+	change := func(in TemplateAction, key string, want error) {
+		t.Helper()
+		err := s.db.Write(ctx, func(tx *store.Tx) error {
+			_, err := s.ChangeTemplate(tx, k.project, in, "owner", key)
+			return err
+		})
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: %v, want %v", key, err, want)
+		}
+	}
+	editDraft(t, s, 1, "update", "echo first", "first", nil)
+	in := TemplateAction{Place: other, Action: "update", Revision: 1, Script: new("echo second")}
+	change(in, "second", nil)
+	in.Place = k.place
+	change(in, "second", store.ErrConflict)
+	in.Place = unsupported
+	change(in, "unsupported", problem.Invalid)
+	build := TemplateAction{Place: other, Action: "build", Revision: 2}
+	change(build, "build", nil)
+	check(t, s.runTemplate(ctx, templateKey{k.project, other}))
+	change(build, "build", nil)
+	v := readDraft(t, s)
+	if first.runs != 0 || v.Script != "echo first" || v.Active || v.Revision != 2 {
+		t.Fatal("wrong place modified")
+	}
+	check(t, s.db.Read(ctx, func(tx *store.Tx) error {
+		if s.SupportsTemplates(tx, unsupported) {
+			t.Error("exposed templates on an unsupported place")
+		}
+		if _, err := s.TemplateAt(tx, k.project, unsupported); !errors.Is(err, problem.Invalid) {
+			t.Error("read unsupported template", err)
+		}
+		v, err := s.TemplateAt(tx, k.project, other)
+		if err == nil && (!v.Active || v.Busy || v.Logs != "echo second\n" || second.runs != 1 || second.saves != 1) {
+			t.Errorf("wrong build result: %+v", v)
+		}
+		return err
+	}))
+}
+
+func TestTemplateLegacyReceipt(t *testing.T) {
+	s, k := templateService(t, storetest.Open(t, events.Schema, places.Schema, Schema), new(templateProvider))
+	// Requests before place selection had only these three fields and
+	// stored the project ID as their result.
+	check(t, s.db.Write(t.Context(), func(tx *store.Tx) error {
+		r := store.Request{Scope: string(k.project), Actor: "owner", Operation: "templates.change", Key: "old",
+			Digest: sha256.Sum256([]byte(`{"Action":"update","Revision":1,"Script":"echo old"}`))}
+		return store.Save(tx, r, string(k.project))
+	}))
+	current := editDraft(t, s, 1, "update", "echo current", "new", nil)
+	if editDraft(t, s, 1, "update", "echo old", "old", nil) != current {
+		t.Fatal("legacy replay overwrote the current draft")
 	}
 }

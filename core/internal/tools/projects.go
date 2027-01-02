@@ -10,6 +10,7 @@ import (
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/team"
+	"github.com/acentricai/projects/core/internal/workflows"
 	"github.com/acentricai/projects/internal/link/protocol"
 )
 
@@ -101,8 +102,7 @@ func projectCommand(ctx context.Context, c Callers, group *team.Service, path st
 			result = map[string]any{"id": p.ID, "updated_at": time.Now().UTC()}
 			return nil
 		}
-		var size string
-		size, script, err = team.Sandbox(tx, p.ID)
+		_, script, err = team.SandboxAt(tx, p.ID, "")
 		if err != nil || path == "project machine-setup get" {
 			return err
 		}
@@ -110,12 +110,33 @@ func projectCommand(ctx context.Context, c Callers, group *team.Service, path st
 		if err != nil {
 			return err
 		}
-		template, err := c.Machines.Template(tx, p.ID)
+		machine := map[string]any{"has_setup_script": script != ""}
+		allowed, explicit, err := team.MemberPlaces(tx, p.ID)
 		if err != nil {
 			return err
 		}
-		result = map[string]any{"id": p.ID, "name": p.Name, "description": description, "timezone": p.Timezone,
-			"machine": map[string]any{"provider": "boat", "size": size, "has_setup_script": script != "", "has_template": template.Active}}
+		if explicit && len(allowed) != 1 {
+			// There is no single place whose size or template applies.
+			machine["places"] = allowed
+		} else {
+			place, err := workflows.MemberPlace(tx, c.Machines, p.ID, "")
+			if err != nil {
+				return err
+			}
+			machine["place"] = place
+			if c.Machines.SupportsTemplates(tx, place) {
+				size, _, err := team.SandboxAt(tx, p.ID, place)
+				if err != nil {
+					return err
+				}
+				template, err := c.Machines.TemplateAt(tx, p.ID, place)
+				if err != nil {
+					return err
+				}
+				machine["size"], machine["has_template"] = size, template.Active
+			}
+		}
+		result = map[string]any{"id": p.ID, "name": p.Name, "description": description, "timezone": p.Timezone, "machine": machine}
 		return nil
 	})
 	if errors.Is(err, problem.Denied) || errors.Is(err, problem.NotFound) {

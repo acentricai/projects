@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/acentricai/projects/core/internal/id"
 	"github.com/acentricai/projects/core/internal/problem"
@@ -30,6 +32,7 @@ type Registry struct {
 	Enrollment     string
 	Enrolled       func(id.Machine, id.Host) Service
 	managed        id.Place
+	hardware       atomic.Pointer[Computer]
 }
 
 // Entry contains no credential or private endpoint.
@@ -39,12 +42,15 @@ type Entry struct {
 	Owner, State, Revision string
 	Machine                id.Machine
 	Managed                bool
+	Local                  bool
+	Computer               *Computer
 	Sizes                  []string
 }
 
 type Connection struct {
 	Entry
 	Service Service
+	local   *Registry
 }
 
 func (r *Registry) First(tx *store.Tx) (id.Place, error) {
@@ -131,6 +137,9 @@ func (r *Registry) Get(tx *store.Tx, p id.Place) (Connection, error) {
 		c.Kind, c.Managed = "computer", true
 		if a := r.Automatic; a != nil && a.Provider == c.Provider {
 			c.Service = a.Service
+			c.Local = true
+			c.local = r
+			c.Computer = r.hardware.Load()
 		} else {
 			c.State = "away"
 		}
@@ -185,6 +194,10 @@ func (c Connection) Inspect(ctx context.Context) Entry {
 	case err != nil:
 		e.State = "unavailable"
 	default:
+		e.Computer = info.Computer
+		if c.local != nil {
+			c.local.remember(info.Computer)
+		}
 		e.Owner = info.Owner
 		e.Sizes = info.Sizes
 	}
@@ -212,4 +225,22 @@ func InspectAll(ctx context.Context, connections []Connection) []Entry {
 	}
 	group.Wait()
 	return out
+}
+
+// Only the stable properties enter the next turn. No agent admission is
+// allowed to wait on a place, including when a computer has gone away.
+func (r *Registry) remember(hw *Computer) {
+	if hw != nil {
+		r.hardware.Store(&Computer{System: hw.System, Cores: hw.Cores, Memory: hw.Memory})
+	}
+}
+func (r *Registry) ReadHardware(ctx context.Context) {
+	if r.Automatic == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if i, err := r.Automatic.Service.Check(ctx); err == nil {
+		r.remember(i.Computer)
+	}
 }

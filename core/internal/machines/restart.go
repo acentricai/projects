@@ -31,6 +31,9 @@ func (s *Service) Restart(tx *store.Tx, m id.Machine, key string) error {
 	if err != nil {
 		return err
 	}
+	if c.Service == nil {
+		return problem.Offline.Errorf("The computer is offline")
+	}
 	if _, ok := c.Service.(places.Restarter); !ok {
 		return problem.Invalid.Errorf("This place does not support restarting a Machine")
 	}

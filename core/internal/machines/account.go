@@ -11,14 +11,14 @@ import (
 	"github.com/acentricai/projects/core/internal/store"
 )
 
-func (s *Service) defaultPlace(tx *store.Tx) (id.Place, error) { return s.registry.First(tx) }
+func (s *Service) First(tx *store.Tx) (id.Place, error) { return s.registry.First(tx) }
 
-func (s *Service) ensureDefaultPlace(tx *store.Tx) (id.Place, error) {
-	return s.registry.EnsureFirst(tx)
+func (s *Service) Place(tx *store.Tx, p id.Place) (places.Connection, error) {
+	return s.registry.Get(tx, p)
 }
 
 func (s *Service) Connected(tx *store.Tx) (bool, error) {
-	p, err := s.defaultPlace(tx)
+	p, err := s.First(tx)
 	if errors.Is(err, problem.NotFound) {
 		return false, nil
 	}
@@ -29,13 +29,13 @@ func (s *Service) Connected(tx *store.Tx) (bool, error) {
 	return c.State == "connected", err
 }
 
-func (s *Service) size(tx *store.Tx, p id.Place, size string) (string, error) {
+func (s *Service) Size(tx *store.Tx, p id.Place, size string) (string, error) {
 	c, err := s.registry.Get(tx, p)
 	if err != nil {
 		return "", err
 	}
-	if c.Machine != "" {
-		return "", problem.Invalid.Errorf("this place already has its Machine")
+	if c.Kind != "sandbox" {
+		return "", problem.Invalid.Errorf("a computer does not take a sandbox size")
 	}
 	if size == "" && len(c.Sizes) != 0 {
 		return c.Sizes[0], nil
