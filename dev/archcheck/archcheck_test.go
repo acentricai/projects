@@ -115,6 +115,8 @@ func TestRules(t *testing.T) {
 		{"trigger in small letters", "core/internal/loop/schema/002.sql", "-- Reacts to members.\ncreate trigger t after insert on members begin select 1; end;", "members of team"},
 		{"trigger in Go code", "core/internal/loop/x.go", "package loop\nconst q = `create trigger t after delete on members begin select 1; end`", "members of team"},
 		{"foreign insert in a schema", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t AFTER INSERT ON turns BEGIN DELETE FROM members; END;", "members of team"},
+		{"trigger with END in a string and a comment", "core/internal/loop/schema/002.sql", "CREATE TEMP TRIGGER t AFTER INSERT ON turns BEGIN\nSELECT 'it''s; END;'; /* ; END; */\nINSERT INTO members(id) VALUES(1);\nEND;", "members of team"},
+		{"trigger with a CASE", "core/internal/loop/schema/002.sql", "CREATE TRIGGER t AFTER INSERT ON turns BEGIN SELECT CASE WHEN 1 THEN 2 END; INSERT INTO members(id) VALUES(1); END;", "members of team"},
 		{"data moves with a schema", "core/internal/loop/schema/002.sql", "INSERT INTO turns(agent) SELECT id FROM members;\nINSERT INTO members(id) SELECT agent FROM turns;\nUPDATE turns SET agent=(SELECT id FROM members);", ""},
 		{"data moves upward", "core/internal/team/schema/002.sql", "INSERT INTO members(id) SELECT agent FROM turns;", "turns of loop"},
 		{"a schema changes foreign rows", "core/internal/loop/schema/002.sql", "update members set id=1;", "members of team"},

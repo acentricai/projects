@@ -278,8 +278,11 @@ func (c *checker) findTables() error {
 var references = regexp.MustCompile(`(?i)\bREFERENCES\s+(\w+)`)
 
 var (
+	// A semicolon in a comment or a string ends no statement.
+	noise = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:''|[^'])*'`)
 	// A trigger or a view stays in the database. The rest of a schema file runs once.
-	stays = regexp.MustCompile(`(?is)\bCREATE\s+(?:TEMP\w*\s+)?(?:TRIGGER\b.*?\bEND|VIEW\b[^;]*)\s*;`)
+	// A trigger ends with an END of its own, which the END of a CASE is not.
+	stays = regexp.MustCompile(`(?is)\bCREATE\s+(?:TEMP\w*\s+)?(?:TRIGGER\b.*?;\s*END|VIEW\b[^;]*)\s*;`)
 	// Everything but reading and new rows.
 	alters = regexp.MustCompile(`(?i)\b(?:UPDATE|UPDATE\s+OR\s+\w+|REPLACE\s+INTO|DELETE\s+FROM|(?:DROP|ALTER)\s+TABLE(?:\s+IF\s+EXISTS)?|INDEX\s+\w+\s+ON)\s+(\w+)`)
 )
@@ -299,7 +302,7 @@ func (c *checker) schema(file string) error {
 	if err != nil {
 		return err
 	}
-	text := comments.ReplaceAllString(string(data), "")
+	text := noise.ReplaceAllString(string(data), " ")
 	for _, m := range references.FindAllStringSubmatch(text, -1) {
 		if owner := c.tables[strings.ToLower(m[1])]; owner != "" && owner != name && !modules[name].mayUse(owner) {
 			c.bad(file, "refers to the table %s of %s, which %s may not use", m[1], owner, name)
