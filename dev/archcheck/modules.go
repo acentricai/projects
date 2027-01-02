@@ -65,6 +65,8 @@ var programs = []struct{ part, uses string }{
 	{"internal/link", ""},
 	{"internal/runtimes", ""},
 	{"internal/release", "internal/runtimes"},
+	{"internal/launcher", "internal/release"}, // Only its stand-in.
+	{"launcher", "internal/launcher internal/release internal/runtimes"},
 	{"test", "core/api internal/link"},
 	{"dev", "core/api"},
 }

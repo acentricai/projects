@@ -200,6 +200,8 @@ Starting an existing Host extends its lease. The connection retires it after exp
 
 **The list of a version** (`internal/release`) is what a build publishes and what the launcher reads: one file for each channel, signed with `minisign`. It has the archive and the provider programs for each system, with addresses, sizes and checksums, and the newest data that the version can read. Nothing of a version runs before the signature and the checksum have been checked. `releasetest.Run` tests a published list, and `releasetest.Site` stands in for one. The installer in `deploy/` does not use it yet.
 
+**The launcher** will replace that installer. It starts Core and the connection on a computer, keeps them running and updates them. Nobody needs root for it. So far there is only the contract (`internal/launcher`): its local address, which the command `projects` and later a window use. It tells its state, and it can start, stop and update, sign a browser in, and allow a Core to use this computer. Agents have no way to that address through Core, because the last one is a yes that only a person on the computer gives. `launchertest.Run` tests a launcher, and `launchertest.New` stands in for one.
+
 ## 6. Repository and checks
 
 ```
@@ -209,6 +211,7 @@ core/internal/        the modules of section 3
 gateway/  host/       the other two programs
 internal/runtimes/    download and verify pinned provider programs, independent of accounts
 internal/release/     the signed list of a version, between the build and the launcher
+internal/launcher/    the launcher's local address
 internal/link/        identity, transport and messages shared by core and host
 web/                  React client; src/api/generated.ts is made from core/api
 deploy/               release build, installer, Caddy, systemd, backup
