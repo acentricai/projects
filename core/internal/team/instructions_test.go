@@ -30,7 +30,7 @@ func TestSharedTurnInstructions(t *testing.T) {
 					t.Errorf("wrong scope for %s", section)
 				}
 			}
-			if strings.Contains(prompt, "{{") || strings.Contains(prompt, "such as `localhost:3000`") != (who.Role != Subagent) {
+			if strings.Contains(prompt, "{{") || strings.Contains(prompt, "(http://localhost:3000/trip)") != (who.Role != Subagent) {
 				t.Error("unresolved placeholder or wrong terminal scope")
 			}
 			wants := []string{"nonempty final response", "one to four words", "never sent to anyone automatically", "Don't poll", "wake you automatically", "send_message", "tools --help", "tools use", "private project network"}
