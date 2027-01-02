@@ -579,7 +579,7 @@ export interface PersonalMachine {
 /** Phase is a part of a turn. A new one is announced as a change, at most once a second. */
 export type Phase = "starting" | "inference" | "tools" | "compacting" | "settling" | "recovering";
 
-/** Port is a TCP port on which a program on the Manager's Machine listens. */
+/** Port is a TCP port on which a program on the member's Machine listens. */
 export interface Port {
   port: number;
   /** Left out if it is not known. */
@@ -886,17 +886,17 @@ export interface Routes {
   "GET /v1/projects/{project}/grants": { key: false; response: ProjectGrants };
   "GET /v1/projects/{project}/machines": { key: false; response: MachineDefaults };
   "PATCH /v1/projects/{project}/machines": { key: false; request: EditMachineDefaults; response: SavedMachineDefaults };
-  "GET /v1/projects/{project}/manager/ports": { key: false; response: Port[] };
-  "GET /v1/projects/{project}/manager/terminal": { key: false };
-  "DELETE /v1/projects/{project}/manager/terminals/{terminal}": { key: false };
-  "GET /v1/projects/{project}/manager/terminals": { key: false; response: Terminal[] };
   "POST /v1/projects/{project}/members/{member}/abandon": { key: false; request: AbandonTurn; response: Member };
   "POST /v1/projects/{project}/members/{member}/machine/restart": { key: true; request: RestartMachine; response: MemberMachine };
   "GET /v1/projects/{project}/members/{member}/messages": { key: false; response: Conversation };
   "POST /v1/projects/{project}/members/{member}/messages": { key: true; request: SendMessage; response: Message };
+  "GET /v1/projects/{project}/members/{member}/ports": { key: false; response: Port[] };
   "POST /v1/projects/{project}/members/{member}/provision": { key: true; request: RetrySetup; response: MemberMachine };
   "PUT /v1/projects/{project}/members/{member}/read": { key: false; request: MarkRead };
   "POST /v1/projects/{project}/members/{member}/resume": { key: false; response: Member };
+  "GET /v1/projects/{project}/members/{member}/terminal": { key: false };
+  "DELETE /v1/projects/{project}/members/{member}/terminals/{terminal}": { key: false };
+  "GET /v1/projects/{project}/members/{member}/terminals": { key: false; response: Terminal[] };
   "GET /v1/projects/{project}/members": { key: false; response: Member[] };
   "POST /v1/projects/{project}/members": { key: true; request: CreateMember; response: Member };
   "POST /v1/projects/{project}/provision": { key: true; request: RetryMachineSetup; response: Project };

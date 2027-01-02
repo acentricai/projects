@@ -9,11 +9,12 @@ import (
 
 	"github.com/acentricai/projects/core/api"
 	"github.com/acentricai/projects/gateway/internal/devices"
+	"github.com/acentricai/projects/gateway/internal/previews"
 )
 
 // Core has this route too, for Gateway alone. It tells which Machine is behind the
 // port. Browsers get Gateway's answer instead, a previews.Ticket.
-const openPreview = "POST /v1/projects/{project}/manager/previews"
+const openPreview = "POST /v1/projects/{project}/members/{member}/previews"
 
 func (s *Server) openPreview(w http.ResponseWriter, r *http.Request, d devices.Device) {
 	var in struct {
@@ -29,7 +30,7 @@ func (s *Server) openPreview(w http.ResponseWriter, r *http.Request, d devices.D
 		fail(w, http.StatusBadRequest, api.CodeInvalid, "a port is a number from 1 to 65535")
 		return
 	}
-	ticket, err := s.previews.Open(r.Context(), d.ID, r.PathValue("project"), in.Port, in.Preparing)
+	ticket, err := s.previews.Open(r.Context(), d.ID, previews.Member{Project: r.PathValue("project"), ID: r.PathValue("member")}, in.Port, in.Preparing)
 	if errors.Is(context.Cause(r.Context()), devices.ErrSignedOut) {
 		err = devices.ErrSignedOut
 	}

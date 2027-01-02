@@ -39,7 +39,7 @@ HTTP with JSON under `/v1`. Routes and types live in `core/api`. Gateway and the
 
 ```go
 {Method: "POST", Path: "/v1/projects/{project}/members", For: Browser, Key: true}
-{Method: "POST", Path: "/v1/projects/{project}/manager/previews", For: Front} // Gateway's own code
+{Method: "POST", Path: "/v1/projects/{project}/members/{member}/previews", For: Front} // Gateway's own code
 {Method: "GET", Path: "/v1/commands", For: Operator}
 ```
 
@@ -47,7 +47,8 @@ HTTP with JSON under `/v1`. Routes and types live in `core/api`. Gateway and the
 - Gateway passes on only `Browser` routes. It answers 404 for the others itself and builds a clean request without cookies and proxy headers.
 - `client.sock` does not serve `Operator` routes at all.
 - The browser routes are listed in `core/api/testdata/browser-routes.txt`, so opening one is a visible line in the pull request.
-- A browser names a project, and Core finds the Manager's Machine itself. A browser never names a Machine for files, commands or tunnels.
+- A browser names a project and a member, and Core finds the member's Machine itself. A browser never names a Machine for files, commands or tunnels. Everything open on a Machine ends when the member loses it.
+- Terminals, ports and previews wake the Machine. So the web client asks for them only when somebody opens or reloads them, never to keep something on screen up to date.
 - An operator route exists only if something needs it: a diagnosis, a test with the real programs, or a repair for which there is no other way, such as stopping a Manager.
 
 **Callers.**

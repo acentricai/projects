@@ -16,9 +16,8 @@ import {
 import { Button, useToast } from "../ui/index.ts";
 import { call, CallError, explain, request } from "../api/client.ts";
 import type { Port } from "../api/generated.ts";
-import type { Query } from "../api/live.ts";
-import { useLive, useLiveStore } from "../api/useLive.ts";
 import { address, visitAddress } from "./address.ts";
+import { readMachine, timeout } from "./machine.ts";
 import "./browser.css";
 
 function IconButton({
@@ -39,49 +38,40 @@ function IconButton({
   );
 }
 
-function ports(project: string): Query<Port[]> {
-  return {
-    key: "manager/ports/" + project,
-    load: (signal) => call("GET /v1/projects/{project}/manager/ports", { params: { project }, signal, timeout: 90_000 }),
-    changedBy: ({ kind, id }) => kind === "project" && (!id || id === project),
-  };
-}
+type Listing = { ports: Port[]; at: Date };
 
-function PortList({ project, visit }: { project: string; visit: (text: string) => void }) {
-  const live = useLiveStore();
-  const { value, error } = useLive(ports(project));
-  useEffect(() => {
-    // Programs started in a shell don't produce Core changes. Recheck a
-    // cached list whenever it becomes visible, as well as on Reload.
-    const query = ports(project);
-    if (live.snapshot(query).value) live.refresh(query);
-  }, [live, project]);
-  if (!value?.length) return (
+/** The ports when somebody opened or reloaded the list. It is not kept up to date,
+ * because that would keep the Machine awake. So it says from when it is. */
+function PortList({ listing, error, visit }: { listing?: Listing; error: string; visit: (text: string) => void }) {
+  if (!listing?.ports.length) return (
     <div className="pane-hint">
       <Globe />
-      <p>{error ? explain(error) : "Enter an address to open a page."}</p>
+      <p>{error || "Enter an address to open a page."}</p>
     </div>
   );
   return (
     <div className="pane-options browser-options">
-      {value.map(({ port, process }) => (
+      {listing.ports.map(({ port, process }) => (
         <button type="button" key={port} className="pane-option" onClick={() => visit("localhost:" + port)}>
           <i className="browser-live" />
           <span className="grow">localhost:{port}</span>
           <span className="pane-key">{process}</span>
         </button>
       ))}
+      <p className="browser-checked">
+        {error || `Checked at ${listing.at.toLocaleTimeString([], { timeStyle: "short" })}`}
+      </p>
     </div>
   );
 }
 
 // Only Gateway chooses the origin. Exchange the single-use ticket there, never
 // in a URL or at a redirect destination, before sending the frame anywhere.
-async function preview(project: string, url: URL, signal: AbortSignal, preparing: () => void) {
+async function preview(project: string, member: string, url: URL, signal: AbortSignal, preparing: () => void) {
   type Reply = { origin: string; ticket: string } | { preparing: string };
-  const path = `/v1/projects/${encodeURIComponent(project)}/manager/previews`;
+  const path = `/v1/projects/${encodeURIComponent(project)}/members/${encodeURIComponent(member)}/previews`;
   const port = Number(url.port || 80);
-  let reply = await request<Reply>("POST", path, { body: { port }, signal, timeout: 90_000 });
+  let reply = await request<Reply>("POST", path, { body: { port }, signal, timeout });
   if ("preparing" in reply) {
     preparing();
     // Chrome gives up on long TLS handshakes. Wait on the main origin
@@ -119,17 +109,18 @@ function short(url: string) {
 
 export function BrowserView({
   project,
+  member,
   initial,
   visible,
   onTitle,
 }: {
   project: string;
+  member: string;
   initial?: string;
   visible: boolean;
   onTitle: (name: string) => void;
 }) {
   const notify = useToast();
-  const live = useLiveStore();
   const [typed, type] = useState<string | null>(null);
   const [history, setHistory] = useState(() => ({
     urls: initial ? [address(initial)].filter((u): u is string => !!u) : [],
@@ -137,6 +128,21 @@ export function BrowserView({
   }));
   const { urls, at } = history;
   const url = urls[at];
+  const [listing, list] = useState<Listing>();
+  const [listError, failure] = useState("");
+  const [asked, ask] = useState(0);
+  const listed = visible && !url;
+  useEffect(() => {
+    if (!listed) return;
+    return readMachine(
+      (signal) => call("GET /v1/projects/{project}/members/{member}/ports", { params: { project, member }, signal, timeout }),
+      (ports) => {
+        failure("");
+        list({ ports, at: new Date() });
+      },
+      0, failure,
+    );
+  }, [project, member, listed, asked]);
   const [phone, setPhone] = useState(false);
   const [result, setResult] = useState<{
     navigation: typeof history;
@@ -150,7 +156,7 @@ export function BrowserView({
   const title = useEffectEvent(onTitle);
   function reload() {
     if (url) setHistory({ urls, at });
-    else live.refresh(ports(project));
+    else ask((n) => n + 1);
   }
   function visit(text: string) {
     const next = address(text);
@@ -167,7 +173,7 @@ export function BrowserView({
     }
     const controller = new AbortController();
     const { signal } = controller;
-    void preview(project, parsed, signal, () => {
+    void preview(project, member, parsed, signal, () => {
       if (!signal.aborted) setResult({ navigation: history, preparing: true });
     }).then(
       (src) => {
@@ -183,7 +189,7 @@ export function BrowserView({
       },
     );
     return () => controller.abort();
-  }, [url, history, project]);
+  }, [url, history, project, member]);
   const pending = !!url && !page?.loaded && !page?.error;
   return (
     <>
@@ -257,7 +263,7 @@ export function BrowserView({
         </IconButton>
       </div>
       {!url ? (
-        visible && <PortList project={project} visit={visit} />
+        visible && <PortList listing={listing} error={listError} visit={visit} />
       ) : !page?.src ? (
         <div className="pane-hint">
           <Globe />

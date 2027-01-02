@@ -7,7 +7,7 @@ import { fakeChat } from "../../journeys/chat.ts";
 import type { Terminal, TerminalOpen, TerminalResize } from "../api/generated.ts";
 
 const { fake: start, paired } = journeys();
-const manager = "/v1/projects/pr-one/manager";
+const manager = "/v1/projects/pr-one/members/mb-managerone";
 
 // Stand in for a PTY. Keep binary input separate from the control frames,
 // and let the test choose when (or whether) to send ready.

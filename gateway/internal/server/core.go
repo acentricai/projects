@@ -116,12 +116,12 @@ func (c *core) drop(ctx context.Context, device string) error {
 }
 
 // CheckPreview and ConnectPreview are for the package previews.
-func (c *core) CheckPreview(ctx context.Context, device, project string, port uint16) (string, time.Duration, error) {
+func (c *core) CheckPreview(ctx context.Context, device string, m previews.Member, port uint16) (string, time.Duration, error) {
 	body, err := json.Marshal(api.CheckPreview{Port: port})
 	if err != nil {
 		return "", 0, err
 	}
-	r, err := http.NewRequestWithContext(ctx, "POST", previewsOf(project), bytes.NewReader(body))
+	r, err := http.NewRequestWithContext(ctx, "POST", previewsOf(m), bytes.NewReader(body))
 	if err != nil {
 		return "", 0, err
 	}
@@ -142,8 +142,8 @@ func (c *core) CheckPreview(ctx context.Context, device, project string, port ui
 	return string(p.Machine), time.Duration(p.LeftMillis) * time.Millisecond, nil
 }
 
-func (c *core) ConnectPreview(ctx context.Context, device, project, machine string, port uint16) (_ net.Conn, err error) {
-	r, err := http.NewRequest("GET", fmt.Sprintf("%s/%d?machine=%s", previewsOf(project), port, url.QueryEscape(machine)), nil)
+func (c *core) ConnectPreview(ctx context.Context, device string, m previews.Member, machine string, port uint16) (_ net.Conn, err error) {
+	r, err := http.NewRequest("GET", fmt.Sprintf("%s/%d?machine=%s", previewsOf(m), port, url.QueryEscape(machine)), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -175,8 +175,8 @@ func (c *core) ConnectPreview(ctx context.Context, device, project, machine stri
 	return bufferedConn{conn, in}, nil
 }
 
-func previewsOf(project string) string {
-	return "http://core/v1/projects/" + url.PathEscape(project) + "/manager/previews"
+func previewsOf(m previews.Member) string {
+	return "http://core/v1/projects/" + url.PathEscape(m.Project) + "/members/" + url.PathEscape(m.ID) + "/previews"
 }
 
 // bufferedConn starts with what was read together with the answer.

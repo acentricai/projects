@@ -33,11 +33,11 @@ func TestDelayedCertificate(t *testing.T) {
 			<-ctx.Done()
 			return ctx.Err()
 		}
-		if _, err := f.Open(ctx, f.device.ID, "pr-a", 1, ""); err == nil || attempts != 0 {
+		if _, err := f.Open(ctx, f.device.ID, ada, 1, ""); err == nil || attempts != 0 {
 			t.Fatal("requested a certificate for a closed port")
 		}
 		poll := func(handle string) Ticket {
-			r, err := f.Open(ctx, f.device.ID, "pr-a", 3000, handle)
+			r, err := f.Open(ctx, f.device.ID, ada, 3000, handle)
 			check(t, err)
 			return r
 		}
@@ -47,10 +47,11 @@ func TestDelayedCertificate(t *testing.T) {
 		}
 		f.do(403, "POST", "https://"+expected+Exchange, "Origin", origin, "body", pending.Preparing)
 		for _, wrong := range []struct {
-			device, project string
-			port            uint16
-		}{{f.pair().ID, "pr-a", 3000}, {f.device.ID, "pr-b", 3000}, {f.device.ID, "pr-a", 3001}} {
-			if _, err := f.Open(ctx, wrong.device, wrong.project, wrong.port, pending.Preparing); err == nil || attempts != 1 {
+			device string
+			member Member
+			port   uint16
+		}{{f.pair().ID, ada, 3000}, {f.device.ID, ben, 3000}, {f.device.ID, Member{ada.Project, "mb-other"}, 3000}, {f.device.ID, ada, 3001}} {
+			if _, err := f.Open(ctx, wrong.device, wrong.member, wrong.port, pending.Preparing); err == nil || attempts != 1 {
 				t.Fatal("reused a handle outside its scope")
 			}
 		}
@@ -64,7 +65,7 @@ func TestDelayedCertificate(t *testing.T) {
 		if ticket.Ticket == "" || ticket.Origin != "https://"+expected || ticket.Preparing != "" {
 			t.Fatal("missing ticket after TLS confirmation")
 		}
-		if _, err := f.Open(ctx, f.device.ID, "pr-a", 3000, pending.Preparing); err == nil {
+		if _, err := f.Open(ctx, f.device.ID, ada, 3000, pending.Preparing); err == nil {
 			t.Fatal("handle issued two tickets")
 		}
 		time.Sleep(ticketLife - time.Second)
@@ -76,10 +77,10 @@ func TestCertificateDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFixture(t, origin, nil)
 		f.checkTLS = func(ctx context.Context, _ string) error { <-ctx.Done(); return ctx.Err() }
-		pending, err := f.Open(t.Context(), f.device.ID, "pr-a", 3000, "")
+		pending, err := f.Open(t.Context(), f.device.ID, ada, 3000, "")
 		check(t, err)
 		time.Sleep(prepareLimit - 16*time.Second)
-		_, err = f.Open(t.Context(), f.device.ID, "pr-a", 3000, pending.Preparing)
+		_, err = f.Open(t.Context(), f.device.ID, ada, 3000, pending.Preparing)
 		var refusal *Refusal
 		if !errors.As(err, &refusal) || refusal.Code != api.CodeTimeout {
 			t.Fatal(err)
@@ -100,7 +101,7 @@ func TestCaddyProbe(t *testing.T) {
 	defer srv.Close()
 	f := newFixture(t, origin, nil)
 	f.checkTLS = caddyProbe(uint16(srv.Listener.Addr().(*net.TCPAddr).Port))
-	_, err := f.Open(t.Context(), f.device.ID, "pr-a", 3000, "")
+	_, err := f.Open(t.Context(), f.device.ID, ada, 3000, "")
 	var refusal *Refusal
 	if !errors.As(err, &refusal) || refusal.Status != 502 {
 		t.Fatal("untrusted certificate was not reported", err)

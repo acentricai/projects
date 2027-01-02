@@ -36,7 +36,7 @@ func (p *Previews) proxy(w http.ResponseWriter, r *http.Request, a access) {
 		Transport: &http.Transport{
 			DisableKeepAlives: true, DisableCompression: true,
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-				return p.core.ConnectPreview(ctx, a.device, a.project, a.machine, a.port)
+				return p.core.ConnectPreview(ctx, a.device, a.member, a.machine, a.port)
 			},
 		},
 		FlushInterval: -1,

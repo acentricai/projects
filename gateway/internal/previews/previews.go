@@ -28,13 +28,16 @@ const (
 	cookieName = "__Host-preview"
 )
 
+// Member is one member of a project, or its Manager. Only Core knows whether it exists.
+type Member struct{ Project, ID string }
+
 // Core is what previews need of it. device names the browser and gives no rights.
 type Core interface {
-	// CheckPreview returns the Machine of the project's Manager if something listens
+	// CheckPreview returns the Machine of the member if something listens
 	// on the port there, and how much time is left for recording the access.
-	CheckPreview(ctx context.Context, device, project string, port uint16) (machine string, left time.Duration, err error)
-	// ConnectPreview fails if the Manager has another Machine by now.
-	ConnectPreview(ctx context.Context, device, project, machine string, port uint16) (net.Conn, error)
+	CheckPreview(ctx context.Context, device string, m Member, port uint16) (machine string, left time.Duration, err error)
+	// ConnectPreview fails if the member has another Machine by now.
+	ConnectPreview(ctx context.Context, device string, m Member, machine string, port uint16) (net.Conn, error)
 }
 
 // Refusal is an answer of Core that is not a success.
@@ -74,7 +77,7 @@ func (p *Previews) cut(host, base string) (string, bool) {
 
 // label is the same whenever the same port is opened again, so that it needs only one
 // certificate. Another project or Machine has another one, and with it another origin
-// in the browser.
+// in the browser. No two members have the same Machine.
 func label(project, machine string, port uint16) string {
 	return fmt.Sprintf("p-%x", digest(fmt.Sprintf("%s/%s/%d", project, machine, port))[:16])
 }
@@ -93,25 +96,25 @@ type Ticket struct {
 }
 
 // Open makes a ticket if something listens on the port.
-func (p *Previews) Open(ctx context.Context, device, project string, port uint16, preparing string) (Ticket, error) {
+func (p *Previews) Open(ctx context.Context, device string, m Member, port uint16, preparing string) (Ticket, error) {
 	if Origins(p.origin) == "" {
 		return Ticket{}, &Refusal{http.StatusServiceUnavailable, api.CodeUnavailable, "previews need Projects to have an https address with a hostname"}
 	}
 	if preparing != "" {
-		return p.prepare(ctx, device, project, port, preparing)
+		return p.prepare(ctx, device, m, port, preparing)
 	}
-	t, err := p.register(ctx, device, project, port)
+	t, err := p.register(ctx, device, m, port)
 	if err != nil || p.checkTLS == nil {
 		return t, err
 	}
 	// Only give the browser a handle to poll with, not the exchange secret.
-	return p.prepare(ctx, device, project, port, hex.EncodeToString(digest(t.Ticket)))
+	return p.prepare(ctx, device, m, port, hex.EncodeToString(digest(t.Ticket)))
 }
 
 // Register before the TLS handshake: Caddy asks Allowed before it obtains a
 // certificate. Core's deadline only covers checking the port and recording it.
-func (p *Previews) register(ctx context.Context, device, project string, port uint16) (_ Ticket, err error) {
-	machine, left, err := p.core.CheckPreview(ctx, device, project, port)
+func (p *Previews) register(ctx context.Context, device string, m Member, port uint16) (_ Ticket, err error) {
+	machine, left, err := p.core.CheckPreview(ctx, device, m, port)
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -122,7 +125,7 @@ func (p *Previews) register(ctx context.Context, device, project string, port ui
 			err = &Refusal{http.StatusGatewayTimeout, api.CodeTimeout, "opening the preview took too long"}
 		}
 	}()
-	now, name, secret := time.Now(), label(project, machine, port), rand.Text()
+	now, name, secret := time.Now(), label(m.Project, machine, port), rand.Text()
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM previews WHERE expires<=?`, now.UnixMilli()); err != nil {
 		return Ticket{}, err
 	}
@@ -131,8 +134,8 @@ func (p *Previews) register(ctx context.Context, device, project string, port ui
 		life = prepareLimit
 	}
 	// Fails if the device was removed meanwhile.
-	_, err = p.db.ExecContext(ctx, `INSERT INTO previews(secret, device, label, project, machine, port, pending, expires) VALUES(?, ?, ?, ?, ?, ?, 1, ?)`,
-		digest(secret), device, name, project, machine, port, now.Add(life).UnixMilli())
+	_, err = p.db.ExecContext(ctx, `INSERT INTO previews(secret, device, label, project, member, machine, port, pending, expires) VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+		digest(secret), device, name, m.Project, m.ID, machine, port, now.Add(life).UnixMilli())
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -166,8 +169,8 @@ func (p *Previews) Serve(w http.ResponseWriter, r *http.Request, label string) {
 	}
 	var a access
 	var expires int64
-	err = p.db.QueryRowContext(r.Context(), `SELECT device, project, machine, port, expires FROM previews WHERE secret=? AND label=? AND pending=0 AND expires>?`,
-		digest(c.Value), label, time.Now().UnixMilli()).Scan(&a.device, &a.project, &a.machine, &a.port, &expires)
+	err = p.db.QueryRowContext(r.Context(), `SELECT device, project, member, machine, port, expires FROM previews WHERE secret=? AND label=? AND member!='' AND pending=0 AND expires>?`,
+		digest(c.Value), label, time.Now().UnixMilli()).Scan(&a.device, &a.member.Project, &a.member.ID, &a.machine, &a.port, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		p.refuse(w, http.StatusUnauthorized, signIn)
 		return
@@ -192,8 +195,10 @@ func (p *Previews) Serve(w http.ResponseWriter, r *http.Request, label string) {
 const signIn = "This preview is not open any more. Open it again in Projects."
 
 type access struct {
-	device, project, machine string
-	port                     uint16
+	device  string
+	member  Member
+	machine string
+	port    uint16
 }
 
 // acceptable refuses what other sites send, also other previews, which are the same

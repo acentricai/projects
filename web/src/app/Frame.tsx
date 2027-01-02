@@ -126,7 +126,7 @@ export function Frame({ onExit }: { onExit: () => void }) {
             </div>
           )}
         </div>
-        {route.at === "manager" && current && <Pane key={current.id} project={current} blocked={blocked} />}
+        {route.at === "manager" && current && <Pane key={current.id} project={current.id} member={current.manager} blocked={blocked} />}
         {settings && current && (
           <div key={current.id + route.page} className="settings-scroll" inert={drawerOpen}>
             <ChunkBoundary
