@@ -26,6 +26,9 @@ func TestFoldersAndPorts(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	check(t, err)
+	realHome := os.Getenv("HOME")
+	t.Setenv("HOME", base)
+	base = filepath.Join(base, "Acentric")
 	c := open(t, ctx, dir)
 	id := core(t)
 	check(t, c.Allow(ctx, id.Peer(), "core"))
@@ -37,7 +40,7 @@ func TestFoldersAndPorts(t *testing.T) {
 	for i := range 3 {
 		ref := computer.Ref(fmt.Sprint(i))
 		path := filepath.Join(base, string(ref))
-		state, err := s.Start(ctx, computer.Start{Ref: ref, Folder: path, For: time.Minute})
+		state, err := s.Start(ctx, computer.Start{Ref: ref, Folder: string(ref), For: time.Minute})
 		check(t, err)
 		if !state.CanRemoveFolder || state.Folder != path {
 			t.Fatal("new folder not recognized")
@@ -52,7 +55,7 @@ func TestFoldersAndPorts(t *testing.T) {
 		want := strconv.Itoa(int(state.Port))
 		result, err := h.Bash(ctx, `printf %s "$PORT" > check; printf '%s' "$HOME"`, link.RunOptions{ID: "shell", Wait: 5 * time.Second})
 		check(t, err)
-		if result.Result == nil || string(result.Result.Tail) != os.Getenv("HOME") {
+		if result.Result == nil || string(result.Result.Tail) != realHome {
 			t.Fatal("changed HOME")
 		}
 		data, err := os.ReadFile(filepath.Join(path, "check"))
@@ -131,7 +134,7 @@ func TestNeverOwnHome(t *testing.T) {
 	for _, raw := range []string{"", "~", "~/"} {
 		path, err := folderPath(raw)
 		check(t, err)
-		owner, err := createFolder(path)
+		owner, err := createFolder(path, raw)
 		check(t, err)
 		if path != os.Getenv("HOME") || owner != nil {
 			t.Fatal("claimed home directory")
@@ -146,18 +149,33 @@ func TestKeepFolder(t *testing.T) {
 	id := core(t)
 	check(t, c.Allow(ctx, id.Peer(), "core"))
 	s := service{c, id.Peer()}
-	for _, mode := range []string{"existing", "alias", "inside", "outbound", "shared", "replaced", "moved"} {
+	for _, mode := range []string{"existing", "absolute", "legacy", "alias", "inside", "outbound", "shared", "replaced", "moved"} {
 		t.Run(mode, func(t *testing.T) {
 			base, err := filepath.EvalSymlinks(t.TempDir())
 			check(t, err)
+			t.Setenv("HOME", base)
+			base = filepath.Join(base, "Acentric")
+			check(t, os.Mkdir(base, 0700))
 			path := filepath.Join(base, "work")
 			aside := filepath.Join(base, "aside")
 			if mode == "existing" {
 				check(t, os.Mkdir(path, 0700))
 			}
-			_, err = s.Start(ctx, computer.Start{Ref: "a", Folder: path})
+			name := "work"
+			if mode == "absolute" {
+				name = path
+			}
+			_, err = s.Start(ctx, computer.Start{Ref: "a", Folder: name})
 			check(t, err)
 			switch mode {
+			case "legacy":
+				// Older records have an ownership mark but do not say
+				// whether the person supplied an absolute path. Keep it.
+				m := c.members[key(id.Peer().ID, "a")]
+				if m.Owner == nil {
+					t.Fatal("expected an ownership mark")
+				}
+				m.Name = ""
 			case "moved", "replaced":
 				check(t, os.Rename(path, aside))
 				if mode == "replaced" {
@@ -202,7 +220,7 @@ func TestLease(t *testing.T) {
 	c := open(t, ctx, dir)
 	id := core(t)
 	check(t, c.Allow(ctx, id.Peer(), "core"))
-	arg := computer.Start{Ref: "a", For: time.Hour}
+	arg := computer.Start{Ref: "a", Folder: t.TempDir(), For: time.Hour}
 	s := service{c, id.Peer()}
 	_, err := s.Start(ctx, arg)
 	check(t, err)
@@ -211,8 +229,8 @@ func TestLease(t *testing.T) {
 	arg.For = time.Minute
 	_, err = s.Start(ctx, arg)
 	check(t, err)
-	if !m.Until.Equal(initial) {
-		t.Fatal("renewal shortened a lease")
+	if !m.Until.Before(initial) {
+		t.Fatal("renewal did not shorten a lease")
 	}
 	h := client(t, ctx, id, m)
 	_, err = h.Bash(ctx, "exec sleep 60", link.RunOptions{ID: "work"})

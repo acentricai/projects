@@ -138,7 +138,7 @@ func TestComputer(t *testing.T) {
 	check(t, err)
 	defer two.Close()
 	contract(t, ctx, one)
-	arg := computer.Start{Ref: "a"}
+	arg := computer.Start{Ref: "a", Folder: t.TempDir()}
 	h, err := one.Start(ctx, arg)
 	check(t, err)
 	if _, err := two.State(ctx, arg.Ref); !errors.Is(err, link.ErrNotFound) {
@@ -146,7 +146,7 @@ func TestComputer(t *testing.T) {
 	}
 	info, err := two.Info(ctx)
 	check(t, err)
-	if info.OtherRunning != 1 || len(info.Hosts) != 0 || info.System == "" || info.Cores < 1 || info.FreeDiskBytes == 0 || info.MemoryBytes == 0 || info.FreeMemoryBytes == 0 || info.Load1 < 0 {
+	if info.OtherRunning != 1 || len(info.Hosts) != 0 || info.Version == "" || info.Name == "" || info.DiskBytes < info.FreeDiskBytes || info.System == "" || info.Cores < 1 || info.FreeDiskBytes == 0 || info.MemoryBytes == 0 || info.FreeMemoryBytes == 0 || info.Load1 < 0 {
 		t.Fatal("missing resource or wrong reference visibility")
 	}
 	hostPeer, err := identity.PeerFromKey(h.PublicKey)
