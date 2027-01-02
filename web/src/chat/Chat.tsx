@@ -263,10 +263,14 @@ function RoomFooter({
   // The next message uses the choice on screen, but what has stopped used the saved one.
   const next = accountOf(choice);
   const signedOut = next && signInText(next);
-  const refused = member?.stop?.reason === "authentication_required";
+  // What stopped an archived member does not matter before it is back.
+  const stop = member?.archived ? undefined : member?.stop;
+  const refused = stop?.reason === "authentication_required";
   // The notice about the stuck turn says it better.
-  const unsettled = member?.stop?.reason === "checking" && !!member.stuck?.some(({ subagent }) => !subagent);
-  const status = member?.stop && !unsettled && (refused ? refusedText(member.stop, accountOf(saved)) : stopText(member, member.stop));
+  const unsettled = stop?.reason === "checking" && !!member?.stuck?.some(({ subagent }) => !subagent);
+  const status = member?.archived
+    ? "This member is archived. Your message brings it back."
+    : member && stop && !unsettled && (refused ? refusedText(stop, accountOf(saved)) : stopText(member, stop));
   const disabled = sending || resuming || offline || (!isNew && !member);
 
   useEffect(() => {
@@ -405,12 +409,12 @@ function RoomFooter({
             </button>
           ) : (
             <>
-              {refused && !member?.stop?.account && (
+              {refused && !stop?.account && (
                 <button type="button" onClick={openAccounts}>
                   Sign in
                 </button>
               )}
-              {member?.stop?.resume && !member.archived && (
+              {stop?.resume && (
                 <button type="button" disabled={disabled} onClick={() => void resume()}>
                   Resume
                 </button>
@@ -435,7 +439,7 @@ function RoomFooter({
           stuck={stuck}
           onChange={show}
           disabled={disabled}
-          again={unsettled && !stuck.subagent && member.stop?.resume && !member.archived ? () => void resume() : undefined}
+          again={unsettled && !stuck.subagent && stop?.resume ? () => void resume() : undefined}
         />
       ))}
       {member && machine && (

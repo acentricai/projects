@@ -633,13 +633,23 @@ test("says why a member does not work, and resumes it with its own model", async
   chat.set(member, { stop: { reason: "limit_reached", resume: false } });
   await p.getByText("Usage limit reached. Waiting for the provider to reset.").waitFor();
   assert.equal(await button(p, "Resume").count(), 0);
+  // For an archived member only that counts. Another person may bring it back.
+  const archived = p.getByText("This member is archived. Your message brings it back.");
   chat.set(member, { archived: true, stop: { reason: "paused", resume: true } });
+  await archived.waitFor();
+  assert.equal(await p.getByText("Member paused.").count(), 0);
+  assert.equal(await button(p, "Resume").count(), 0);
+  await shot(p, "member-archived");
+  chat.set(member, { archived: false });
   await p.getByText("Member paused.").waitFor();
-  await button(p, "Resume").waitFor({ state: "detached" });
+  assert.equal(await archived.count(), 0);
+  chat.set(member, { archived: true });
+  await archived.waitFor();
   assert.equal(await button(p, "Crew").getAttribute("aria-current"), "page");
   await field(p).fill("Come back");
   await field(p).press("Enter");
   await said(p, "Member").waitFor();
+  assert.equal(await archived.count(), 0);
   await p.locator('.topics [aria-current="page"]').getByText("Night shift").waitFor(); // It is a topic now.
   assert.equal(await button(p, "Crew").getAttribute("aria-current"), null);
 });
