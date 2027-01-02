@@ -78,6 +78,7 @@ Core turns this into a `team.Caller`. Its zero value is refused everywhere, and 
 | `provider` with `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in |
 | `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. |
 | `hosts` | Enrolled Hosts, their keys and live sessions, Host packages, install links |
+| `places` | What Core needs from a place that supplies Machines, such as a computer or an account at a service for sandboxes: seven operations, the tests that every kind passes, and stand-ins |
 | `machines` with `boat` | Reserving, setting up, waking, updating and removing Machines. Templates. |
 | `commands` with `bash` | Running a command at most once and delivering its result |
 | `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants. Which members are topics. |
@@ -98,6 +99,7 @@ Below all of them are `id` (typed IDs), `problem` (the few kinds of errors a cal
 - **Imports go one way.** `dev/archcheck/modules.go` lists what each module and program may import, and no more than it needs.
 - **Every table has one owner.** No other module names it in SQL. Foreign keys may point down.
 - **A module gets what it calls when it is constructed, and what calls it back when it starts.** `loop` receives its tools at start, for example. A constructor starts no workers.
+- **Only its own package knows a kind of place.** Everybody else uses the operations of `places.Service` and never asks which kind it is, so another service for sandboxes is one more directory below `places`. What only some kinds can do is an interface of its own there, such as `places.Templates`. Boat is still in `machines` and moves there next.
 - **Authorization is in `team`, below `loop`.** `team.Resolve` answers who is calling, in which project and role. `team.Route` answers whether one may write to the other. Every module can ask, inside its own transaction. The Manager creates members, a member creates subagents, and a subagent creates nobody.
 - **`workflows` has no life of its own:** no SQL, no goroutines, no state. For example, a message to an archived member reopens it, changes its model, stores the message and queues the input, all in one transaction. A rule about one module belongs in that module.
 - **`api` and `tools` call the same functions,** so there is one implementation of each operation.
