@@ -22,14 +22,15 @@ import (
 // Keep the invocation deterministic for retries. Wait belongs to the caller.
 // Gob preserves arbitrary argument and stdin bytes across the local pipe.
 type invocation struct {
-	ID      machines.CommandID
-	Shell   bool
-	Program string
-	Args    []string
-	Cwd     string
-	Env     []string
-	Stdin   []byte
-	Timeout time.Duration
+	ID         machines.CommandID
+	Shell      bool
+	Program    string
+	Args       []string
+	Cwd        string
+	DefaultCwd string // A Host default, not part of the caller’s fingerprint.
+	Env        []string
+	Stdin      []byte
+	Timeout    time.Duration
 }
 
 // Hash fields rather than gob bytes. Gob's type numbers can change between
@@ -114,6 +115,7 @@ func (d *Daemon) startOnce(ctx context.Context, j job, req invocation, wait time
 // The inherited lock spans the handoff with no unlocked window.
 func (d *Daemon) launch(ctx context.Context, j job, lock *os.File, req invocation) (<-chan struct{}, error) {
 	// Only the caller that wins the lock for a new job needs a payload.
+	req.DefaultCwd = d.folder
 	var payload bytes.Buffer
 	if err := gob.NewEncoder(&payload).Encode(req); err != nil {
 		return nil, err

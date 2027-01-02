@@ -40,9 +40,6 @@ func (d *Daemon) submit(ctx context.Context, req invocation, opts machines.RunOp
 		return machines.Command{}, fmt.Errorf("%w: command ID must be UTF-8", machines.ErrInvalid)
 	}
 	req.ID, req.Cwd, req.Stdin, req.Timeout = opts.ID, opts.Cwd, opts.Stdin, opts.Timeout
-	if req.Cwd == "" {
-		req.Cwd = d.folder
-	}
 	for name, value := range opts.Env {
 		req.Env = append(req.Env, name+"="+value)
 	}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/acentricai/projects/host/internal/daemon"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/computer"
 )
@@ -274,6 +275,12 @@ func TestOlderConnection(t *testing.T) {
 	m := start(t, ctx, c, id, "a")
 	check(t, c.Close())
 	// Before folders and ranges, an existing Host started in the home directory.
+	old, err := daemon.OpenEmbedded(m.dir)
+	check(t, err)
+	opts := link.RunOptions{ID: "before", Wait: 5 * time.Second}
+	before, err := old.Bash(ctx, "true", opts)
+	check(t, old.Close())
+	check(t, err)
 	data, err := json.Marshal(map[string]any{"core": m.Core, "ref": m.Ref, "host": m.Host, "running": true})
 	check(t, err)
 	check(t, os.WriteFile(filepath.Join(m.dir, record), data, 0600))
@@ -281,5 +288,11 @@ func TestOlderConnection(t *testing.T) {
 	migrated := start(t, ctx, c, id, "a")
 	if migrated.Port == 0 || migrated.Folder != os.Getenv("HOME") || migrated.Owner != nil || migrated.Host.ID != m.Host.ID {
 		t.Fatal("wrong migration")
+	}
+	h := client(t, ctx, id, migrated)
+	after, err := h.Bash(ctx, "true", opts)
+	check(t, err)
+	if !after.StartedAt.Equal(before.StartedAt) {
+		t.Fatal("repeated a command after update")
 	}
 }
