@@ -314,3 +314,19 @@
     height: 40px;
   }
 }
+
+.home[data-mobile] .machine-pane[data-overlay] {
+  width: 100%;
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .pane-shortcut {
+    display: none;
+  }
+}
+.pane-notice {
+  margin: 0 12px 8px;
+  color: var(--muted);
+  font: 400 13px/20px var(--sans);
+  text-align: center;
+  overflow-wrap: anywhere;
+}

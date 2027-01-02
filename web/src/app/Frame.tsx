@@ -4,7 +4,7 @@ import type { AccountPage } from "../account/index.tsx";
 import { useLive } from "../api/useLive.ts";
 import { Chat, Sidebar } from "../chat/index.tsx";
 import { projectList } from "../data/projects.ts";
-import { Pane } from "../pane/index.tsx";
+import { Panes } from "../pane/index.tsx";
 
 const AccountSettings = lazy(() => import("../account/index.tsx").then((m) => ({ default: m.AccountSettings })));
 const ProjectSettings = lazy(() => import("../project/index.tsx").then((m) => ({ default: m.ProjectSettings })));
@@ -126,7 +126,13 @@ export function Frame({ onExit }: { onExit: () => void }) {
             </div>
           )}
         </div>
-        {route.at === "manager" && current && <Pane key={current.id} project={current.id} member={current.manager} blocked={blocked} />}
+        {current && (
+          <Panes
+            project={current.id}
+            member={route.at === "manager" ? current.manager : route.at === "member" && !lost ? route.member : undefined}
+            blocked={blocked}
+          />
+        )}
         {settings && current && (
           <div key={current.id + route.page} className="settings-scroll" inert={drawerOpen}>
             <ChunkBoundary

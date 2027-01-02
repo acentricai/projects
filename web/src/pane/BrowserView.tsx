@@ -1,6 +1,5 @@
 import {
   useEffect,
-  useEffectEvent,
   useState,
   type ReactNode,
   type ComponentProps,
@@ -107,31 +106,36 @@ function short(url: string) {
   return url.replace(/^https?:\/\//, "").replace(/^([^/?#]+)\/$/, "$1");
 }
 
+export type PageHistory = { urls: string[]; at: number };
+
 export function BrowserView({
   project,
   member,
-  initial,
+  history, setHistory,
+  phone, setPhone,
   visible,
-  onTitle,
 }: {
   project: string;
   member: string;
-  initial?: string;
+  history: PageHistory;
+  setHistory: (next: PageHistory) => void;
+  phone: boolean;
+  setPhone: (next: boolean) => void;
   visible: boolean;
-  onTitle: (name: string) => void;
 }) {
   const notify = useToast();
   const [typed, type] = useState<string | null>(null);
-  const [history, setHistory] = useState(() => ({
-    urls: initial ? [address(initial)].filter((u): u is string => !!u) : [],
-    at: 0,
-  }));
   const { urls, at } = history;
   const url = urls[at];
   const [listing, list] = useState<Listing>();
   const [listError, failure] = useState("");
   const [asked, ask] = useState(0);
   const listed = visible && !url;
+  const [visited, markVisited] = useState(false);
+  const load = visible || visited;
+  useEffect(() => {
+    if (visible) markVisited(true);
+  }, [visible]);
   useEffect(() => {
     if (!listed) return;
     return readMachine(
@@ -143,7 +147,6 @@ export function BrowserView({
       0, failure,
     );
   }, [project, member, listed, asked]);
-  const [phone, setPhone] = useState(false);
   const [result, setResult] = useState<{
     navigation: typeof history;
     src?: string;
@@ -153,7 +156,6 @@ export function BrowserView({
   }>();
   // Never reuse a previous frame source while waiting for a new preview.
   const page = result?.navigation === history ? result : undefined;
-  const title = useEffectEvent(onTitle);
   function reload() {
     if (url) setHistory({ urls, at });
     else ask((n) => n + 1);
@@ -164,9 +166,8 @@ export function BrowserView({
     setHistory(visitAddress(history, next));
   }
   useEffect(() => {
-    if (!url) return;
+    if (!load || !url) return;
     const parsed = new URL(url);
-    title(parsed.host.replace(/^www\./, ""));
     if (parsed.hostname !== "localhost") {
       setResult({ navigation: history, src: url });
       return;
@@ -189,7 +190,7 @@ export function BrowserView({
       },
     );
     return () => controller.abort();
-  }, [url, history, project, member]);
+  }, [load, url, history, project, member]);
   const pending = !!url && !page?.loaded && !page?.error;
   return (
     <>

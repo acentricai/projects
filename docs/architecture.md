@@ -49,6 +49,7 @@ HTTP with JSON under `/v1`. Routes and types live in `core/api`. Gateway and the
 - The browser routes are listed in `core/api/testdata/browser-routes.txt`, so opening one is a visible line in the pull request.
 - A browser names a project and a member, and Core finds the member's Machine itself. A browser never names a Machine for files, commands or tunnels. Everything open on a Machine ends when the member loses it.
 - Terminals, ports and previews wake the Machine. So the web client asks for them only when somebody opens or reloads them, never to keep something on screen up to date.
+- Each chat has its own right pane. A localhost link in a reply goes through that member’s preview route, not to the device reading the message. Switching chats detaches terminals without ending the shells. The client remembers the tabs, but keeps at most one page alive outside the current chat.
 - An operator route exists only if something needs it: a diagnosis, a test with the real programs, or a repair for which there is no other way, such as stopping a Manager.
 
 **Callers.**
