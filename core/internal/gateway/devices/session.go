@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/acentricai/projects/core/internal/store"
 )
 
 const (
@@ -31,66 +33,51 @@ const (
 	queryByID    = `SELECT id, name, created, last_used FROM devices WHERE id=? AND last_used>?`
 )
 
-// Close frees the prepared session lookup statements.
-func (d *Devices) Close() error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	var errs []error
-	for _, slot := range []**sql.Stmt{&d.byToken, &d.byID} {
-		if *slot != nil {
-			errs = append(errs, (*slot).Close())
-			*slot = nil
-		}
-	}
-	return errors.Join(errs...)
-}
-
-func (d *Devices) prepare(slot **sql.Stmt, query string) (*sql.Stmt, error) {
-	if *slot != nil {
-		return *slot, nil
-	}
-	stmt, err := d.db.Prepare(query)
-	if err != nil {
-		return nil, err
-	}
-	*slot = stmt
-	return stmt, nil
-}
-
 // Enter checks the token of a request. Call Leave when the request has ended.
 func (d *Devices) Enter(ctx context.Context, token string) (*Session, error) {
-	return d.enter(ctx, true, &d.byToken, queryByToken, digest(token))
+	return d.enter(ctx, true, queryByToken, digest(token))
 }
 
 // EnterDevice is for a request that was let in otherwise, on behalf of a device. It
 // does not count as a use of the device.
 func (d *Devices) EnterDevice(ctx context.Context, id string) (*Session, error) {
-	return d.enter(ctx, false, &d.byID, queryByID, id)
+	return d.enter(ctx, false, queryByID, id)
 }
 
-func (d *Devices) enter(ctx context.Context, use bool, slot **sql.Stmt, query string, arg any) (*Session, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	stmt, err := d.prepare(slot, query)
+func (d *Devices) enter(ctx context.Context, use bool, query string, arg any) (*Session, error) {
+	now := time.Now()
+	s, err := d.admit(ctx, query, arg, now)
+	if err != nil || !use || s.Device.LastUsed > now.Add(-touchEvery).UnixMilli() {
+		return s, err
+	}
+	s.Device.LastUsed = now.UnixMilli()
+	// Without the lock, because this can wait for other writes of Core. Requests that
+	// come at the same moment all write, but only the first changes something.
+	err = d.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`UPDATE devices SET last_used=? WHERE id=? AND last_used<?`, s.Device.LastUsed, s.Device.ID, s.Device.LastUsed)
+		return err
+	})
 	if err != nil {
+		s.Leave()
 		return nil, err
 	}
-	now := time.Now()
+	return s, nil
+}
+
+// admit finds the device and counts the request as running, in one step.
+func (d *Devices) admit(ctx context.Context, query string, arg any, now time.Time) (*Session, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	s := &Session{devices: d}
 	v := &s.Device
-	err = stmt.QueryRow(arg, idleSince(now)).
-		Scan(&v.ID, &v.Name, &v.Created, &v.LastUsed)
+	err := d.db.Read(context.WithoutCancel(ctx), func(tx *store.Tx) error {
+		return tx.QueryRow(query, arg, idleSince(now)).Scan(&v.ID, &v.Name, &v.Created, &v.LastUsed)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrSignedOut
 	}
 	if err != nil {
 		return nil, err
-	}
-	if use && v.LastUsed <= now.Add(-touchEvery).UnixMilli() {
-		v.LastUsed = now.UnixMilli()
-		if _, err := d.db.Exec(`UPDATE devices SET last_used=? WHERE id=?`, v.LastUsed, v.ID); err != nil {
-			return nil, err
-		}
 	}
 	s.Context, s.cancel = context.WithCancelCause(ctx)
 	if d.running[v.ID] == nil {
@@ -149,12 +136,11 @@ func (d *Devices) removeIdle() (time.Duration, error) {
 	if err := d.remove(idle, idleSince(now)); err != nil {
 		return cleanEvery, err
 	}
-	var free int
-	if err := d.db.QueryRow(`PRAGMA freelist_count`).Scan(&free); err == nil && free > 0 {
-		_, _ = d.db.Exec(`PRAGMA incremental_vacuum(64)`)
-	}
 	var last sql.NullInt64
-	if err := d.db.QueryRow(`SELECT min(last_used) FROM devices`).Scan(&last); err != nil || !last.Valid {
+	err := d.db.Read(context.Background(), func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT min(last_used) FROM devices`).Scan(&last)
+	})
+	if err != nil || !last.Valid {
 		return cleanEvery, err
 	}
 	due := time.UnixMilli(last.Int64).Add(IdleLimit).Sub(now)
@@ -163,7 +149,7 @@ func (d *Devices) removeIdle() (time.Duration, error) {
 
 func (d *Devices) dropRemoved(ctx context.Context, drop func(context.Context, string) error) error {
 	d.mu.Lock()
-	removed, err := ids(d.db.Query(`SELECT id FROM removed_devices`))
+	removed, err := d.removed()
 	// A request that still runs could leave something pending after the drop.
 	var ready []string
 	for _, id := range removed {
@@ -178,9 +164,20 @@ func (d *Devices) dropRemoved(ctx context.Context, drop func(context.Context, st
 		err := drop(limited, id)
 		cancel()
 		if err == nil {
-			_, err = d.db.Exec(`DELETE FROM removed_devices WHERE id=?`, id)
+			err = d.write(func(tx *store.Tx) error {
+				_, err := tx.Exec(`DELETE FROM removed_devices WHERE id=?`, id)
+				return err
+			})
 		}
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+func (d *Devices) removed() (list []string, err error) {
+	err = d.db.Read(context.Background(), func(tx *store.Tx) error {
+		list, err = ids(tx.Query(`SELECT id FROM removed_devices`))
+		return err
+	})
+	return list, err
 }

@@ -8,8 +8,8 @@ import (
 	"net/http"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/gateway/internal/devices"
-	"github.com/acentricai/projects/gateway/internal/previews"
+	"github.com/acentricai/projects/core/internal/gateway/devices"
+	"github.com/acentricai/projects/core/internal/gateway/previews"
 )
 
 // Core has this route too, for Gateway alone. It tells which Machine is behind the

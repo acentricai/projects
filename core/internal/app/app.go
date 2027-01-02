@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"log/slog"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"github.com/acentricai/projects/core/internal/commands/bash"
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/fault"
+	"github.com/acentricai/projects/core/internal/gateway"
 	"github.com/acentricai/projects/core/internal/github"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
@@ -45,12 +47,23 @@ type Config struct {
 	Providers    string // Bundled provider runtimes. Empty installs on first sign-in.
 	Inbound      string // Optional loopback IP:port behind Caddy.
 	State        string // Private directory with the database and operator.sock.
-	Client       string // Path of client.sock. Its directory decides who can reach it.
+	Browsers     Browsers
 }
+
+// Flags adds what an installation can set.
+func (c *Config) Flags(f *flag.FlagSet) {
+	f.StringVar(&c.State, "state", "", "private directory for the database and operator.sock")
+	f.StringVar(&c.Inbound, "inbound", "", "loopback IP:port for incoming Machine connections")
+	f.StringVar(&c.MachineOrigin, "machine-origin", "", "trusted origin for personal Host installers and WebSocket callbacks")
+	f.StringVar(&c.HostReleases, "host-releases", "", "directory of verified Host releases")
+	c.Browsers.flags(f)
+}
+
+const operatorSocket = "operator.sock"
 
 // schemas are in the order in which their tables refer to each other.
 var schemas = []store.Schema{events.Schema, accounts.Schema, github.Schema, hosts.Schema, places.Schema, machines.Schema, commands.Schema, network.Schema,
-	team.Schema, resources.Schema, loop.Schema, messages.Schema, automations.Schema}
+	team.Schema, resources.Schema, loop.Schema, messages.Schema, automations.Schema, gateway.Schema}
 
 // Data is the number of the newest data that this version can work with.
 func Data() (int, error) { return store.Data(schemas...) }
@@ -69,6 +82,9 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
+	if err := gateway.Import(ctx, db, c.State); err != nil {
+		return err
+	}
 	log := events.New()
 	var ac *accounts.Service
 	if c.OpenAccounts != nil {
@@ -197,10 +213,12 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := tools.RegisterTranscripts(registry, callers, engine); err != nil {
 		return err
 	}
-	server, err := handlers.New(
+	var browsers *door // Needs the routes first.
+	routes, err := handlers.New(
 		handlers.Status(api.Status{Version: version(), StartedAt: time.Now().UTC()}),
 		handlers.Changes(db, log),
 		handlers.Clients(git.DropClient, invitations.DropClient, ac.DropClient),
+		handlers.Pairing(func() (api.PairingKey, error) { return browsers.newKey() }),
 		handlers.Accounts(db, ac),
 		handlers.AccountModels(db, log, ac),
 		handlers.AccountReports(db, ac),
@@ -230,16 +248,17 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 
-	operator, err := listen(filepath.Join(c.State, "operator.sock"), 0600)
+	operator, err := listen(filepath.Join(c.State, operatorSocket), 0600)
 	if err != nil {
 		return err
 	}
 	defer operator.Close()
-	client, err := listen(c.Client, 0660)
-	if err != nil {
+	if browsers, err = c.Browsers.open(db, routes.Gateway); err != nil {
 		return err
 	}
-	defer client.Close()
+	if browsers != nil {
+		defer browsers.Close()
+	}
 	var inbound net.Listener
 	if c.Inbound != "" {
 		address, _, err := net.SplitHostPort(c.Inbound)
@@ -285,10 +304,15 @@ func Run(ctx context.Context, c Config) (err error) {
 		func() error { post.Automations.Run(ctx); return nil },
 		func() error { return engine.Run(ctx, native) },
 		func() error { return mail.Run(ctx) },
-		func() error { return server.Serve(ctx, client, operator) },
+		func() error { return handlers.Serve(ctx, operator, routes.Operator) },
 	}
 	if inbound != nil {
 		workers = append(workers, func() error { return handlers.ServeInbound(ctx, inbound, personal, post.Automations) })
+	}
+	if browsers != nil {
+		workers = append(workers,
+			func() error { return handlers.Serve(ctx, browsers.listener, browsers) },
+			func() error { browsers.Run(ctx); return nil })
 	}
 	return runTogether(cancel, workers)
 }

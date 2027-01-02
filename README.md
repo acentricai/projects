@@ -6,8 +6,7 @@ Agents that work on projects, on their own Machines, with your provider accounts
 
 | Program | What it does |
 |---|---|
-| [core](core/) | Everything the product does, behind one API |
-| [gateway](gateway/) | The door for browsers |
+| [core](core/) | Everything the product does, behind one API, and the door for browsers |
 | [host](host/) | Runs commands and terminals on every Machine |
 | [web](web/) | The client in the browser |
 
@@ -16,7 +15,7 @@ Agents that work on projects, on their own Machines, with your provider accounts
 You need Go, Node and Make. The versions are in [go.mod](go.mod) and [.node-version](.node-version). Go fetches its own version by itself.
 
 ```sh
-make dev      # Core, Gateway and web at http://127.0.0.1:5191, no accounts needed
+make dev      # Core and web at http://127.0.0.1:5191, no accounts needed
 make check    # what every pull request must pass
 make types    # after a change in core/api
 ```

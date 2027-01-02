@@ -18,7 +18,7 @@ if (( EUID != 0 )); then
     token=$HOME/.config/projects-dns-token
     ctl+=(--user)
 fi
-units=(projects-core.service projects-gateway.service)
+units=(projects-core.service)
 
 fail() { echo "$*" >&2; exit 1; }
 
@@ -50,7 +50,7 @@ site() {
         origin=https://$host
     fi
     printf 'PROJECTS_HOST=%s\nPROJECTS_ORIGIN=%s\nPROJECTS_PORT=%s\n' "$host" "$origin" "$port"
-    # Private installations expose only Gateway, not /machine/*.
+    # Private installations expose only the address for browsers, not /machine/*.
     local machine=
     if [[ $origin == https:* ]]; then machine=$origin; fi
     printf 'PROJECTS_MACHINE_ORIGIN=%s\n' "$machine"
@@ -63,7 +63,7 @@ healthy() {
     source "$root/current/site.env"
     local probe=(curl -qfs --max-time 2 --noproxy '*')
     for _ in {1..30}; do
-        if "${ctl[@]}" is-active --quiet projects-core && "${ctl[@]}" is-active --quiet projects-gateway &&
+        if "${ctl[@]}" is-active --quiet projects-core &&
             { [[ -z $PROJECTS_PORT ]] || "${ctl[@]}" is-active --quiet projects-caddy; } &&
             "${probe[@]}" --unix-socket "$state/projects-core/operator.sock" http://localhost/v1/status | grep -q "${rev:0:12}" &&
             "${probe[@]}" -H "Host: $PROJECTS_HOST" -o /dev/null http://127.0.0.1:8788/pair; then
@@ -71,7 +71,7 @@ healthy() {
         fi
         sleep 1
     done
-    fail 'Startup check failed; see journalctl -u projects-core -u projects-gateway -u projects-caddy'
+    fail 'Startup check failed; see journalctl -u projects-core -u projects-caddy'
 }
 
 # Whether the previous release may run again. Only if the database could be read
@@ -80,7 +80,7 @@ healthy() {
 # first one. Every step is checked here: in a condition, Bash ignores "set -e".
 can_go_back() {
     local have reads
-    "${ctl[@]}" stop projects-gateway projects-core || return 1
+    stop_core || return 1
     have=$(python3 -I - "$state/projects-core/core.db" <<'PY'
 import sqlite3, sys
 from pathlib import Path
@@ -109,9 +109,41 @@ backup() {
     python3 -I "${release:-$previous}/backup.py" "${1:-backup}" "$state" "$backups" "${2:-$previous}"
 }
 
+# TEMPORARY, with everything here that names Gateway, backup.py and test-upgrade.sh. See
+# core/internal/gateway/import.go. Until January 2027 Gateway was a program of its own, and
+# a release from then needs it when we go back.
+has_gateway() { [[ -n $1 && -x $1/gateway ]]; }
+
+stop_core() {
+    "${ctl[@]}" stop projects-core || return 1
+    [[ ! -e $unitdir/projects-gateway.service ]] || "${ctl[@]}" stop projects-gateway
+}
+
+# The old database stays where it is, so that going back works. Core gets a copy, but only
+# from a release that still used it. Later, Core knows better who was removed.
+copy_browsers() {
+    local suffix core=$state/projects-core old=$state/projects-gateway/gateway.db
+    rm -f "$core"/gateway-import.db{,-wal,-shm}
+    for suffix in '' -wal; do
+        [[ -f $old$suffix && ! -L $old$suffix ]] || continue
+        install -m 600 -o "$(stat -c %u "$core")" -g "$(stat -c %g "$core")" "$old$suffix" "$core/gateway-import.db$suffix"
+    done
+}
+
 select_release() {
     local unit
-    units=(projects-core.service projects-gateway.service)
+    units=(projects-core.service)
+    unit=$unitdir/projects-gateway.service
+    if has_gateway "$1"; then
+        units+=(projects-gateway.service)
+    elif [[ -L $unit ]]; then
+        # Its installer stops this unit before it goes back, so systemd must know it.
+        local old
+        old=$(readlink -e "$unit" || :)
+        "${ctl[@]}" disable --now projects-gateway.service || :
+        rm -f "$unit"
+        if [[ -n $old ]]; then ln -s "$old" "$unit"; fi
+    fi
     if [[ -f $1/site.env ]] && grep -q '^PROJECTS_PORT=.' "$1/site.env"; then
         units+=(projects-caddy.service)
     elif [[ -L $unitdir/projects-caddy.service ]]; then
@@ -184,15 +216,16 @@ happened after that is lost, and commands and paid work from then may run again:
 # Everything that can fail for lack of space comes before the first change, and it
 # can be repeated after an interruption.
 return_to_copy() {
-    local copy name stamp
+    local copy name stamp names=(projects-core)
+    if has_gateway "$previous"; then names+=(projects-gateway); fi
     [[ -n $previous && -f $root/before-upgrade ]] || fail 'There is no failed upgrade to return from'
     copy=$(mktemp -d "$state/.projects-return.XXXXXXXX")
     # shellcheck disable=SC2064
     trap "rm -rf '$copy'" EXIT
-    tar -C "$copy" -xzf "$(cat "$root/before-upgrade")" "${state#/}"/projects-{core,gateway}
-    "${ctl[@]}" stop projects-gateway projects-core
+    tar -C "$copy" -xzf "$(cat "$root/before-upgrade")" "${names[@]/#/${state#/}/}"
+    stop_core
     stamp=$(date -u +%Y%m%dT%H%M%SZ)
-    for name in projects-core projects-gateway; do
+    for name in "${names[@]}"; do
         if [[ -e $state/$name ]]; then mv "$state/$name" "$state/$name.$stamp"; fi
         mv "$copy/${state#/}/$name" "$state/$name"
     done
@@ -282,14 +315,14 @@ fi
 if (( EUID != 0 )); then
     # Hide the user's token and Caddy's private copy in these mount namespaces.
     sed -i '/^\[Service\]/a InaccessiblePaths=-%h/.config/projects-dns-token -%t/credentials/projects-caddy.service' \
-        "$stage"/projects-{gateway,core}.service
+        "$stage"/projects-core.service
     # Keep one unit definition per service. The user manager has no accounts,
     # low ports or multi-user.target; %h, %S and %t resolve in its own scope.
     sed -i -e '/^User=/d; /^SupplementaryGroups=/d; /^AmbientCapabilities=/d' \
         -e 's|/opt/projects/|%h/.local/share/projects/|g' -e 's/ProtectHome=yes/ProtectHome=read-only/' \
         -e 's/multi-user.target/default.target/' "$stage"/*.service
 else
-    for unit in "$stage"/projects-{core,gateway,caddy}.service; do
+    for unit in "$stage"/projects-{core,caddy}.service; do
         user=$(basename "$unit" .service)
         id "$user" >/dev/null 2>&1 || useradd --system --user-group --home-dir "/var/lib/$user" --shell /usr/sbin/nologin "$user"
     done
@@ -306,12 +339,13 @@ trap recover EXIT
 trap 'exit 1' HUP TERM INT
 if [[ -n $previous && $release != "$previous" ]]; then
     touch "$previous/.accepted"
-    "${ctl[@]}" stop projects-core projects-gateway
+    stop_core
     backup
     # A fix for an unfinished upgrade keeps the copy from before the first attempt.
     if [[ ! -f $root/before-upgrade ]]; then
         find "$backups" -name '2*.tar.gz' -printf '%C@ %p\n' | sort -n | tail -1 | cut -d' ' -f2- > "$root/before-upgrade"
     fi
+    if has_gateway "$previous"; then copy_browsers; fi
 fi
 select_release "$release"
 ln -sfn "$release" "$root/next"
@@ -322,5 +356,5 @@ backup prune "$release" || echo 'Could not prune old releases' >&2
 echo "Running $rev"
 # Do not issue a credential into CI output or a redirected install log.
 if [[ -z $previous && -t 1 ]]; then
-    "$release/gateway" pair -state "$state/projects-gateway"
+    "$release/core" pair -state "$state/projects-core"
 fi

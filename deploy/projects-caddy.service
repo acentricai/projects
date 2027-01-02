@@ -1,6 +1,6 @@
 [Unit]
 Description=Projects HTTPS
-After=projects-gateway.service
+After=projects-core.service
 
 [Service]
 Type=notify
@@ -9,7 +9,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 StateDirectory=projects-caddy
 StateDirectoryMode=0700
 WorkingDirectory=%S/projects-caddy
-InaccessiblePaths=-%S/projects-core -%S/projects-gateway -%t/projects-core
+InaccessiblePaths=-%S/projects-core -%S/projects-gateway
 Environment=XDG_DATA_HOME=%S/projects-caddy XDG_CONFIG_HOME=%S/projects-caddy
 EnvironmentFile=/opt/projects/current/site.env
 UMask=0077

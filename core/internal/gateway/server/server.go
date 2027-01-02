@@ -1,15 +1,14 @@
 // Package server is what Gateway shows to browsers.
 //
 // Does: checks where a request comes from and who sends it, serves the web
-// client, pairs browsers, and passes Core's browser routes on.
+// client, pairs browsers, and passes the browser routes of core/api on.
 // Owns: the session cookie and the limit on pairing attempts.
-// Not here: anything about projects, members or Machines, and any Core route by
+// Not here: anything about projects, members or Machines, and any route by
 // name, except for previews and for dropping what was pending for a removed device.
 package server
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -22,24 +21,25 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/gateway/internal/devices"
-	"github.com/acentricai/projects/gateway/internal/previews"
+	"github.com/acentricai/projects/core/internal/gateway/devices"
+	"github.com/acentricai/projects/core/internal/gateway/previews"
+	"github.com/acentricai/projects/core/internal/store"
 )
 
 type Config struct {
-	CaddyPort uint16 // Local listener. Zero with no TLS or an external proxy.
-	Origin    string // Where browsers find Gateway, such as https://projects.example.com.
-	Core      string // Path of client.sock.
-	Web       fs.FS  // The built web client. Nil serves none, for development with Vite.
-	Releases  fs.FS  // All installed releases, each with its web client in web/. May be nil.
-	DB        *sql.DB
+	CaddyPort uint16       // Local listener. Zero with no TLS or an external proxy.
+	Origin    string       // Where browsers find Gateway, such as https://projects.example.com.
+	Routes    http.Handler // Of core/api, but not those for operators.
+	Web       fs.FS        // The built web client. Nil serves none, for development with Vite.
+	Releases  fs.FS        // All installed releases, each with its web client in web/. May be nil.
+	DB        *store.DB
 }
 
 type Server struct {
 	origin   *url.URL
 	devices  *devices.Devices
 	previews *previews.Previews
-	core     *core
+	core     core
 	limits   limiter
 	mux      *http.ServeMux
 	handler  http.Handler
@@ -54,7 +54,7 @@ func build(c Config, routes []api.Route) (*Server, error) {
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	s := &Server{origin: origin, devices: devices.New(c.DB), core: newCore(c.Core), mux: mux, handler: compress(mux), policy: pagePolicy(origin)}
+	s := &Server{origin: origin, devices: devices.New(c.DB), core: core{c.Routes}, mux: mux, handler: compress(mux), policy: pagePolicy(origin)}
 	s.previews = previews.New(c.DB, s.devices, s.core, origin, c.CaddyPort)
 	s.mux.HandleFunc("POST /api/pair", s.pair)
 	s.mux.HandleFunc("GET /api/session", s.paired(s.session))
@@ -67,7 +67,7 @@ func build(c Config, routes []api.Route) (*Server, error) {
 	s.mux.HandleFunc(openPreview, s.paired(s.openPreview))
 	// Every route of Core is registered, also those that browsers may not call. A
 	// browser route with a wildcard could otherwise carry a request to a more
-	// specific route that Core knows and Gateway does not.
+	// specific route that is not for browsers.
 	for _, r := range routes {
 		switch {
 		case r.Pattern() == openPreview: // Answered above.
@@ -146,7 +146,7 @@ func released(releases fs.FS, file string) string {
 	return ""
 }
 
-// Whatever Core returns, such as a file from a member, never runs as a page.
+// Whatever a route returns, such as a file from a member, never runs as a page.
 const dataPolicy = "default-src 'none'; frame-ancestors 'none'"
 
 // pagePolicy is for the web client. xterm makes style rules for the size and colors
@@ -223,12 +223,6 @@ func (s *Server) paired(next func(http.ResponseWriter, *http.Request, devices.De
 
 // Run cleans up after removed devices until ctx ends.
 func (s *Server) Run(ctx context.Context) { s.devices.Run(ctx, s.core.drop) }
-
-// Close releases idle connections to Core and the prepared session statements.
-func (s *Server) Close() error {
-	s.core.transport.CloseIdleConnections()
-	return s.devices.Close()
-}
 
 func reply(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")

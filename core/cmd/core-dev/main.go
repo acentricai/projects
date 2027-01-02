@@ -17,12 +17,15 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "pair" {
+		if err := app.Pair(os.Args[2:]); err != nil {
+			slog.Error("Cannot make a pairing key", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	var c app.Config
-	flag.StringVar(&c.State, "state", "", "private directory for the database and operator.sock")
-	flag.StringVar(&c.Client, "client", "", "path of the socket for Gateway")
-	flag.StringVar(&c.Inbound, "inbound", "", "loopback IP:port for incoming Machine connections")
-	flag.StringVar(&c.MachineOrigin, "machine-origin", "", "trusted origin for personal Host installers and WebSocket callbacks")
-	flag.StringVar(&c.HostReleases, "host-releases", "", "directory of verified Host releases")
+	c.Flags(flag.CommandLine)
 	stopAt := flag.String("stop-at", "", "kill Core when it reaches this crash point")
 	path := flag.String("script", "", "JSON scenes to play as the scripted provider")
 	standIns := flag.Bool("stand-ins", false, "start without accounts, and stand in for provider sign-in, GitHub and Boat")

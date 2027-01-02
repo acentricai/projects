@@ -8,15 +8,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/coder/websocket"
 )
 
-// A paired browser sees a web server on a real Host, through Gateway and Core.
+// A paired browser sees a web server on a real Host, through Core.
 func TestPreview(t *testing.T) {
 	t.Parallel()
 	l := newLab(t)
@@ -38,15 +36,10 @@ func TestPreview(t *testing.T) {
 	port := app.Listener.Addr().(*net.TCPAddr).Port
 	l.crash(t)
 	member := l.addProject(t, m)
-	l.boot(t, "core")
-	l.waitForHost(t)
-
-	address := freeAddress(t)
 	const origin = "https://projects.example.test"
-	state := t.TempDir()
-	check(t, os.Chmod(state, 0700))
-	start(t, "gateway", "-listen", address, "-origin", origin, "-core", filepath.Join(l.dir, "client.sock"), "-state", state)
-	browser := pairedAt(t, state, origin, address)
+	l.boot(t, "core", "-origin", origin)
+	l.waitForHost(t)
+	browser, address := pairedAt(t, l.dir, origin, l.browsers), l.browsers
 
 	res, err := browser.Post(origin+"/v1"+member+"/previews", "application/json", strings.NewReader(fmt.Sprintf(`{"port":%d}`, port)))
 	check(t, err)

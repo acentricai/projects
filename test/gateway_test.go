@@ -16,28 +16,18 @@ import (
 	"github.com/acentricai/projects/core/api"
 )
 
-// startGateway returns its state directory.
-func startGateway(t *testing.T, address, client string) (state string) {
-	t.Helper()
-	state, err := os.MkdirTemp("", "gateway")
-	check(t, err)
-	t.Cleanup(func() { os.RemoveAll(state) })
-	start(t, "gateway", "-listen", address, "-origin", "http://"+address, "-core", client, "-state", state)
-	return state
-}
-
-// pairedBrowser pairs like a person who starts "gateway pair" on the server.
+// pairedBrowser pairs like a person who starts "core pair" on the server.
 func pairedBrowser(t *testing.T, state, address string) *http.Client {
 	t.Helper()
 	return pairedAt(t, state, "http://"+address, address)
 }
 
-// pairedAt is for a Gateway that has another origin than its address.
+// pairedAt is for a Core that has another origin than its address.
 func pairedAt(t *testing.T, state, origin, address string) *http.Client {
 	t.Helper()
 	var key string
 	eventually(t, func() error {
-		out, err := exec.Command(filepath.Join(bin, "gateway"), "pair", "-state", state, "-key-only").Output()
+		out, err := exec.Command(filepath.Join(bin, "core"), "pair", "-state", state, "-key-only").Output()
 		key = strings.TrimSpace(string(out))
 		return err
 	})
@@ -55,7 +45,7 @@ func pairedAt(t *testing.T, state, origin, address string) *http.Client {
 }
 
 // originTransport sends the header that browsers add, and every request to address.
-// It takes HTTPS too, as Caddy does in front of Gateway.
+// It takes HTTPS too, as Caddy does in front of Core.
 type originTransport struct{ origin, address string }
 
 func (o originTransport) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -73,10 +63,10 @@ func TestGateway(t *testing.T) {
 	dir, err := os.MkdirTemp("", "core")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	client, address := filepath.Join(dir, "client.sock"), freeAddress(t)
+	address := freeAddress(t)
 	base := "http://" + address
-	start(t, "core", "-state", dir, "-client", client)
-	browser := pairedBrowser(t, startGateway(t, address, client), address)
+	start(t, "core", "-state", dir, "-listen", address, "-origin", base)
+	browser := pairedBrowser(t, dir, address)
 
 	code := func(c *http.Client, method, path string) int {
 		t.Helper()

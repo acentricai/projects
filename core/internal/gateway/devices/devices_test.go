@@ -3,7 +3,6 @@ package devices
 import (
 	"context"
 	"errors"
-	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -11,7 +10,9 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/acentricai/projects/gateway/internal/state"
+	"github.com/acentricai/projects/core/internal/gateway"
+	"github.com/acentricai/projects/core/internal/store"
+	"github.com/acentricai/projects/core/internal/store/storetest"
 )
 
 func check(t *testing.T, err error) {
@@ -23,10 +24,9 @@ func check(t *testing.T, err error) {
 
 func open(t *testing.T, dir string) (*Devices, func()) {
 	t.Helper()
-	check(t, os.Chmod(dir, 0700))
-	s, err := state.Open(dir)
+	db, err := store.Open(t.Context(), dir, gateway.Schema)
 	check(t, err)
-	return New(s.DB), func() { check(t, s.Close()) }
+	return New(db), func() { check(t, db.Close()) }
 }
 
 func pair(t *testing.T, d *Devices, issuer string) (Device, string) {
@@ -52,7 +52,7 @@ func signedIn(t *testing.T, d *Devices, token string, want bool) {
 }
 
 func TestOneRedemption(t *testing.T) {
-	d, end := open(t, t.TempDir())
+	d, end := open(t, storetest.Dir(t))
 	defer end()
 	key, err := d.NewKey("")
 	check(t, err)
@@ -75,7 +75,7 @@ func TestOneRedemption(t *testing.T) {
 
 func TestExpirationAndCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d, end := open(t, t.TempDir())
+		d, end := open(t, storetest.Dir(t))
 		defer end()
 		issue := func(issuer string) Key { t.Helper(); k, err := d.NewKey(issuer); check(t, err); return k }
 		invalid := func(k Key) {
@@ -119,7 +119,7 @@ func TestExpirationAndCancellation(t *testing.T) {
 // An open tab does not keep a session, and the session does not outlive its limit.
 func TestIdleDeviceEnds(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d, end := open(t, t.TempDir())
+		d, end := open(t, storetest.Dir(t))
 		defer end()
 		v, token := pair(t, d, "")
 		s, err := d.Enter(t.Context(), token)
@@ -148,7 +148,7 @@ func TestIdleDeviceEnds(t *testing.T) {
 // Pairing removes expired devices by itself, before the cleaning runs.
 func TestPairingRemovesIdle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		d, end := open(t, t.TempDir())
+		d, end := open(t, storetest.Dir(t))
 		defer end()
 		old, token := pair(t, d, "")
 		s, err := d.Enter(t.Context(), token)
@@ -162,7 +162,11 @@ func TestPairingRemovesIdle(t *testing.T) {
 			t.Fatal("the request still runs")
 		}
 		s.Leave()
-		removed, err := ids(d.db.Query(`SELECT id FROM removed_devices`))
+		var removed []string
+		err = d.db.Read(t.Context(), func(tx *store.Tx) (err error) {
+			removed, err = ids(tx.Query(`SELECT id FROM removed_devices`))
+			return err
+		})
 		if err != nil || !slices.Equal(removed, []string{old.ID}) {
 			t.Fatal(removed, err)
 		}
@@ -172,7 +176,7 @@ func TestPairingRemovesIdle(t *testing.T) {
 // Core hears of a removal after the last request of the device has ended, again
 // until it confirms, and also after a restart.
 func TestDropUntilConfirmed(t *testing.T) {
-	dir := t.TempDir()
+	dir := storetest.Dir(t)
 	synctest.Test(t, func(t *testing.T) {
 		d, end := open(t, dir)
 		v, token := pair(t, d, "")
@@ -228,7 +232,7 @@ func TestDropUntilConfirmed(t *testing.T) {
 
 // No request slips in between checking its session and the removal.
 func TestRemovalWhileEntering(t *testing.T) {
-	d, end := open(t, t.TempDir())
+	d, end := open(t, storetest.Dir(t))
 	defer end()
 	for range 50 {
 		v, token := pair(t, d, "")
@@ -260,7 +264,7 @@ func TestRemovalWhileEntering(t *testing.T) {
 }
 
 func TestNames(t *testing.T) {
-	d, end := open(t, t.TempDir())
+	d, end := open(t, storetest.Dir(t))
 	defer end()
 	key, err := d.NewKey("")
 	check(t, err)
@@ -273,58 +277,4 @@ func TestNames(t *testing.T) {
 	if err != nil || len(v.Name) != 200 {
 		t.Fatal(v, err)
 	}
-}
-
-func TestPreparedLookupAndClose(t *testing.T) {
-	// Explicit d.Close() before state.Close().
-	dir1 := t.TempDir()
-	check(t, os.Chmod(dir1, 0700))
-	st1, err := state.Open(dir1)
-	check(t, err)
-	d1 := New(st1.DB)
-	v1, token1 := pair(t, d1, "")
-	s1, err := d1.Enter(t.Context(), token1)
-	check(t, err)
-	s1.Leave()
-	s2, err := d1.EnterDevice(t.Context(), v1.ID)
-	check(t, err)
-	s2.Leave()
-	if d1.byToken == nil || d1.byID == nil {
-		t.Fatalf("expected prepared lookup statements to be cached")
-	}
-	// Repeat lookups reuse the same prepared statements and still reflect removals.
-	tokStmt, idStmt := d1.byToken, d1.byID
-	signedIn(t, d1, token1, true)
-	if d1.byToken != tokStmt || d1.byID != idStmt {
-		t.Fatalf("prepared statements were unexpectedly replaced")
-	}
-	check(t, d1.Remove(v1.ID))
-	signedIn(t, d1, token1, false)
-	if _, err := d1.EnterDevice(t.Context(), v1.ID); !errors.Is(err, ErrSignedOut) {
-		t.Fatalf("removed device still entered by id: %v", err)
-	}
-	check(t, d1.Close())
-	if d1.byToken != nil || d1.byID != nil {
-		t.Fatalf("Close did not clear prepared statements")
-	}
-	check(t, st1.Close())
-	// Closing twice or entering on a closed DB returns cleanly.
-	check(t, d1.Close())
-	if _, err := d1.Enter(t.Context(), token1); err == nil {
-		t.Fatalf("Enter succeeded on closed database")
-	}
-
-	// Closing state.DB directly without calling d.Close() first also succeeds cleanly.
-	dir2 := t.TempDir()
-	check(t, os.Chmod(dir2, 0700))
-	st2, err := state.Open(dir2)
-	check(t, err)
-	d2 := New(st2.DB)
-	v2, token2 := pair(t, d2, "")
-	signedIn(t, d2, token2, true)
-	s3, err := d2.EnterDevice(t.Context(), v2.ID)
-	check(t, err)
-	s3.Leave()
-	check(t, st2.Close())
-	check(t, d2.Close())
 }

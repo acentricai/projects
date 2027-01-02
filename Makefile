@@ -25,7 +25,7 @@ types: ## Writes the TypeScript types after a change in core/api.
 	go run ./dev/types
 
 fmt:
-	gofmt -w core dev gateway host internal test
+	gofmt -w core dev host internal test
 
 clean: ## Deletes the local development state.
 	rm -rf .local web/dist

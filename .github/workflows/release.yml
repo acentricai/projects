@@ -26,13 +26,13 @@ jobs:
         if: inputs.macos_only
         run: go test -v -count=1 -run '^TestProgramVersions$' ./core/internal/provider -args -install "$RUNNER_TEMP/contract"
       - run: go test -v -count=1 ./host/... ./deploy/host
-      - name: Core, Gateway and Host on Apple Silicon
-        run: go test -v -count=1 ./test -run '^Test(PersonalMachine|Smoke|MachineHost|NativeToolsRestart|TerminalOutlivesCore|ManagerMachine|Preview)$'
+      - name: Core and Host on Apple Silicon
+        run: go test -v -count=1 ./test -run '^Test(PersonalMachine|Smoke|MachineHost|NativeToolsRestart|TerminalOutlivesCore|MemberMachine|Preview)$'
         env: { SYSTEM_TESTS: 1, TEST_LAUNCH_AGENT: 1 }
   build:
     if: ${{ !inputs.macos_only }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
@@ -41,7 +41,12 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version-file: .node-version }
       - run: ./deploy/build.sh
-      - run: sudo bash deploy/test.sh dist/projects.run
+      - name: The last release with a separate Gateway # TEMPORARY, see deploy/test-upgrade.sh
+        run: |
+          git fetch --depth 1 origin 520344834f121d0ffe6663bb03bc2e40ba1faa58
+          git worktree add --detach "$RUNNER_TEMP/before" FETCH_HEAD
+          "$RUNNER_TEMP/before/deploy/build.sh"
+      - run: sudo bash deploy/test.sh dist/projects.run "$RUNNER_TEMP/before/dist/projects.run"
       - uses: actions/upload-artifact@v7
         with:
           name: projects-linux-amd64-${{ github.sha }}

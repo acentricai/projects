@@ -317,8 +317,8 @@ echo $$`}
 // without a browser session at the separate installer endpoint.
 func verifySignout(t *testing.T, l *lab) {
 	t.Helper()
-	addr := freeAddress(t)
-	browser := pairedBrowser(t, startGateway(t, addr, filepath.Join(l.dir, "client.sock")), addr)
+	addr := l.browsers
+	browser := pairedBrowser(t, l.dir, addr)
 	call := func(method, path string, out any) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, "http://"+addr+path, nil)

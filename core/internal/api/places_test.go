@@ -44,7 +44,7 @@ func TestPlaces(t *testing.T) {
 		r := httptest.NewRequestWithContext(t.Context(), method, "/v1/places"+path, bytes.NewReader(data))
 		r.Header.Set(api.KeyHeader, key)
 		w := httptest.NewRecorder()
-		server.client.ServeHTTP(w, r)
+		server.Gateway.ServeHTTP(w, r)
 		if w.Code != status {
 			t.Fatalf("%s places%s: got %d, want %d", method, path, w.Code, status)
 		}

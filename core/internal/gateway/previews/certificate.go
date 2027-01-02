@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/api"
+	"github.com/acentricai/projects/core/internal/store"
 )
 
 const prepareLimit = 3 * time.Minute
@@ -43,7 +44,9 @@ func (p *Previews) prepare(ctx context.Context, device string, m Member, port ui
 	}
 	var name string
 	var expires int64
-	err = p.db.QueryRowContext(ctx, `SELECT label, expires FROM previews WHERE secret=? AND device=? AND project=? AND member=? AND port=? AND pending=1`, key, device, m.Project, m.ID, port).Scan(&name, &expires)
+	err = p.db.Read(ctx, func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT label, expires FROM previews WHERE secret=? AND device=? AND project=? AND member=? AND port=? AND pending=1`, key, device, m.Project, m.ID, port).Scan(&name, &expires)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return Ticket{}, expired
 	}
@@ -83,11 +86,11 @@ func (p *Previews) prepare(ctx context.Context, device string, m Member, port ui
 	}
 	secret := rand.Text()
 	now := time.Now()
-	res, err := p.db.ExecContext(ctx, `UPDATE previews SET secret=?, expires=? WHERE secret=? AND pending=1 AND expires>?`, digest(secret), now.Add(ticketLife).UnixMilli(), key, now.UnixMilli())
+	n, err := p.change(ctx, `UPDATE previews SET secret=?, expires=? WHERE secret=? AND pending=1 AND expires>?`, digest(secret), now.Add(ticketLife).UnixMilli(), key, now.UnixMilli())
 	if err != nil {
 		return Ticket{}, err
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
+	if n != 1 {
 		return Ticket{}, expired
 	}
 	return Ticket{Origin: originOf(p.origin, name), Ticket: secret}, nil

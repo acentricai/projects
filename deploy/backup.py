@@ -17,7 +17,9 @@ from pathlib import Path
 mode, *args = sys.argv[1:]
 state, backups, release = map(Path, args)
 daily_pattern = r'daily-\d{8}T\d{6}Z\.[a-f0-9]{64}\.tar\.gz'
-services = ('core', 'gateway')
+services = ['core']
+if mode != 'daily' and (release / 'gateway').is_file():
+    services.append('gateway')  # TEMPORARY, see manage.sh.
 dirs = [state / ('projects-' + service) for service in services]
 
 

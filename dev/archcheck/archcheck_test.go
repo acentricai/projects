@@ -50,11 +50,10 @@ func Remove() {}
 		"core/internal/loop/loop_test.go":   "package loop\nimport _ \"github.com/acentricai/projects/core/internal/api\"",
 		"core/internal/api/api.go":          "package api\nimport _ \"github.com/acentricai/projects/core/internal/loop\"\nimport _ \"github.com/acentricai/projects/core/api\"",
 		"core/api/api.go":                   "package api",
-		"gateway/cmd/gateway/main.go":       "package main\nimport _ \"github.com/acentricai/projects/core/api\"",
 		"internal/link/linktest/fake.go":    "package linktest\nimport _ \"github.com/acentricai/projects/internal/link\"",
 		"web/node_modules/x/broken/file.go": "not Go",
 	}
-	for _, m := range []string{"team", "loop", "workflows", "api", "provider"} {
+	for _, m := range []string{"team", "loop", "workflows", "api", "provider", "gateway"} {
 		all["core/internal/"+m+"/doc.go"] = "// Package " + m + "\n//\n// Does: a\n// Owns: b\n// Not here: c\npackage " + m
 	}
 	for name, text := range files {
@@ -87,7 +86,8 @@ func TestRules(t *testing.T) {
 		{"import of a subpackage", "core/internal/loop/x.go", imports("loop", "core/internal/provider/codex"), "loop may not import"},
 		{"adapter behind the back of accounts", "core/internal/tools/x.go", imports("tools", "core/internal/provider/claude"), "tools may not import"},
 		{"API types below the API", "core/internal/team/x.go", imports("team", "core/api"), "team may not import core/api"},
-		{"modules in Gateway", "gateway/x/x.go", imports("x", "core/internal/team"), "gateway may not import"},
+		{"modules in Gateway", "core/internal/gateway/x.go", imports("gateway", "core/internal/team"), "gateway may not import"},
+		{"Gateway in the API", "core/internal/api/x.go", imports("api", "core/internal/gateway"), "api may not import"},
 		{"Core in the Host", "host/x/x.go", imports("x", "core/api"), "host may not import"},
 		{"Core in link", "internal/link/x.go", imports("link", "core/api"), "internal/link may not import"},
 		{"link subpackage", "core/internal/api/x.go", imports("api", "internal/link/remote"), ""},

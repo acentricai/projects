@@ -1,12 +1,13 @@
 // Package devices knows which browsers are paired.
 //
 // Does: pairing keys, sessions, removal. Ends what a removed device still has
-// open, and has Core drop what was pending for it.
+// open, and has what was pending for it in Core dropped.
 // Owns: the tables devices, pairing_keys and removed_devices.
 // Not here: HTTP and cookies.
 package devices
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -18,6 +19,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/acentricai/projects/core/internal/store"
 )
 
 const (
@@ -50,20 +53,18 @@ type Key struct {
 // Devices is safe for concurrent use. It must be the only user of its tables,
 // because it also knows which requests are running.
 type Devices struct {
-	db *sql.DB
+	db *store.DB
 
 	// Held while the tables change and while a request enters. So a request either
 	// finds its device removed, or is known here and ends with the removal.
 	mu      sync.Mutex
-	byToken *sql.Stmt
-	byID    *sql.Stmt
 	running map[string]map[*Session]struct{} // By device.
 	changed chan struct{}                    // Closed at the next change.
 
 	wake chan struct{} // For Run.
 }
 
-func New(db *sql.DB) *Devices {
+func New(db *store.DB) *Devices {
 	return &Devices{db: db, running: map[string]map[*Session]struct{}{}, changed: make(chan struct{}), wake: make(chan struct{}, 1)}
 }
 
@@ -96,7 +97,7 @@ func (d *Devices) NewKey(issuer string) (Key, error) {
 	_, _ = rand.Read(raw[:]) // Never fails.
 	now := time.Now()
 	k := Key{ID: rand.Text(), Key: "pk_" + base32.StdEncoding.EncodeToString(raw[:]), Expires: now.Add(keyLifetime).UnixMilli()}
-	err := d.write(func(tx *sql.Tx) error {
+	err := d.write(func(tx *store.Tx) error {
 		if _, err := tx.Exec(`DELETE FROM pairing_keys WHERE issuer IS NULLIF(?, '') OR expires<=?`, issuer, now.UnixMilli()); err != nil {
 			return err
 		}
@@ -114,7 +115,11 @@ func (d *Devices) NewKey(issuer string) (Key, error) {
 func (d *Devices) CancelKey(issuer, id string) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if _, err := d.db.Exec(`DELETE FROM pairing_keys WHERE issuer=? AND id=?`, issuer, id); err != nil {
+	err := d.write(func(tx *store.Tx) error {
+		_, err := tx.Exec(`DELETE FROM pairing_keys WHERE issuer=? AND id=?`, issuer, id)
+		return err
+	})
+	if err != nil {
 		return err
 	}
 	d.announce()
@@ -136,7 +141,7 @@ func (d *Devices) Pair(key, name string) (Device, string, error) {
 	now := time.Now()
 	v := Device{ID: rand.Text(), Name: name, Created: now.UnixMilli(), LastUsed: now.UnixMilli()}
 	var gone []string
-	err := d.write(func(tx *sql.Tx) error {
+	err := d.write(func(tx *store.Tx) error {
 		res, err := tx.Exec(`DELETE FROM pairing_keys WHERE key=? AND expires>?
 			AND (issuer IS NULL OR issuer IN (SELECT id FROM devices WHERE last_used>?))`, digest(key), now.UnixMilli(), idleSince(now))
 		if err != nil {
@@ -174,23 +179,26 @@ func (d *Devices) List(current string) (List, error) {
 	defer d.mu.Unlock()
 	now := time.Now()
 	out := List{Current: current, Devices: []Device{}}
-	err := d.db.QueryRow(`SELECT id, expires FROM pairing_keys WHERE issuer=? AND expires>?`, current, now.UnixMilli()).Scan(&out.Pending, &out.PendingExpires)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return List{}, err
-	}
-	rows, err := d.db.Query(`SELECT id, name, created, last_used FROM devices WHERE last_used>? ORDER BY created, rowid`, idleSince(now))
-	if err != nil {
-		return List{}, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var v Device
-		if err := rows.Scan(&v.ID, &v.Name, &v.Created, &v.LastUsed); err != nil {
-			return List{}, err
+	err := d.db.Read(context.Background(), func(tx *store.Tx) error {
+		err := tx.QueryRow(`SELECT id, expires FROM pairing_keys WHERE issuer=? AND expires>?`, current, now.UnixMilli()).Scan(&out.Pending, &out.PendingExpires)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
-		out.Devices = append(out.Devices, v)
-	}
-	return out, rows.Err()
+		rows, err := tx.Query(`SELECT id, name, created, last_used FROM devices WHERE last_used>? ORDER BY created, rowid`, idleSince(now))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var v Device
+			if err := rows.Scan(&v.ID, &v.Name, &v.Created, &v.LastUsed); err != nil {
+				return err
+			}
+			out.Devices = append(out.Devices, v)
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // Remove signs a device out, now and for good, and ends its requests. An unknown
@@ -203,7 +211,7 @@ func (d *Devices) remove(which string, arg any) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var gone []string
-	err := d.write(func(tx *sql.Tx) (err error) { gone, err = deleteDevices(tx, which, arg); return err })
+	err := d.write(func(tx *store.Tx) (err error) { gone, err = deleteDevices(tx, which, arg); return err })
 	if err != nil || len(gone) == 0 {
 		return err
 	}
@@ -212,8 +220,9 @@ func (d *Devices) remove(which string, arg any) error {
 	return nil
 }
 
-// deleteDevices also notes that Core has to hear of it. Call end after the commit.
-func deleteDevices(tx *sql.Tx, which string, arg any) ([]string, error) {
+// deleteDevices also notes that the rest of Core has to hear of it. Call end after the
+// commit.
+func deleteDevices(tx *store.Tx, which string, arg any) ([]string, error) {
 	gone, err := ids(tx.Query(`DELETE FROM devices WHERE `+which+` RETURNING id`, arg))
 	if err != nil {
 		return nil, err
@@ -240,16 +249,8 @@ func (d *Devices) end(gone []string) {
 
 // write runs fn in a transaction. It does not depend on the browser's request:
 // once begun, a change is made and also takes effect.
-func (d *Devices) write(fn func(*sql.Tx) error) error {
-	tx, err := d.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback() // Does nothing after a commit.
-	if err := fn(tx); err != nil {
-		return err
-	}
-	return tx.Commit()
+func (d *Devices) write(fn func(*store.Tx) error) error {
+	return d.db.Write(context.Background(), fn)
 }
 
 func ids(rows *sql.Rows, err error) ([]string, error) {

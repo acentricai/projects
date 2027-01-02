@@ -16,7 +16,8 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/api"
-	"github.com/acentricai/projects/gateway/internal/devices"
+	"github.com/acentricai/projects/core/internal/gateway/devices"
+	"github.com/acentricai/projects/core/internal/store"
 )
 
 const (
@@ -50,14 +51,14 @@ type Refusal struct {
 func (r *Refusal) Error() string { return r.Message }
 
 type Previews struct {
-	db       *sql.DB
+	db       *store.DB
 	devices  *devices.Devices
 	core     Core
 	origin   *url.URL // Of the web client.
 	checkTLS func(context.Context, string) error
 }
 
-func New(db *sql.DB, d *devices.Devices, core Core, origin *url.URL, caddyPort uint16) *Previews {
+func New(db *store.DB, d *devices.Devices, core Core, origin *url.URL, caddyPort uint16) *Previews {
 	p := &Previews{db: db, devices: d, core: core, origin: origin}
 	if caddyPort != 0 {
 		p.checkTLS = caddyProbe(caddyPort)
@@ -126,16 +127,19 @@ func (p *Previews) register(ctx context.Context, device string, m Member, port u
 		}
 	}()
 	now, name, secret := time.Now(), label(m.Project, machine, port), rand.Text()
-	if _, err := p.db.ExecContext(ctx, `DELETE FROM previews WHERE expires<=?`, now.UnixMilli()); err != nil {
-		return Ticket{}, err
-	}
 	life := ticketLife
 	if p.checkTLS != nil {
 		life = prepareLimit
 	}
-	// Fails if the device was removed meanwhile.
-	_, err = p.db.ExecContext(ctx, `INSERT INTO previews(secret, device, label, project, member, machine, port, pending, expires) VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-		digest(secret), device, name, m.Project, m.ID, machine, port, now.Add(life).UnixMilli())
+	err = p.db.Write(ctx, func(tx *store.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM previews WHERE expires<=?`, now.UnixMilli()); err != nil {
+			return err
+		}
+		// Fails if the device was removed meanwhile.
+		_, err := tx.Exec(`INSERT INTO previews(secret, device, label, project, member, machine, port, pending, expires) VALUES(?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+			digest(secret), device, name, m.Project, m.ID, machine, port, now.Add(life).UnixMilli())
+		return err
+	})
 	if err != nil {
 		return Ticket{}, err
 	}
@@ -148,7 +152,9 @@ func (p *Previews) Allowed(ctx context.Context, hostname string) (bool, error) {
 	if !ok {
 		return false, nil
 	}
-	err := p.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM previews WHERE label=? AND expires>?)`, name, time.Now().UnixMilli()).Scan(&ok)
+	err := p.db.Read(ctx, func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM previews WHERE label=? AND expires>?)`, name, time.Now().UnixMilli()).Scan(&ok)
+	})
 	return ok, err
 }
 
@@ -169,8 +175,10 @@ func (p *Previews) Serve(w http.ResponseWriter, r *http.Request, label string) {
 	}
 	var a access
 	var expires int64
-	err = p.db.QueryRowContext(r.Context(), `SELECT device, project, member, machine, port, expires FROM previews WHERE secret=? AND label=? AND member!='' AND pending=0 AND expires>?`,
-		digest(c.Value), label, time.Now().UnixMilli()).Scan(&a.device, &a.member.Project, &a.member.ID, &a.machine, &a.port, &expires)
+	err = p.db.Read(r.Context(), func(tx *store.Tx) error {
+		return tx.QueryRow(`SELECT device, project, member, machine, port, expires FROM previews WHERE secret=? AND label=? AND pending=0 AND expires>?`,
+			digest(c.Value), label, time.Now().UnixMilli()).Scan(&a.device, &a.member.Project, &a.member.ID, &a.machine, &a.port, &expires)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		p.refuse(w, http.StatusUnauthorized, signIn)
 		return
@@ -242,13 +250,13 @@ func (p *Previews) exchange(w http.ResponseWriter, r *http.Request, label string
 		return
 	}
 	secret, now := rand.Text(), time.Now()
-	res, err := p.db.ExecContext(r.Context(), `UPDATE previews SET secret=?, pending=0, expires=? WHERE secret=? AND label=? AND pending=1 AND expires>?`,
+	n, err := p.change(r.Context(), `UPDATE previews SET secret=?, pending=0, expires=? WHERE secret=? AND label=? AND pending=1 AND expires>?`,
 		digest(secret), now.Add(accessLife).UnixMilli(), digest(string(ticket)), label, now.UnixMilli())
 	if err != nil {
 		p.refuse(w, http.StatusInternalServerError, "Something went wrong.")
 		return
 	}
-	if n, err := res.RowsAffected(); err != nil || n != 1 {
+	if n != 1 {
 		p.refuse(w, http.StatusForbidden, "This ticket is not valid any more.")
 		return
 	}
@@ -256,6 +264,18 @@ func (p *Previews) exchange(w http.ResponseWriter, r *http.Request, label string
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// change runs one statement and returns how many rows it has changed.
+func (p *Previews) change(ctx context.Context, query string, args ...any) (n int64, err error) {
+	err = p.db.Write(ctx, func(tx *store.Tx) error {
+		res, err := tx.Exec(query, args...)
+		if err == nil {
+			n, err = res.RowsAffected()
+		}
+		return err
+	})
+	return n, err
 }
 
 // refuse answers in Gateway's own words. People see them in the frame.

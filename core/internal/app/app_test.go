@@ -50,10 +50,12 @@ func TestRun(t *testing.T) {
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	client := filepath.Join(dir, "client.sock")
-	go func() { done <- Run(ctx, Config{State: dir, Client: client}) }()
+	socket := filepath.Join(dir, operatorSocket)
+	go func() {
+		done <- Run(ctx, Config{State: dir, Browsers: Browsers{Listen: "127.0.0.1:0", Origin: "http://localhost:5191"}})
+	}()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
-		if _, err := os.Stat(client); err == nil {
+		if _, err := os.Stat(socket); err == nil {
 			break
 		}
 		select {

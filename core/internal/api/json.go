@@ -65,9 +65,11 @@ func write(w http.ResponseWriter, status int, v any) {
 		slog.Error("a response cannot be encoded", "error", err)
 		status, data = http.StatusInternalServerError, []byte(`{"code":"internal","message":"internal error"}`)
 	}
+	data = append(data, '\n')
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data))) // So that Gateway does not compress a few bytes.
 	w.WriteHeader(status)
-	_, _ = w.Write(append(data, '\n'))
+	_, _ = w.Write(data)
 }
 
 var statuses = map[api.ErrorCode]int{

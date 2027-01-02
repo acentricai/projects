@@ -1,29 +1,15 @@
 package devices
 
 import (
-	"os"
 	"testing"
 
-	"github.com/acentricai/projects/gateway/internal/state"
+	"github.com/acentricai/projects/core/internal/gateway"
+	"github.com/acentricai/projects/core/internal/store/storetest"
 )
 
 func benchDevices(b *testing.B) (*Devices, Device, string) {
 	b.Helper()
-	dir := b.TempDir()
-	if err := os.Chmod(dir, 0700); err != nil {
-		b.Fatal(err)
-	}
-	st, err := state.Open(dir)
-	if err != nil {
-		b.Fatal(err)
-	}
-	b.Cleanup(func() {
-		if err := st.Close(); err != nil {
-			b.Fatal(err)
-		}
-	})
-	d := New(st.DB)
-	b.Cleanup(func() { _ = d.Close() })
+	d := New(storetest.Open(b, gateway.Schema))
 	key, err := d.NewKey("")
 	if err != nil {
 		b.Fatal(err)
