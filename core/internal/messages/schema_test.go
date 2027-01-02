@@ -3,6 +3,7 @@ package messages
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 
@@ -55,7 +56,9 @@ func TestNumbersFromBefore(t *testing.T) {
 
 	// As an upgrade does it: first on a copy, while the previous version goes on.
 	trial := storetest.Dir(t)
-	check(t, os.CopyFS(trial, os.DirFS(dir)))
+	data, err := os.ReadFile(filepath.Join(dir, "core.db"))
+	check(t, err)
+	check(t, os.WriteFile(filepath.Join(trial, "core.db"), data, 0600))
 	check(t, store.Try(t.Context(), trial, after...))
 	db, err = store.Open(t.Context(), dir, before...)
 	check(t, err)
