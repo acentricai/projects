@@ -12,12 +12,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/acentricai/projects/host/internal/daemon"
 	"github.com/acentricai/projects/host/internal/host"
 	"github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/identity"
+	"github.com/acentricai/projects/internal/link/transport"
 )
 
 // A reference is opaque and private to one Core. Neither a reference nor
@@ -38,11 +40,12 @@ func key(core identity.PeerID, ref string) string {
 const record = "member.json"
 
 type Connection struct {
-	mu      sync.Mutex
-	lock    *os.File
-	local   *identity.Identity
-	root    string
-	members map[string]*member
+	mu       sync.Mutex
+	lock     *os.File
+	local    *identity.Identity
+	root     string
+	members  map[string]*member
+	sessions map[*transport.Session]identity.PeerID
 }
 
 // Open replaces survivors of a connection crash with this version of the
@@ -52,7 +55,7 @@ func Open(ctx context.Context, dir string) (*Connection, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Connection{lock: lock, root: filepath.Join(dir, "hosts"), members: make(map[string]*member)}
+	c := &Connection{lock: lock, root: filepath.Join(dir, "hosts"), sessions: make(map[*transport.Session]identity.PeerID), members: make(map[string]*member)}
 	if err = c.restore(ctx, dir); err != nil {
 		c.Close()
 		return nil, err
@@ -74,6 +77,12 @@ func (c *Connection) restore(ctx context.Context, dir string) error {
 		return err
 	}
 	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".removed") {
+			if err := os.RemoveAll(filepath.Join(c.root, entry.Name())); err != nil {
+				return err
+			}
+			continue
+		}
 		m := &member{dir: filepath.Join(c.root, entry.Name())}
 		data, err := os.ReadFile(filepath.Join(m.dir, record))
 		if errors.Is(err, os.ErrNotExist) { // Interrupted before first start.
@@ -126,12 +135,16 @@ func (c *Connection) Deny(ctx context.Context, id identity.PeerID) error {
 	if err := c.local.RevokeClient(ctx, id); err != nil {
 		return err
 	}
+	for session, owner := range c.sessions {
+		if owner == id {
+			session.Close()
+		}
+	}
 	return c.stopAll(ctx, id)
 }
 
+// start is called under the connection lock. Waiting for the child happens outside it.
 func (c *Connection) start(ctx context.Context, core identity.Peer, ref string) (*member, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.lock == nil {
 		return nil, os.ErrClosed
 	}
@@ -224,6 +237,9 @@ func (c *Connection) Close() error {
 }
 
 func (c *Connection) close() error {
+	for session := range c.sessions {
+		session.Close()
+	}
 	err := c.lock.Close()
 	c.lock = nil
 	return err

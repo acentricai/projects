@@ -48,6 +48,7 @@ type Service struct {
 	db        *store.DB
 	log       *events.Log
 	providers map[string]Factory
+	programs  *programs
 	dir       string   // Holds a private directory for each account, with its native login and sessions.
 	homes     sync.Map // Those from Register, by account.
 	auth      map[string]Authenticator

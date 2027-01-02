@@ -153,3 +153,5 @@ func (p *process) wait(ctx context.Context) (string, int, error) {
 		}
 	}
 }
+
+func (p *process) address() string { p.mu.Lock(); defer p.mu.Unlock(); return p.socket }

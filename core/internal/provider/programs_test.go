@@ -3,7 +3,6 @@ package provider_test
 import (
 	"encoding/hex"
 	"flag"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -94,16 +93,11 @@ func TestProgramVersions(t *testing.T) {
 			if !strings.HasSuffix(version, " (Claude Code)") {
 				t.Fatal("missing Claude Code version")
 			}
-			for _, script := range []string{"host.mjs", "models.mjs"} {
-				data, err := fs.ReadFile(claude.Files(), script)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err = os.WriteFile(filepath.Join(*install, script), data, 0600); err != nil {
-					t.Fatal(err)
-				}
+			sdk, err := claude.SDKDir(p.Dir(root))
+			if err != nil {
+				t.Fatal(err)
 			}
-			link(filepath.Join(p.Dir(root), "node_modules"), filepath.Join(*install, "node_modules"))
+			link(sdk, filepath.Join(*install, "claude"))
 		} else if version != want {
 			t.Fatal(name, "wrong version")
 		}

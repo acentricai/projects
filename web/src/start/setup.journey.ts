@@ -22,6 +22,39 @@ async function createFirst(p: Page, name: string) {
   await heading(p, `Set up ${name}’s manager`);
 }
 
+test("shows a provider download, lets us leave and retries after a network error", async () => {
+  const core = await fresh();
+  const p = await paired(core.fake);
+  const loading = async () => {
+    await button(p, "Connect Claude").click();
+    await heading(p, "Connect Claude");
+    core.accounts.login = {
+      id: core.accounts.login!.id, provider: "claude", flow: "code", status: "starting",
+      downloaded: 92000000, download_size: 230000000,
+    };
+    core.fake.changed("account", "any");
+    await heading(p, "Downloading Claude");
+    await p.getByRole("progressbar", { name: "Claude download" }).waitFor();
+    await p.getByText("40%", { exact: true }).waitFor();
+    assert.equal(await p.getByPlaceholder("Paste the code").count(), 0);
+  };
+  await loading();
+  await shot(p, "setup-download");
+  core.accounts.login!.downloaded = 138000000;
+  await p.reload();
+  await p.getByText("138 of 230 MB").waitFor();
+  await p.getByText("60%", { exact: true }).waitFor();
+  await button(p, "Cancel").click();
+  await loading();
+  core.accounts.login = { ...core.accounts.login!, status: "failed", problem: "download_offline" };
+  core.fake.changed("account", "any");
+  await heading(p, "Couldn’t download Claude");
+  await p.getByText("Check your internet connection and try again.").waitFor();
+  await shot(p, "setup-download-offline");
+  await button(p, "Try again").click();
+  await p.getByPlaceholder("Paste the code").waitFor();
+});
+
 test("leads a new installation from the accounts to the first project", async () => {
   const core = await fresh();
   const { fake } = core;

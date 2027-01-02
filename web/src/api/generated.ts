@@ -49,10 +49,13 @@ export interface AccountLogin {
   account?: string;
   flow: AccountFlow;
   status: AccountLoginStatus;
+  /** Bytes, only while starting a missing program. */
+  download_size?: number;
+  downloaded?: number;
   url?: string;
   user_code?: string;
   expires_at?: string;
-  /** invalid_code (try again), expired, runtime_unavailable or sign_in_failed. */
+  /** invalid_code (try again), expired, download_offline, download_space, download_failed, runtime_unavailable or sign_in_failed. */
   problem?: string;
 }
 

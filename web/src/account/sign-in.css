@@ -48,3 +48,36 @@
     flex: 1;
   }
 }
+.sign-in-download {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+  width: 100%;
+  color: var(--secondary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+}
+.sign-in-download progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 5px;
+  appearance: none;
+  overflow: hidden;
+  border: 0;
+  border-radius: 100px;
+  background: var(--active);
+}
+.sign-in-download progress::-webkit-progress-bar { background: var(--active); }
+.sign-in-download progress::-webkit-progress-value { background: var(--ink); }
+.sign-in-download progress::-moz-progress-bar { background: var(--ink); }
+.sign-in-fields > .sign-in-download { flex: 1 1 180px; }
+.welcome-form > .sign-in-download { margin-bottom: 16px; }
+.sign-in-advice {
+  color: var(--secondary);
+  font-size: 13px;
+  grid-column: 1 / -1;
+}
+.sign-in-fields > .sign-in-advice { flex-basis: 100%; }
+.welcome-form .sign-in-advice { text-align: center; }
+.welcome-form > .sign-in-advice { margin-top: -20px; }

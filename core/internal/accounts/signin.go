@@ -23,6 +23,7 @@ type Login struct {
 	Flow                           provider.SignInFlow
 	Status, URL, UserCode, Problem string
 	ExpiresAt                      time.Time
+	DownloadSize, Downloaded       int64
 }
 
 type attempt struct {
@@ -99,7 +100,11 @@ func (s *Service) StartLogin(ctx context.Context, client, kind string, k id.Acco
 		defer close(t.done)
 		defer cancel()
 		s.touchLogin()
-		err := s.signIn(life, t)
+		err := s.download(life, t)
+		downloadFailed := err != nil
+		if err == nil {
+			err = s.signIn(life, t)
+		}
 		defer s.touchLogin()
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -109,6 +114,8 @@ func (s *Service) StartLogin(ctx context.Context, client, kind string, k id.Acco
 		}
 		reason := "sign_in_failed"
 		switch {
+		case downloadFailed:
+			reason = downloadProblem(err)
 		case errors.Is(err, provider.ErrSignInExpired), errors.Is(err, context.DeadlineExceeded):
 			reason = "expired"
 		case errors.Is(err, errRuntime):

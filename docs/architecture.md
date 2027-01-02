@@ -78,6 +78,7 @@ Core turns this into a `team.Caller`. Its zero value is refused everywhere, and 
 | `provider` with `codex`, `claude`, `antigravity` | One conversation with a provider: turns, steering, compaction, recovery, sign-in |
 | `accounts` | Provider accounts, sign-in, model list, usage and limits. Lends a provider for a checked choice. |
 | `hosts` | Enrolled Hosts, their keys and live sessions, Host packages, install links |
+| `places` | What Core needs from a place that supplies Machines, such as a computer or an account at a service for sandboxes: seven operations, the tests that every kind passes, and stand-ins |
 | `machines` with `boat` | Reserving, setting up, waking, updating and removing Machines. Templates. |
 | `commands` with `bash` | Running a command at most once and delivering its result |
 | `team` | Who exists and what they may do: owner, projects, members, subagents, assignments, grants. Which members are topics. |
@@ -98,6 +99,7 @@ Below all of them are `id` (typed IDs), `problem` (the few kinds of errors a cal
 - **Imports go one way.** `dev/archcheck/modules.go` lists what each module and program may import, and no more than it needs.
 - **Every table has one owner.** No other module names it in SQL. Foreign keys may point down.
 - **A module gets what it calls when it is constructed, and what calls it back when it starts.** `loop` receives its tools at start, for example. A constructor starts no workers.
+- **Only its own package knows a kind of place.** Everybody else uses the operations of `places.Service` and never asks which kind it is, so another service for sandboxes is one more directory below `places`. What only some kinds can do is an interface of its own there, such as `places.Templates`. Boat is still in `machines` and moves there next.
 - **Authorization is in `team`, below `loop`.** `team.Resolve` answers who is calling, in which project and role. `team.Route` answers whether one may write to the other. Every module can ask, inside its own transaction. The Manager creates members, a member creates subagents, and a subagent creates nobody.
 - **`workflows` has no life of its own:** no SQL, no goroutines, no state. For example, a message to an archived member reopens it, changes its model, stores the message and queues the input, all in one transaction. A rule about one module belongs in that module.
 - **`api` and `tools` call the same functions,** so there is one implementation of each operation.
@@ -183,12 +185,14 @@ Nobody sees the final response of a turn, but some models put their answer there
 
 The active set is recorded before launching. A Host crash restarts that Host. A connection crash leaves the Hosts running until the new connection replaces them. Replacement leaves durable command supervisors alone; quitting or revoking a Core also stops its supervised commands, not programs deliberately detached from them.
 
+One loopback listener serves `/connection` and `/hosts/{machine}`. A WebSocket carrying a browser Origin is never accepted. `internal/link/computer` uses authenticated transport streams and its own protocol version for Core’s control requests. References are opaque and local to the authenticated Core. The connection forwards Host streams to private sockets without terminating Host encryption. Only the local `connection.sock` in the private state directory accepts grants and revocations.
+
 **Hosts** are older than Core until they are updated, and newer after Core has gone back to its previous release. The connection carries a protocol number, and Core refuses only Hosts that are too old. `transport.HostProtocol` says what may change without raising it.
 
 - On a sandbox, Core updates the Host through Boat's own command channel, which works even if the Host does not. It waits until nothing runs there, and puts the old Host back if the new one does not start.
 - On a personal Machine, Core reports an outdated Host, and the owner runs the install command again. Core never changes a program there by itself.
 
-**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. `provider.ProgramsFor` combines the platform downloads in `programs.json` and the Claude lock file with `sizes.json`. `internal/runtimes` uses only this release data, not Core or accounts. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
+**Pinned versions** have one place each: provider programs in `core/internal/provider/versions.go`, Go and its libraries in `go.mod`, Node in `.node-version`, npm packages in the lock files. `provider.ProgramsFor` combines the platform downloads in `programs.json` and the Claude lock file with `sizes.json`. `internal/runtimes` uses only this release data, not Core or accounts. `accounts` asks it to install a missing program before creating a sign-in profile. The download belongs to the login, not to an open page. Only the initiating client sees progress. [Contributing](../CONTRIBUTING.md) has the steps for raising a provider version.
 
 **The list of a version** (`internal/release`) is what a build publishes and what the launcher reads: one file for each channel, signed with `minisign`. It has the archive and the provider programs for each system, with addresses, sizes and checksums, and the newest data that the version can read. Nothing of a version runs before the signature and the checksum have been checked. `releasetest.Run` tests a published list, and `releasetest.Site` stands in for one. The installer in `deploy/` does not use it yet.
 
