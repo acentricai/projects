@@ -17,7 +17,7 @@ func TestSampledAvailability(t *testing.T) {
 	ctx := t.Context()
 	host := &linktest.Machine{}
 	s := New(db, events.New(), registry{host})
-	s.boat = nil // Neither observation nor a member read may query Boat.
+	s.place = nil // Neither observation nor a member read may query Boat.
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO machines(id,host,token) VALUES('boat','h','token'),('personal','p',NULL)`)
 		return err

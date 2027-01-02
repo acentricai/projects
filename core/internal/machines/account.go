@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/acentricai/projects/core/internal/events"
+	"github.com/acentricai/projects/core/internal/hosts"
+	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -25,9 +27,24 @@ type credentials struct {
 	env, revision string
 }
 
+// Temporary while settings still expose just one sandbox account.
+type accountLink interface {
+	Verify(context.Context, string) (string, error)
+	SetKey(string)
+}
+
+func (s *Service) account() accountLink { return s.place.(accountLink) }
+
 // LoadBoat runs before the first requests or recovery. A server key is never
 // allowed to silently replace the account that owns existing Machines.
-func (s *Service) LoadBoat(ctx context.Context, serverKey string) error {
+func (s *Service) LoadBoat(ctx context.Context, serverKey string, deploy *hosts.Deployer) error {
+	client := boat.New("")
+	client.Deploy = deploy
+	s.place = client
+	return s.loadAccount(ctx, serverKey)
+}
+
+func (s *Service) loadAccount(ctx context.Context, serverKey string) error {
 	s.keys.env = strings.TrimSpace(serverKey)
 	s.keys.revision = rand.Text()
 	_, key, err := s.savedBoat(ctx)
@@ -40,7 +57,7 @@ func (s *Service) LoadBoat(ctx context.Context, serverKey string) error {
 	if key == "" {
 		key = s.keys.env
 	}
-	s.boat.SetKey(key)
+	s.account().SetKey(key)
 	return nil
 }
 
@@ -73,7 +90,7 @@ func (s *Service) CheckBoat(ctx context.Context) (BoatAccount, error) {
 		a.State = "disconnected"
 		return a, nil
 	}
-	name, err := s.boat.Verify(ctx, key)
+	name, err := s.account().Verify(ctx, key)
 	switch {
 	case errors.Is(err, link.ErrDenied):
 		a.State = "rejected"
@@ -105,7 +122,7 @@ func (s *Service) ConnectBoat(ctx context.Context, revision, key string) (BoatAc
 	if a.Managed && (old != "" || key != s.keys.env) {
 		return BoatAccount{}, problem.Denied.Errorf("the server supplies the Boat key")
 	}
-	name, err := s.boat.Verify(ctx, key)
+	name, err := s.account().Verify(ctx, key)
 	if errors.Is(err, link.ErrDenied) {
 		return BoatAccount{}, problem.Denied.Errorf("Boat rejected this key")
 	}
@@ -115,7 +132,7 @@ func (s *Service) ConnectBoat(ctx context.Context, revision, key string) (BoatAc
 	if old != "" && !strings.EqualFold(name, a.Name) {
 		// The provider may have changed its displayed identity. Only accept that
 		// change if the original credential can establish the same identity.
-		current, err := s.boat.Verify(ctx, old)
+		current, err := s.account().Verify(ctx, old)
 		if err != nil && !errors.Is(err, link.ErrDenied) {
 			return BoatAccount{}, err
 		}
@@ -138,7 +155,7 @@ func (s *Service) ConnectBoat(ctx context.Context, revision, key string) (BoatAc
 	if err != nil {
 		return BoatAccount{}, err
 	}
-	s.boat.SetKey(key)
+	s.account().SetKey(key)
 	s.keys.revision = rand.Text()
 	return BoatAccount{Name: name, State: "connected", Managed: a.Managed, Revision: s.keys.revision}, nil
 }

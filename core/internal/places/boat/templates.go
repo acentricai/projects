@@ -69,7 +69,7 @@ func (f BuildFailure) Error() string {
 // installed. Boat excludes command stdin and env from command history.
 // The bounded output callback gets the latest tail, never the environment.
 func (b *Client) RunBuild(ctx context.Context, id, token, script string, env map[string]string, output func(string) error) error {
-	if err := b.Maintain(ctx, id, token, true, 0); err != nil {
+	if err := b.maintain(ctx, id, token, true, boatLeaseSeconds); err != nil {
 		return err
 	}
 	var start struct{ ProcessID int }
@@ -92,7 +92,7 @@ bash -eo pipefail "$script" </dev/null`
 	renew := time.Now().Add(45 * time.Second)
 	for {
 		if time.Now().After(renew) {
-			if err := b.Maintain(ctx, id, token, true, 0); err != nil {
+			if err := b.maintain(ctx, id, token, true, boatLeaseSeconds); err != nil {
 				return err
 			}
 			renew = time.Now().Add(45 * time.Second)
@@ -122,7 +122,7 @@ bash -eo pipefail "$script" </dev/null`
 				return BuildFailure{*result.ExitCode}
 			}
 			// Keep compute available for the asynchronous save.
-			return b.Maintain(ctx, id, token, false, IdleSeconds)
+			return b.maintain(ctx, id, token, false, idleSeconds)
 		case "running":
 		default:
 			return errors.New("Boat lost the build process")

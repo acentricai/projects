@@ -10,11 +10,21 @@ import (
 
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
 )
+
+// Existing templates reuse one snapshot name. Until receipts include a
+// unique name per build we must also verify the builder and snapshot IDs.
+type snapshots interface {
+	RunBuild(context.Context, string, string, string, map[string]string, func(string) error) error
+	SaveSnapshot(context.Context, string, string, string) error
+	Snapshot(context.Context, string) (boat.SavedSnapshot, error)
+	DeleteSnapshot(context.Context, string) error
+}
 
 func (s *Service) signalTemplates() {
 	select {
@@ -133,7 +143,7 @@ func (s *Service) runTemplate(ctx context.Context, p id.Project) error {
 	}
 	fault.Point("templates/cleanup/before-delete")
 	if t.Token != "" {
-		if err := s.boat.Delete(ctx, t.Builder, t.Token, t.StartedAt); err != nil {
+		if err := s.place.Delete(ctx, places.Ref{ID: t.Builder, Key: t.Token, Asked: t.StartedAt}); err != nil {
 			return err
 		}
 	}
@@ -159,10 +169,9 @@ func (s *Service) buildTemplate(ctx context.Context, p id.Project, t *templateRe
 			return errors.New("Could not prepare GitHub access.")
 		}
 	}
-	b := s.boat
-	t.Builder, err = b.Allocate(ctx, t.Token, boat.Options{Size: t.Size}, t.StartedAt)
+	t.Builder, err = s.place.Create(ctx, places.Ref{Key: t.Token, Asked: t.StartedAt}, places.Options{Size: t.Size})
 	if err != nil {
-		if errors.Is(err, link.ErrDenied) || errors.Is(err, link.ErrInvalid) {
+		if errors.Is(err, problem.Denied) || errors.Is(err, problem.Invalid) {
 			t.Token = ""
 		}
 		return errors.New("Could not start the Boat builder.")
@@ -171,7 +180,7 @@ func (s *Service) buildTemplate(ctx context.Context, p id.Project, t *templateRe
 	if err := s.checkpointTemplate(ctx, p, t); err != nil {
 		return errors.New("Could not checkpoint the Boat builder.")
 	}
-	err = b.RunBuild(ctx, t.Builder, t.Token, t.Script, env, func(logs string) error {
+	err = s.place.(snapshots).RunBuild(ctx, t.Builder, t.Token, t.Script, env, func(logs string) error {
 		if t.Logs == logs {
 			return nil
 		}
@@ -205,7 +214,7 @@ func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *template
 	name := templateName(p)
 	requested := false
 	for {
-		snap, err := s.boat.Snapshot(ctx, name)
+		snap, err := s.place.(snapshots).Snapshot(ctx, name)
 		if err != nil && !errors.Is(err, link.ErrNotFound) {
 			return err
 		}
@@ -234,7 +243,7 @@ func (s *Service) waitForSnapshot(ctx context.Context, p id.Project, t *template
 			t.SavingAt = time.Now().UTC()
 			fault.Point("templates/save/before-request")
 			// SaveSnapshot verifies that this exact builder is still ours.
-			err = s.boat.SaveSnapshot(ctx, name, t.Builder, t.Token)
+			err = s.place.(snapshots).SaveSnapshot(ctx, name, t.Builder, t.Token)
 			fault.Point("templates/save/after-request")
 			if errors.Is(err, link.ErrNotFound) {
 				t.Error = "The template builder is no longer available. Build again."
@@ -271,7 +280,7 @@ func (s *Service) removeSnapshot(ctx context.Context, p id.Project, t templateRe
 	}
 
 	name := templateName(p)
-	snap, err := s.boat.Snapshot(ctx, name)
+	snap, err := s.place.(snapshots).Snapshot(ctx, name)
 	if errors.Is(err, link.ErrNotFound) {
 		return nil
 	}
@@ -284,7 +293,7 @@ func (s *Service) removeSnapshot(ctx context.Context, p id.Project, t templateRe
 	if snap.Status != "ready" {
 		return link.ErrUnavailable
 	}
-	return s.boat.DeleteSnapshot(ctx, name)
+	return s.place.(snapshots).DeleteSnapshot(ctx, name)
 }
 
 func (s *Service) finishTemplate(ctx context.Context, p id.Project, t *templateRecord, notify bool) error {

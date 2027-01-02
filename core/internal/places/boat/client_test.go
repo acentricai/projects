@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/internal/link"
 )
 
@@ -48,11 +50,11 @@ func TestBoatLostReply(t *testing.T) {
 			}
 			var input struct {
 				NoEnv      bool
-				Type       string
+				Type, From string
 				TTLSeconds int
 				Labels     map[string]string
 			}
-			if json.Unmarshal(body, &input) != nil || !input.NoEnv || input.Type != "large" || input.TTLSeconds != 900 || input.Labels[ownershipLabel] != "my-token" {
+			if json.Unmarshal(body, &input) != nil || !input.NoEnv || input.Type != "large" || input.From != "tools-1" || input.TTLSeconds != 900 || input.Labels[ownershipLabel] != "my-token" {
 				t.Error("bad creation options")
 			}
 			if creates.Add(1) == 1 {
@@ -79,12 +81,12 @@ func TestBoatLostReply(t *testing.T) {
 		}
 	})
 	start := time.Now()
-	o := Options{Size: "large"}
-	if _, err := b.Allocate(t.Context(), "my-token", o, start); !errors.Is(err, link.ErrUnavailable) {
+	o := places.Options{Size: "large", Template: "tools-1"}
+	if _, err := b.Create(t.Context(), places.Ref{Key: "my-token", Asked: start}, o); !errors.Is(err, problem.Unavailable) {
 		t.Fatal(err)
 	}
 	for _, when := range []time.Time{start, start.Add(-25 * time.Hour)} {
-		id, err := b.Allocate(t.Context(), "my-token", o, when)
+		id, err := b.Create(t.Context(), places.Ref{Key: "my-token", Asked: when}, o)
 		check(t, err)
 		if id != "bx_one" {
 			t.Fatal("lost allocation")
@@ -92,6 +94,19 @@ func TestBoatLostReply(t *testing.T) {
 	}
 	if creates.Load() != 2 || lookups.Load() != 1 {
 		t.Fatal("unsafe late create")
+	}
+}
+
+func TestBoatOptions(t *testing.T) {
+	b := fakeBoat(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("invalid request reached Boat")
+		w.WriteHeader(400)
+	})
+	r := places.Ref{Key: "key", Asked: time.Now()}
+	for _, o := range []places.Options{{Size: "medium"}, {Folder: "project"}, {Template: "../tools"}} {
+		if _, err := b.Create(t.Context(), r, o); !errors.Is(err, problem.Invalid) {
+			t.Fatal(o, err)
+		}
 	}
 }
 
@@ -114,16 +129,16 @@ func TestBoatOwnership(t *testing.T) {
 			w.WriteHeader(400)
 		}
 	})
-	if _, _, err := b.Installer(t.Context(), "bx_one", "wrong"); !errors.Is(err, link.ErrConflict) {
+	if _, err := b.Address(t.Context(), places.Ref{ID: "bx_one", Key: "wrong"}); !errors.Is(err, problem.Conflict) {
 		t.Fatal(err)
 	}
-	if err := b.Delete(t.Context(), "bx_one", "wrong", time.Now()); !errors.Is(err, link.ErrConflict) {
+	if err := b.Delete(t.Context(), places.Ref{ID: "bx_one", Key: "wrong"}); !errors.Is(err, problem.Conflict) {
 		t.Fatal(err)
 	}
 	if deletes.Load() != 0 {
 		t.Fatal("deleted a foreign environment")
 	}
-	check(t, b.Delete(t.Context(), "", "right", time.Now()))
+	check(t, b.Delete(t.Context(), places.Ref{Key: "right", Asked: time.Now()}))
 	if deletes.Load() != 1 {
 		t.Fatal("did not clean up allocation with a lost response")
 	}
@@ -133,7 +148,7 @@ func TestBoatChannel(t *testing.T) {
 	b := fakeBoat(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/sandboxes/bx_one":
-			fmt.Fprint(w, `{"ok":true,"sandbox":{"id":"bx_one","labels":{"core-machine":"token"}}}`)
+			fmt.Fprint(w, `{"ok":true,"sandbox":{"id":"bx_one","state":"running","labels":{"core-machine":"token"}}}`)
 		case "/sandboxes/bx_one/host":
 			fmt.Fprint(w, `{"ok":true,"url":"https://private.example/hidden"}`)
 		case "/sandboxes/bx_one/commands":
@@ -147,20 +162,20 @@ func TestBoatChannel(t *testing.T) {
 			w.WriteHeader(400)
 		}
 	})
-	endpoint, run, err := b.Installer(t.Context(), "bx_one", "token")
+	endpoint, err := b.Address(t.Context(), places.Ref{ID: "bx_one", Key: "token"})
 	check(t, err)
 
 	if endpoint != "wss://private.example/hidden" {
 		t.Fatal("incorrect route")
 	}
-	data, err := run(t.Context(), "cat", []byte{0, 255})
+	data, err := b.installCommand(t.Context(), "bx_one", "token", "cat", []byte{0, 255})
 	check(t, err)
 	if string(data) != "passed" {
 		t.Fatal("lost output")
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := run(ctx, "cat", nil); !errors.Is(err, context.Canceled) {
+	if _, err := b.installCommand(ctx, "bx_one", "token", "cat", nil); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -188,11 +203,11 @@ func TestBoatPower(t *testing.T) {
 			fmt.Fprintf(w, `{"ok":true,"sandbox":{"id":"bx_one","labels":{"core-machine":"owned"},"state":%q,"dataExpiresAt":"2026-01-05T00:00:00Z","dataExpiredAt":%q}}`, state, expiredAt)
 			return
 		case "POST /sandboxes/bx_one/resume":
-			if resumes.Add(1) != 1 || !in.NoEnv || in.TTLSeconds != boatLeaseSeconds {
+			if resumes.Add(1) != 1 || !in.NoEnv || in.TTLSeconds != 81 {
 				t.Error("bad resume")
 			}
 		case "PATCH /sandboxes/bx_one":
-			expect := boatLeaseSeconds
+			expect := 81
 			if updates.Add(1) == 2 {
 				expect = 7
 			}
@@ -206,22 +221,26 @@ func TestBoatPower(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	status, err := b.Inspect(ctx, "bx_one", "owned")
+	r := places.Ref{ID: "bx_one", Key: "owned"}
+	status, err := b.inspect(ctx, r.ID, r.Key)
 	check(t, err)
 	if status.State != "asleep" || status.ExpiresAt != "2026-01-05T00:00:00Z" {
 		t.Fatal(status)
 	}
-	check(t, b.Maintain(ctx, "bx_one", "owned", false, 7))
-	if err = b.Maintain(ctx, "bx_one", "other", true, 7); !errors.Is(err, link.ErrConflict) {
+	check(t, b.KeepAwake(ctx, r, 7*time.Second, false))
+	if err = b.KeepAwake(ctx, places.Ref{ID: r.ID, Key: "other"}, time.Minute, true); !errors.Is(err, problem.Conflict) {
 		t.Fatal("ownership mismatch")
 	}
 	if resumes.Load() != 0 || updates.Load() != 0 {
 		t.Fatal("passive read affected power")
 	}
-	check(t, b.Maintain(ctx, "bx_one", "owned", true, 7))
-	check(t, b.Maintain(ctx, "bx_one", "owned", false, 7))
+	check(t, b.KeepAwake(ctx, r, 80*time.Second+time.Millisecond, true))
+	check(t, b.KeepAwake(ctx, r, 7*time.Second, false))
 	expired.Store(true)
-	if err = b.Maintain(ctx, "bx_one", "owned", true, 7); !errors.Is(err, link.ErrUnavailable) {
+	if state, err := b.State(ctx, r); err != nil || state != places.Gone {
+		t.Fatal("expected expired data to be gone", state, err)
+	}
+	if err = b.KeepAwake(ctx, r, time.Minute, true); !errors.Is(err, problem.NotFound) {
 		t.Fatal("expired sandbox accepted")
 	}
 	if resumes.Load() != 1 || updates.Load() != 2 {
@@ -260,6 +279,11 @@ func TestBoatAccountValidation(t *testing.T) {
 		t.Fatal("unexpected validation side effect")
 	}
 	b.SetKey("boat_good")
+	info, err := b.Check(t.Context())
+	check(t, err)
+	if info.Owner != name || len(info.Sizes) != 4 || info.Sizes[0] != "small" || info.Version != "" || info.Computer != nil {
+		t.Fatal(info)
+	}
 	check(t, b.call(t.Context(), "GET", "", nil, nil))
 }
 
@@ -271,13 +295,13 @@ func TestUnknownAllocation(t *testing.T) {
 		}
 		fmt.Fprint(w, `{"ok":true,"sandboxes":[]}`)
 	})
-	if _, err := b.Allocate(ctx, "label", Options{}, time.Now().Add(-23*time.Hour)); !errors.Is(err, link.ErrConflict) {
+	if _, err := b.Create(ctx, places.Ref{Key: "label", Asked: time.Now().Add(-23 * time.Hour)}, places.Options{}); !errors.Is(err, problem.Conflict) {
 		t.Fatal(err)
 	}
-	if err := b.Delete(ctx, "", "label", time.Now()); !errors.Is(err, link.ErrUnavailable) {
+	if err := b.Delete(ctx, places.Ref{Key: "label", Asked: time.Now()}); !errors.Is(err, problem.Unavailable) {
 		t.Fatal(err)
 	}
-	check(t, b.Delete(ctx, "", "label", time.Now().Add(-2*time.Minute)))
+	check(t, b.Delete(ctx, places.Ref{Key: "label", Asked: time.Now().Add(-2 * time.Minute)}))
 }
 
 func TestNoRedirectOrErrorBody(t *testing.T) {
@@ -316,7 +340,7 @@ func TestRestartRequests(t *testing.T) {
 				FreshMachine, NoEnv bool
 				TTLSeconds          int
 			}
-			if json.NewDecoder(r.Body).Decode(&input) != nil || !input.FreshMachine || !input.NoEnv || input.TTLSeconds != IdleSeconds {
+			if json.NewDecoder(r.Body).Decode(&input) != nil || !input.FreshMachine || !input.NoEnv || input.TTLSeconds != idleSeconds {
 				t.Error("not a fresh, bounded resume")
 			}
 			fmt.Fprint(w, `{"ok":true,"id":"bx","freshMachine":true}`)
@@ -325,20 +349,20 @@ func TestRestartRequests(t *testing.T) {
 		}
 	})
 	ctx := t.Context()
-	if _, err := b.Stop(ctx, "bx", "wrong"); !errors.Is(err, link.ErrConflict) || stopped.Load() {
+	if _, err := b.stop(ctx, "bx", "wrong"); !errors.Is(err, link.ErrConflict) || stopped.Load() {
 		t.Fatal("wrong owner", err)
 	}
-	if _, err := b.FreshResume(ctx, "bx", "owned"); !errors.Is(err, link.ErrConflict) {
+	if _, err := b.freshResume(ctx, "bx", "owned"); !errors.Is(err, link.ErrConflict) {
 		t.Fatal("not saved yet", err)
 	}
-	op, err := b.Stop(ctx, "bx", "owned")
+	op, err := b.stop(ctx, "bx", "owned")
 	check(t, err)
-	st, err := b.Inspect(ctx, "bx", "owned")
+	st, err := b.inspect(ctx, "bx", "owned")
 	check(t, err)
 	if op.Status != "pending" || st.Stop.ID != op.ID || st.Stop.Status != "completed" {
 		t.Fatal(st)
 	}
-	fresh, err := b.FreshResume(ctx, "bx", "owned")
+	fresh, err := b.freshResume(ctx, "bx", "owned")
 	check(t, err)
 	if !fresh {
 		t.Fatal("memory restoration not disabled")

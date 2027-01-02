@@ -11,7 +11,8 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -26,22 +27,6 @@ type Hosts interface {
 	Ready(id.Host) (generation int64, ok bool)
 }
 
-type provider interface {
-	RunBuild(context.Context, string, string, string, map[string]string, func(string) error) error
-	SaveSnapshot(context.Context, string, string, string) error
-	Snapshot(context.Context, string) (boat.SavedSnapshot, error)
-	DeleteSnapshot(context.Context, string) error
-	Verify(context.Context, string) (string, error)
-	SetKey(string)
-	Allocate(context.Context, string, boat.Options, time.Time) (string, error)
-	Installer(context.Context, string, string) (string, func(context.Context, string, []byte) ([]byte, error), error)
-	Delete(context.Context, string, string, time.Time) error
-	Inspect(context.Context, string, string) (boat.PowerStatus, error)
-	Stop(context.Context, string, string) (boat.StopOperation, error)
-	FreshResume(context.Context, string, string) (bool, error)
-	Maintain(context.Context, string, string, bool, int) error
-}
-
 // A timed-out connection can belong to a sleeping sandbox. A failed
 // wake is evidence of an outage only until the Host reconnects.
 type wakeAttempt struct {
@@ -54,7 +39,7 @@ type wakeAttempt struct {
 
 type Service struct {
 	keys  credentials
-	boat  provider
+	place places.Service
 	db    *store.DB
 	log   *events.Log
 	hosts Hosts
@@ -79,7 +64,7 @@ type Service struct {
 
 func New(db *store.DB, log *events.Log, hosts Hosts) *Service {
 	return &Service{
-		db: db, log: log, hosts: hosts, boat: boat.New(""),
+		db: db, log: log, hosts: hosts, place: boat.New(""),
 		wakes: make(map[id.Machine]wakeAttempt), leases: make(map[id.Machine]int), cycles: make(map[id.Machine]*cycle),
 		powerProblems: make(map[id.Machine]bool), renewAfter: 30 * time.Second, wake: make(chan struct{}, 1), templateWake: make(chan struct{}, 1),
 	}

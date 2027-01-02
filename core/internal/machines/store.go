@@ -11,7 +11,7 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places/boat"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )

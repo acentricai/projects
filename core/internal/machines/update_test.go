@@ -11,7 +11,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
@@ -19,9 +19,10 @@ import (
 	"github.com/acentricai/projects/internal/link/linktest"
 )
 
-// The channel to Boat is independent of the pinned Host's connection.
+// The channel to the place is independent of the pinned Host's connection.
 type upgrade struct {
-	sandbox
+	*sandbox
+	places.Restarter
 	linktest.Machine
 	current                   atomic.Value
 	installed, starts, checks atomic.Int32
@@ -42,7 +43,7 @@ func (u *upgrade) ListTerminals(context.Context) ([]link.TerminalInfo, error) {
 	return nil, nil
 }
 func (u *upgrade) Release(string) (string, error) { return "v1.1.0", nil }
-func (u *upgrade) Maintain(_ context.Context, _, _ string, active bool, _ int) error {
+func (u *upgrade) KeepAwake(_ context.Context, _ places.Ref, _ time.Duration, active bool) error {
 	if active {
 		u.starts.Add(1)
 		if u.asleep && u.installed.Load() == 0 {
@@ -51,46 +52,62 @@ func (u *upgrade) Maintain(_ context.Context, _, _ string, active bool, _ int) e
 	}
 	return nil
 }
-func (u *upgrade) Inspect(context.Context, string, string) (boat.PowerStatus, error) {
+func (u *upgrade) State(context.Context, places.Ref) (places.State, error) {
 	u.checks.Add(1)
 	if u.asleep && u.starts.Load() == 0 {
-		return boat.PowerStatus{State: "asleep"}, nil
+		return places.Asleep, nil
 	}
-	return boat.PowerStatus{State: "awake"}, nil
+	return places.Awake, nil
 }
-func (u *upgrade) InstallBound(ctx context.Context, _ hosts.Run, s hosts.Spec, bind func(hosts.Registration) error) (hosts.Status, error) {
-	if s.Version != "v1.1.0" || s.Target != "boat:box" || s.Validate() != nil {
+func (u *upgrade) Install(ctx context.Context, r places.Ref, p places.Program) error {
+	if p.Version != "v1.1.0" || r.ID != "box" || r.Key != "token" {
 		u.t.Error("unexpected install")
 	}
 	if ctx.Err() != nil {
-		return hosts.Status{}, ctx.Err()
+		return ctx.Err()
 	}
 	u.installed.Add(1)
-	if bind(hosts.Registration{ID: "other"}) == nil {
-		u.t.Error("replaced pin")
-	}
-	if err := bind(hosts.Registration{ID: "pinned"}); err != nil {
-		return hosts.Status{}, err
+	return u.sandbox.Install(ctx, r, p)
+}
+func (u *upgrade) Accept(_ context.Context, h hosts.Registration, version string) error {
+	u.checkRegistration(h)
+	if version != "v1.1.0" {
+		u.t.Error("unexpected update version")
 	}
 	if u.fail {
-		return hosts.Status{}, errors.New("private installer failure")
+		return errors.New("private installer failure")
 	}
-	st := hosts.Status{Ready: true, Online: true, Version: s.Version}
-	u.current.Store(st)
-	return st, nil
+	u.current.Store(hosts.Status{Ready: true, Online: true, Version: version})
+	return nil
 }
 func updateFixture(t *testing.T) (*Service, *upgrade) {
-	u := &upgrade{sandbox: sandbox{t: t}}
+	u := &upgrade{sandbox: newSandbox(t)}
 	u.current.Store(hosts.Status{Online: true, Ready: true, Version: "v1.0.0"})
 	db := storetest.Open(t, events.Schema, Schema)
 	check(t, db.Write(t.Context(), func(tx *store.Tx) error {
-		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,version) VALUES('m','pinned','token','box','v1.0.0')`)
+		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,version) VALUES('m',?,'token','box','v1.0.0')`, u.hostID())
 		return err
 	}))
 	s := New(db, events.New(), upgradeHosts{u})
-	s.boat, s.handlers.Installer, s.bundled, s.life = u, u, "v1.1.0", t.Context()
+	s.place, s.handlers.Installer, s.bundled, s.life = u, u, "v1.1.0", t.Context()
 	return s, u
 }
+
+func TestUpdateRefusesDifferentHost(t *testing.T) {
+	s, u := updateFixture(t)
+	original := u.hostID()
+	u.sandbox = newSandbox(t)
+	s.update("m")
+	r, err := s.read(t.Context(), "m")
+	check(t, err)
+	if u.installed.Load() != 1 || r.updateIssue != "installation" {
+		t.Fatal("expected the install to fail")
+	}
+	if r.Host != original || r.Version != "v1.0.0" || u.current.Load().(hosts.Status).Version != r.Version {
+		t.Fatal("update did not reject a change of Host key")
+	}
+}
+
 func TestUpdateQuiet(t *testing.T) {
 	for _, tc := range []string{"lease", "command", "terminal", "sleeping", "newer", "unknown"} {
 		t.Run(tc, func(t *testing.T) {
@@ -203,7 +220,7 @@ func TestUpdateRecovery(t *testing.T) {
 				u.current.Store(hosts.Status{Problem: "connection"})
 			}
 			recovered := New(s.db, events.New(), s.hosts)
-			recovered.boat = u
+			recovered.place = u
 			check(t, recovered.Start(ctx, Handlers{Installer: u}))
 			defer recovered.Close()
 			l, err := recovered.Acquire(ctx, "m")
@@ -211,7 +228,7 @@ func TestUpdateRecovery(t *testing.T) {
 			defer l.Release()
 			r, err := recovered.read(ctx, "m")
 			check(t, err)
-			if r.Version != "v1.1.0" || r.updating || r.Host != "pinned" {
+			if r.Version != "v1.1.0" || r.updating || r.Host != u.hostID() {
 				t.Fatal("bad recovery")
 			}
 		})
@@ -235,7 +252,7 @@ func TestIncompatibleHostWithSavedCommand(t *testing.T) {
 type wakingHosts struct{ upgradeHosts }
 
 func (h wakingHosts) RefreshBoat(_ context.Context, host id.Host, endpoint string) error {
-	if host != "pinned" || endpoint != "wss://private" || h.u.starts.Load() == 0 {
+	if host != h.u.hostID() || endpoint != "wss://private" || h.u.starts.Load() == 0 {
 		return link.ErrInvalid
 	}
 	h.u.current.Store(hosts.Status{Online: true, Ready: true, Version: "v1.0.0"})

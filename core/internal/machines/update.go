@@ -9,6 +9,7 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 )
@@ -145,16 +146,12 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 	} else if st.Problem != hosts.Outdated && r.updateIssue != "installation" {
 		return "skip"
 	}
-	power, err := s.boat.Inspect(ctx, r.Environment, r.token)
+	power, err := s.place.State(ctx, r.ref())
 	if err != nil {
 		return machineFailure(r.ID, "Machine Host update failed", "power", err)
 	}
-	if power.State != "awake" {
+	if power != places.Awake {
 		return "skip"
-	}
-	endpoint, run, err := s.boat.Installer(ctx, r.Environment, r.token)
-	if err != nil {
-		return machineFailure(r.ID, "Machine Host update failed", "channel", err)
 	}
 	// Mark the first operation that can stop the service. Only from here
 	// may recovery repeat the installer with no Host connection. A crash
@@ -165,17 +162,8 @@ func (s *Service) replaceHost(ctx context.Context, r record) string {
 	}); err != nil {
 		return machineFailure(r.ID, "Machine Host update failed", "checkpoint", err)
 	}
-	// On a cold start only the Boat generation may change. InstallBound
-	// verifies the pin at that route, probes the new running tools
-	// and rolls back on failure. A retry recovers an interrupted journal.
 	fault.Point("machines/update/before-install")
-	spec := sandboxHost(r, endpoint, r.updateTarget)
-	_, err = s.handlers.Installer.InstallBound(ctx, run, spec, func(reg hosts.Registration) error {
-		if reg.ID != r.Host {
-			return problem.Conflict
-		}
-		return ctx.Err()
-	})
+	err = s.install(ctx, &r, r.updateTarget)
 	if err != nil {
 		return machineFailure(r.ID, "Machine Host update failed", "installation", err)
 	}

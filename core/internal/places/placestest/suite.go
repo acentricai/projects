@@ -24,10 +24,12 @@ type Setup struct {
 	// Running is the version of our program on a Machine, or "" if none runs.
 	Running func(id string) string
 
-	Lose   func()          // Creates the next Machine, but loses the answer.
-	Sleep  func(id string) // Puts a Machine to sleep.
-	Cut    func(away bool) // Takes the computer off the network, or brings it back.
-	Refuse func()          // Makes the credential invalid.
+	RejectStop func()          // The next stop fails, leaving the Machine alone.
+	LoseResume func()          // The next resume succeeds, but cannot confirm freshness.
+	Lose       func()          // Creates the next Machine, but loses the answer.
+	Sleep      func(id string) // Puts a Machine to sleep.
+	Cut        func(away bool) // Takes the computer off the network, or brings it back.
+	Refuse     func()          // Makes the credential invalid.
 }
 
 // Run tests one kind of place. open returns a new one each time.
@@ -39,6 +41,21 @@ func Run(t *testing.T, open func(*testing.T) Setup) {
 		{"create", create}, {"lost answer", lost}, {"other key", otherKey}, {"delete", remove},
 		{"sleep", sleep}, {"install", install}, {"away", away}, {"refused", refused},
 		{"templates", templates}, {"restart", restart},
+		{"restart after crash", func(t *testing.T, s Setup) { runRestart(t, s, true, nil) }},
+		{"stop failed", func(t *testing.T, s Setup) {
+			if s.RejectStop == nil {
+				t.Skip()
+			}
+			s.RejectStop()
+			runRestart(t, s, false, problem.Conflict)
+		}},
+		{"fresh start unconfirmed", func(t *testing.T, s Setup) {
+			if s.LoseResume == nil {
+				t.Skip()
+			}
+			s.LoseResume()
+			runRestart(t, s, false, problem.Unavailable)
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) { c.test(t, open(t)) })
 	}
@@ -280,34 +297,43 @@ func templates(t *testing.T, s Setup) {
 	refusal(t, err, problem.NotFound)
 }
 
-func restart(t *testing.T, s Setup) {
+func restart(t *testing.T, s Setup) { runRestart(t, s, false, nil) }
+
+func runRestart(t *testing.T, s Setup, replay bool, want error) {
 	p, ok := s.Service.(places.Restarter)
 	if !ok {
 		t.Skip()
 	}
 	r := s.create(t, "key")
 	step := ""
+	repeated := false
 	for range 100 {
 		next, err := p.Restart(t.Context(), r, step)
-		check(t, err)
+		if replay && next != "" && next != step {
+			check(t, err)
+			// Core lost the answer. Replaying a successful resume may
+			// find it awake without proof of a fresh start.
+			next, err = p.Restart(t.Context(), r, step)
+			repeated = true
+			if next == "" && err == nil {
+				t.Fatal("a repeated step ended the restart early")
+			}
+		}
 		if next == "" {
+			if !errors.Is(err, want) && !(repeated && errors.Is(err, problem.Unavailable)) {
+				t.Fatalf("restart: got %v, want %v", err, want)
+			}
 			s.expect(t, r, places.Awake)
 			if s.Count() != 1 {
 				t.Fatal("a restart made another Machine")
 			}
 			return
 		}
+		check(t, err)
 		if next == step {
 			time.Sleep(10 * time.Millisecond)
-			continue
 		}
-		// Core stopped before it stored the result, and asks for the same step again.
-		again, err := p.Restart(t.Context(), r, step)
-		check(t, err)
-		if again == "" {
-			t.Fatal("a repeated step ended the restart early")
-		}
-		step = again
+		step = next
 	}
 	t.Fatal("the restart did not end")
 }

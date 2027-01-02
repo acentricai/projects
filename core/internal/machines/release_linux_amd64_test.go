@@ -81,7 +81,16 @@ esac
 		_, _ = run(c, "systemctl --user stop", nil)
 	}()
 	deploy := &hosts.Deployer{Core: svc, Dir: old}
-	first, err := deploy.InstallBound(ctx, run, spec, nil)
+	install := func(version string) (result hosts.Status, err error) {
+		spec.Version = version
+		err = deploy.Deploy(ctx, run, spec, func(ctx context.Context, reg hosts.Registration) error {
+			var err error
+			result, err = svc.Accept(ctx, reg, version)
+			return err
+		})
+		return result, err
+	}
+	first, err := install("v1.0.0")
 	check(err)
 	host, err := svc.Machine(first.ID)
 	check(err)
@@ -111,12 +120,13 @@ esac
 	// An abort after replacement must restore the previous service without
 	// deleting its identity or interrupting the independent supervisor.
 	rejected := errors.New("reject this upgrade")
-	_, err = deploy.InstallBound(ctx, run, spec, func(hosts.Registration) error { return rejected })
+	spec.Version = "v1.1.0"
+	err = deploy.Deploy(ctx, run, spec, func(context.Context, hosts.Registration) error { return rejected })
 	if !errors.Is(err, rejected) {
 		t.Fatal("installation should roll back", err)
 	}
 	waitFor("v1.0.0")
-	second, err := deploy.InstallBound(ctx, run, spec, nil)
+	second, err := install("v1.1.0")
 	check(err)
 	if second.ID != first.ID || second.Version != "v1.1.0" || first.Version != "v1.0.0" {
 		t.Fatal("upgrade did not preserve the binding")

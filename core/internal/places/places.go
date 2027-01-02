@@ -170,7 +170,9 @@ type Restarter interface {
 	// one. The first step gets "". Repeating a step after a crash is harmless.
 	//
 	// When it returns "", the restart is over: the Machine is awake and fresh, or the
-	// error says why it isn't. Any other result with an error is worth another try.
+	// error says why it isn't. Conflict means it was left as it was. Unavailable
+	// means it restarted but a fresh start cannot be confirmed. An error with
+	// a nonempty next step is worth another try.
 	Restart(ctx context.Context, r Ref, step string) (next string, err error)
 }
 

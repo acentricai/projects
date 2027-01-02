@@ -102,7 +102,17 @@ func Run(ctx context.Context, c Config) (err error) {
 	if err := os.Unsetenv("BOAT_API_KEY"); err != nil {
 		return err
 	}
-	if err := ms.LoadBoat(ctx, key); err != nil {
+	// Deployments place verified Host releases next to the Core binary.
+	releases := c.HostReleases
+	if releases == "" {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		releases = filepath.Join(filepath.Dir(exe), "hosts")
+	}
+	deploy := &hosts.Deployer{Core: links, Dir: releases}
+	if err := ms.LoadBoat(ctx, key, deploy); err != nil {
 		return err
 	}
 	jobs := commands.New(db, ms)
@@ -242,16 +252,6 @@ func Run(ctx context.Context, c Config) (err error) {
 		return err
 	}
 	defer links.Close()
-	// Deployments place verified Host releases next to the Core binary.
-	releases := c.HostReleases
-	if releases == "" {
-		exe, err := os.Executable()
-		if err != nil {
-			return err
-		}
-		releases = filepath.Join(filepath.Dir(exe), "hosts")
-	}
-	deploy := &hosts.Deployer{Core: links, Dir: releases}
 	if err := ms.Start(ctx, machines.Handlers{
 		Commands: jobs, Interrupt: jobs.InterruptMachine, Installer: machines.Deployment{Deployer: deploy},
 		Finished: provision.Finished, Failed: provision.Failed,

@@ -44,7 +44,7 @@ func (r registry) Status(id.Host) (hosts.Status, error) {
 
 func TestPaneAndBashJoinWake(t *testing.T) {
 	t.Run("success", func(t *testing.T) { testJoinWake(t, nil) })
-	t.Run("failed", func(t *testing.T) { testJoinWake(t, link.ErrUnavailable) })
+	t.Run("failed", func(t *testing.T) { testJoinWake(t, problem.Unavailable) })
 }
 
 func testJoinWake(t *testing.T, powerErr error) {

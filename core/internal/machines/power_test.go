@@ -10,27 +10,31 @@ import (
 	"github.com/acentricai/projects/core/internal/events"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/places/placestest"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
-	rm "github.com/acentricai/projects/internal/link"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
 
 type controlledPower struct {
-	provider
+	places.Service
 	calls  chan bool
 	finish chan error
 }
 
-func (*controlledPower) Inspect(context.Context, string, string) (boat.PowerStatus, error) {
-	return boat.PowerStatus{State: "awake"}, nil
+func (*controlledPower) State(context.Context, places.Ref) (places.State, error) {
+	return places.Awake, nil
 }
 
-func (p *controlledPower) Maintain(ctx context.Context, env, token string, active bool, idle int) error {
-	if env != "bx_owned" || token == "" || idle != 900 {
-		return rm.ErrInvalid
+func (p *controlledPower) KeepAwake(ctx context.Context, r places.Ref, d time.Duration, active bool) error {
+	want := 15 * time.Minute
+	if active {
+		want = 2 * time.Minute
+	}
+	if r.ID != "bx_owned" || r.Key == "" || d != want {
+		return problem.Invalid
 	}
 	select {
 	case <-ctx.Done():
@@ -57,11 +61,59 @@ func (p *controlledPower) expect(t *testing.T, active bool) {
 	}
 }
 
+func TestWakeAtEitherPlace(t *testing.T) {
+	for name, p := range map[string]placestest.Setup{
+		"computer": placestest.NewComputer().Setup(),
+		"sandbox":  placestest.NewSandboxes().Setup(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			r := places.Ref{Key: "token", Asked: time.Now()}
+			var options places.Options
+			if p.Options != nil {
+				options = p.Options(r.Key)
+			}
+			env, err := p.Service.Create(ctx, r, options)
+			check(t, err)
+			r.ID = env
+			db := storetest.Open(t, events.Schema, Schema)
+			check(t, db.Write(ctx, func(tx *store.Tx) error {
+				_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h',?,?)`, r.Key, r.ID)
+				return err
+			}))
+			s := New(db, events.New(), registry{&linktest.Machine{}})
+			s.place, s.life = p.Service, ctx
+			p.Sleep(r.ID)
+			lease, err := s.Acquire(ctx, "m")
+			check(t, err)
+			if state, err := p.Service.State(ctx, r); err != nil || state != places.Awake {
+				t.Fatal("work did not wake the Machine", state, err)
+			}
+			// If the Machine falls asleep, releasing the last lease must not wake it.
+			p.Sleep(r.ID)
+			lease.Release()
+			s.workers.Wait()
+			if state, err := p.Service.State(ctx, r); err != nil || state != places.Asleep {
+				t.Fatal("release woke the Machine", state, err)
+			}
+			check(t, db.Write(ctx, func(tx *store.Tx) error { return s.Restart(tx, "m", "restart") }))
+			current, err := s.read(ctx, "m")
+			check(t, err)
+			s.restart(current)
+			check(t, s.WaitReady(ctx, "m"))
+			if state, err := p.Service.State(ctx, r); err != nil || state != places.Awake {
+				t.Fatal("restart failed", state, err)
+			}
+		})
+	}
+}
+
 func TestMachinePowerHolds(t *testing.T) {
 	p := &controlledPower{calls: make(chan bool, 2), finish: make(chan error, 1)}
 	db := storetest.Open(t, events.Schema, Schema)
 	s := New(db, events.New(), nil)
-	s.boat = p
+	s.place = p
 	s.renewAfter = 25 * time.Millisecond
 	check(t, s.Start(t.Context(), Handlers{}))
 	defer s.Close()
@@ -129,8 +181,8 @@ func TestMachinePowerHolds(t *testing.T) {
 	}
 	last := hold()
 	p.expect(t, true)
-	p.finish <- rm.ErrUnavailable
-	if err := s.waitForPower(ctx, id); !errors.Is(err, rm.ErrUnavailable) {
+	p.finish <- problem.Unavailable
+	if err := s.waitForPower(ctx, id); !errors.Is(err, problem.Unavailable) {
 		t.Fatal("dispatched through failed wake")
 	}
 	st, err := s.Status(ctx, id)
@@ -160,7 +212,7 @@ func TestRestorePowerBeforeReconciliation(t *testing.T) {
 	ctx := t.Context()
 	p := &controlledPower{calls: make(chan bool, 2), finish: make(chan error, 1)}
 	s := New(db, events.New(), nil)
-	s.boat = p
+	s.place = p
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment,command_holds) VALUES('m','h','token','bx_owned',2)`)
 		return err
@@ -198,7 +250,7 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 	host.SetOnline(false)
 	p := &controlledPower{calls: make(chan bool, 1), finish: make(chan error, 1)}
 	s := New(db, events.New(), sleepingRegistry{registry{host}})
-	s.boat = p
+	s.place = p
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
 		return err
@@ -222,7 +274,7 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 	if v := health(); !v.Idle || v.Reason != "" {
 		t.Fatal("timeout persisted while waking", v)
 	}
-	p.finish <- rm.ErrUnavailable
+	p.finish <- problem.Unavailable
 	if err := <-done; !errors.Is(err, problem.Unavailable) {
 		t.Fatal(err)
 	}
@@ -245,7 +297,7 @@ func TestWakeAfterHostTimeout(t *testing.T) {
 // Give the external test real command handling without exposing Boat setup
 // outside this test binary.
 func (s *Service) SetTestPower(calls chan bool, finish chan error) {
-	s.boat = &controlledPower{calls: calls, finish: finish}
+	s.place = &controlledPower{calls: calls, finish: finish}
 }
 
 type coldRoute struct {
@@ -255,8 +307,8 @@ type coldRoute struct {
 	attempts int
 }
 
-func (r *coldRoute) Installer(context.Context, string, string) (string, func(context.Context, string, []byte) ([]byte, error), error) {
-	return "new generation", nil, nil
+func (r *coldRoute) Address(context.Context, places.Ref) (string, error) {
+	return "new generation", nil
 }
 
 func (r *coldRoute) RefreshBoat(context.Context, id.Host, string) error {
@@ -280,7 +332,7 @@ func TestColdRouteOutlastsFirstPinAttempt(t *testing.T) {
 		sleepingRegistry: sleepingRegistry{registry{host}}, host: host,
 	}
 	s := New(db, events.New(), r)
-	s.boat = r
+	s.place = r
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
 		return err
@@ -357,7 +409,7 @@ func TestColdWakeThroughCooldown(t *testing.T) {
 					connect: tc.connect,
 				}
 				s := New(db, events.New(), r)
-				s.boat = r
+				s.place = r
 				check(t, db.Write(ctx, func(tx *store.Tx) error {
 					_, err := tx.Exec(`INSERT INTO machines(id,host,token,environment) VALUES('m','h','token','bx_owned')`)
 					return err

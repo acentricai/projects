@@ -11,16 +11,17 @@ import (
 	"github.com/acentricai/projects/core/internal/fault"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/identity"
 )
 
-// Installer only needs the independent Boat channel until enrollment.
+// Installer handles Core’s side of enrollment. The place starts the program.
 type Installer interface {
 	Release(version string) (string, error)
-	InstallBound(context.Context, hosts.Run, hosts.Spec, func(hosts.Registration) error) (hosts.Status, error)
+	Accept(context.Context, hosts.Registration, string) error
 	Probe(context.Context, id.Host) error
 	Revoke(context.Context, id.Host) error
 }
@@ -33,6 +34,10 @@ func (d Deployment) Release(version string) (string, error) {
 		return "", err
 	}
 	return v, hosts.Verify(d.Dir, v, "linux-amd64")
+}
+func (d Deployment) Accept(ctx context.Context, reg hosts.Registration, version string) error {
+	_, err := d.Core.Accept(ctx, reg, version)
+	return err
 }
 func (d Deployment) Probe(ctx context.Context, h id.Host) error  { return d.Core.Probe(ctx, h) }
 func (d Deployment) Revoke(ctx context.Context, h id.Host) error { return d.Core.Revoke(ctx, h) }
@@ -65,7 +70,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	if err != nil {
 		return setupFailure(r.ID, "release", err)
 	}
-	// Do not consume the lease or start Boat’s idempotency window until
+	// Do not consume the lease or start the idempotency window until
 	// an in-flight clear has settled. Never wait inside the writer.
 	for r.started == 0 {
 		changed := s.log.Next()
@@ -97,7 +102,7 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	}
 	if r.Environment == "" {
 		fault.Point("machines/allocate/before-create")
-		env, err := s.boat.Allocate(ctx, r.token, boat.Options{Size: r.Size, From: r.snapshot}, time.UnixMilli(r.started))
+		env, err := s.place.Create(ctx, r.ref(), places.Options{Size: r.Size, Template: r.snapshot})
 		if err != nil || env == "" {
 			return setupFailure(r.ID, "allocation", err)
 		}
@@ -126,12 +131,30 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 	if err := s.waitForPower(ctx, r.ID); err != nil {
 		return setupFailure(r.ID, "power", err)
 	}
-	endpoint, run, err := s.boat.Installer(ctx, r.Environment, r.token)
-	if err != nil {
-		return setupFailure(r.ID, "channel", err)
+	err = s.install(ctx, r, r.Version)
+	if err != nil || r.Host == "" {
+		return setupFailure(r.ID, "installation", err)
 	}
-	spec := sandboxHost(*r, endpoint, r.Version)
-	_, err = installer.InstallBound(ctx, run, spec, func(reg hosts.Registration) error {
+	fault.Point("machines/install/after-trust")
+	return ""
+}
+
+func (r record) ref() places.Ref {
+	return places.Ref{Key: r.token, ID: r.Environment, Asked: time.UnixMilli(r.started)}
+}
+
+// The place supplies the public key. Bind its ID before trusting or probing
+// the service. Replacement must present the very same key as the first install.
+func (s *Service) install(ctx context.Context, r *record, version string) error {
+	return s.place.Install(ctx, r.ref(), places.Program{Version: version, Accept: func(ctx context.Context, host places.Host) error {
+		peer, err := identity.PeerFromKey(host.Key)
+		if err != nil {
+			return problem.Invalid
+		}
+		reg := hosts.Registration{ID: id.Host(peer.MachineID()), PublicKey: host.Key, Endpoint: host.Address, Mode: "websocket"}
+		if host.Address == "" {
+			reg.Mode = "reverse-ws"
+		}
 		if r.Host != "" && r.Host != reg.ID {
 			return problem.Conflict
 		}
@@ -152,17 +175,8 @@ func (s *Service) prepare(ctx context.Context, r *record) string {
 			*r = next
 		}
 		fault.Point("machines/install/before-trust")
-		return ctx.Err()
-	})
-	if err != nil || r.Host == "" {
-		return setupFailure(r.ID, "installation", err)
-	}
-	fault.Point("machines/install/after-trust")
-	return ""
-}
-
-func sandboxHost(r record, endpoint, version string) hosts.Spec {
-	return hosts.Spec{Target: "boat:" + r.Environment, Root: "/opt/projects-host", Name: "default", Scope: "system", Mode: "websocket", Address: "0.0.0.0:7431", Endpoint: endpoint, Version: version}
+		return s.handlers.Installer.Accept(ctx, reg, version)
+	}})
 }
 
 func setupFailure(m id.Machine, step string, err error) string {
@@ -175,18 +189,9 @@ func machineFailure(m id.Machine, message, step string, err error) string {
 	if errors.As(err, &f) {
 		attrs = append(attrs, "stage", f.Error())
 	}
-	var api *boat.Failure
-	if errors.As(err, &api) {
-		attrs = append(attrs, "kind", api.Kind)
-		if api.HTTP != 0 {
-			attrs = append(attrs, "status", api.HTTP)
-		}
-		if api.Exit != nil {
-			attrs = append(attrs, "exit", *api.Exit)
-		}
-		if api.Excerpt != "" {
-			attrs = append(attrs, "excerpt", api.Excerpt)
-		}
+	var details slog.LogValuer
+	if errors.As(err, &details) {
+		attrs = append(attrs, "place", details)
 	} else {
 		kind := fmt.Sprintf("%T", err)
 		for _, known := range []error{context.DeadlineExceeded, context.Canceled, os.ErrNotExist, os.ErrPermission, link.ErrInvalid, link.ErrConflict, link.ErrUnavailable, link.ErrOffline, link.ErrDenied, problem.Invalid, problem.Conflict, problem.Unavailable} {

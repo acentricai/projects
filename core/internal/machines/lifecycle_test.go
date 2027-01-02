@@ -1,7 +1,9 @@
 package machines
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"os"
 	"strings"
@@ -12,11 +14,12 @@ import (
 	"github.com/acentricai/projects/core/internal/fault/faulttest"
 	"github.com/acentricai/projects/core/internal/hosts"
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/core/internal/store/storetest"
 	"github.com/acentricai/projects/internal/link"
+	"github.com/acentricai/projects/internal/link/identity"
 	"github.com/acentricai/projects/internal/link/linktest"
 )
 
@@ -28,34 +31,46 @@ func check(t *testing.T, err error) {
 }
 
 type sandbox struct {
-	provider
+	places.Service
 	SetupRunner
 	t                                  *testing.T
+	peer                               identity.Peer
 	token, key                         string
 	start                              time.Time
 	snapshots, releases, notifications int
 	deleted, revoked                   bool
 }
 
-func (b *sandbox) Allocate(ctx context.Context, token string, o boat.Options, start time.Time) (string, error) {
+func newSandbox(t *testing.T) *sandbox {
+	t.Helper()
+	key, _, err := ed25519.GenerateKey(nil)
+	check(t, err)
+	peer, err := identity.PeerFromKey(key)
+	check(t, err)
+	return &sandbox{t: t, peer: peer}
+}
+
+func (b *sandbox) hostID() id.Host { return id.Host(b.peer.MachineID()) }
+
+func (b *sandbox) Create(ctx context.Context, r places.Ref, o places.Options) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if o.Size != "small" || o.From != "snapshot" || token == "" || start.IsZero() {
+	if o.Size != "small" || o.Template != "snapshot" || r.ID != "" || r.Key == "" || r.Asked.IsZero() {
 		b.t.Error("wrong allocation inputs")
 	}
-	if b.token != "" && (b.token != token || b.start != start) {
+	if b.token != "" && (b.token != r.Key || b.start != r.Asked) {
 		b.t.Error("new allocation intent")
 	}
-	b.token, b.start = token, start
+	b.token, b.start = r.Key, r.Asked
 	return "environment", nil
 }
-func (b *sandbox) Installer(context.Context, string, string) (string, func(context.Context, string, []byte) ([]byte, error), error) {
-	return "wss://private", nil, nil
+func (b *sandbox) Address(context.Context, places.Ref) (string, error) {
+	return "wss://private", nil
 }
-func (b *sandbox) Maintain(context.Context, string, string, bool, int) error { return nil }
-func (b *sandbox) Delete(_ context.Context, env, token string, start time.Time) error {
-	if env != "environment" || token != b.token || start != b.start || !b.revoked {
+func (b *sandbox) KeepAwake(context.Context, places.Ref, time.Duration, bool) error { return nil }
+func (b *sandbox) Delete(_ context.Context, r places.Ref) error {
+	if r.ID != "environment" || r.Key != b.token || r.Asked != b.start || !b.revoked {
 		b.t.Error("unsafe deletion")
 	}
 	b.deleted = true
@@ -67,15 +82,31 @@ func (b *sandbox) Release(v string) (string, error) {
 	}
 	return "v1.0.0", nil
 }
-func (b *sandbox) InstallBound(_ context.Context, _ hosts.Run, s hosts.Spec, bind func(hosts.Registration) error) (hosts.Status, error) {
-	if s.Version != "v1.0.0" || s.Endpoint != "wss://private" || s.Validate() != nil {
-		b.t.Error("bad installer settings")
+func (b *sandbox) Install(ctx context.Context, r places.Ref, p places.Program) error {
+	if r.ID == "" || r.Key == "" || p.Version == "" {
+		b.t.Error("missing install parameters")
 	}
-	return hosts.Status{}, bind(hosts.Registration{ID: "pinned"})
+	address, err := b.Address(ctx, r)
+	if err != nil {
+		return err
+	}
+	return p.Accept(ctx, places.Host{Key: b.peer.PublicKey, Address: address})
+}
+func (b *sandbox) checkRegistration(h hosts.Registration) {
+	if h.ID != b.hostID() || !bytes.Equal(h.PublicKey, b.peer.PublicKey) || h.Mode != "websocket" || h.Endpoint != "wss://private" {
+		b.t.Error("bad registration")
+	}
+}
+func (b *sandbox) Accept(ctx context.Context, h hosts.Registration, version string) error {
+	b.checkRegistration(h)
+	if version != "v1.0.0" {
+		b.t.Error("bad installer version")
+	}
+	return ctx.Err()
 }
 func (b *sandbox) Probe(context.Context, id.Host) error { return nil }
 func (b *sandbox) Revoke(_ context.Context, h id.Host) error {
-	if h != "pinned" {
+	if h != b.hostID() {
 		b.t.Error("wrong Host revoked")
 	}
 	b.revoked = true
@@ -102,13 +133,13 @@ func TestManagedRecovery(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
 			dir := storetest.Dir(t)
-			b := &sandbox{t: t}
+			b := newSandbox(t)
 			var m id.Machine
 			open := func() (*Service, func()) {
 				db, err := store.Open(ctx, dir, events.Schema, hosts.Schema, Schema)
 				check(t, err)
 				s := New(db, events.New(), registry{&linktest.Machine{}})
-				s.boat = b
+				s.place = b
 				check(t, s.Start(ctx, b.handlers()))
 				return s, func() { s.Close(); check(t, db.Close()) }
 			}
@@ -134,6 +165,13 @@ func TestManagedRecovery(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("point not reached")
 			}
+			if point == "install/before-trust" {
+				r, err := s.read(ctx, m)
+				check(t, err)
+				if r.Host != b.hostID() {
+					t.Fatal("Host pin missing before enrollment")
+				}
+			}
 			if !deleting {
 				if err := s.db.Write(ctx, remove); !errors.Is(err, problem.Conflict) {
 					t.Fatal("removed while active", err)
@@ -148,7 +186,7 @@ func TestManagedRecovery(t *testing.T) {
 				check(t, s.WaitReady(ctx, m))
 				r, err := s.read(ctx, m)
 				check(t, err)
-				if r.Environment != "environment" || r.script != "" || r.Setup.Attempt != 1 || r.Host != "pinned" {
+				if r.Environment != "environment" || r.script != "" || r.Setup.Attempt != 1 || r.Host != b.hostID() {
 					t.Fatal("incomplete recovery")
 				}
 				check(t, s.db.Write(ctx, remove))
@@ -178,7 +216,7 @@ func TestMissingReleaseAndUntouchedReservation(t *testing.T) {
 	defer cancel()
 	db := storetest.Open(t, events.Schema, Schema)
 	s := New(db, events.New(), nil)
-	s.boat = nil // any allocation would fail the test
+	s.place = nil // any allocation would fail the test
 	var m, other id.Machine
 	check(t, db.Write(ctx, func(tx *store.Tx) error {
 		var err error
@@ -243,9 +281,9 @@ func TestSetupObservationErrorIsNotAFailure(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	db := storetest.Open(t, events.Schema, hosts.Schema, Schema)
-	b := &sandbox{t: t}
+	b := newSandbox(t)
 	s := New(db, events.New(), registry{&linktest.Machine{}})
-	s.boat = b
+	s.place = b
 	h := b.handlers()
 	h.Commands = &lostObservation{sandbox: b, service: s}
 	check(t, s.Start(ctx, h))
@@ -279,9 +317,9 @@ func TestRetryInstallationAfterUpgrade(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
 	db := storetest.Open(t, events.Schema, hosts.Schema, Schema)
-	b := &sandbox{t: t}
+	b := newSandbox(t)
 	s := New(db, events.New(), registry{&linktest.Machine{}})
-	s.boat = b
+	s.place = b
 	h := b.handlers()
 	h.Installer = newRelease{b}
 	check(t, s.Start(ctx, h))

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/acentricai/projects/core/internal/id"
-	"github.com/acentricai/projects/core/internal/machines/boat"
+	"github.com/acentricai/projects/core/internal/places"
 	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/core/internal/store"
 	"github.com/acentricai/projects/internal/link"
@@ -51,7 +51,11 @@ func (s *Service) maintain(id id.Machine, token, environment string, c *cycle) {
 		attempted := active || protected
 		if attempted && !draining {
 			ctx, cancel := context.WithTimeout(s.life, 80*time.Second)
-			err = s.boat.Maintain(ctx, environment, token, active, boat.IdleSeconds)
+			duration := 15 * time.Minute
+			if active {
+				duration = 2 * time.Minute
+			}
+			err = s.place.KeepAwake(ctx, places.Ref{ID: environment, Key: token}, duration, active)
 			if err == nil && active && !waking {
 				s.refreshRoute(ctx, id, environment, token)
 			}
@@ -211,7 +215,7 @@ func (s *Service) drainPower(m id.Machine) <-chan struct{} {
 	return nil
 }
 
-// A cold resume can invalidate the saved URL. Ask Boat only after a wake or
+// A cold resume can invalidate the saved URL. Ask the place only after a wake or
 // renewal for real work, never to check an idle sandbox. A failure here is
 // not a failed power lease: the original route may still connect.
 func (s *Service) refreshRoute(ctx context.Context, m id.Machine, environment, token string) {
@@ -232,8 +236,8 @@ func (s *Service) verifyRoute(ctx context.Context, m id.Machine, environment, to
 	if err != nil || s.hostStatus(h).Online {
 		return
 	}
-	endpoint, _, err := s.boat.Installer(ctx, environment, token)
-	if err == nil {
+	endpoint, err := s.place.Address(ctx, places.Ref{ID: environment, Key: token})
+	if err == nil && endpoint != "" {
 		// A changed generation makes the saved URL useless. The first
 		// 10-second pin check can expire before the Host starts listening.
 		// Retry that check, not the command, and never bypass a rejected pin.

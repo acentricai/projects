@@ -11,27 +11,25 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/acentricai/projects/core/internal/places"
+	"github.com/acentricai/projects/core/internal/problem"
 	"github.com/acentricai/projects/internal/link"
 )
 
-// IdleSeconds is the idle interval after Core releases the last active hold.
-const IdleSeconds = 15 * 60
+// idleSeconds is the idle interval after Core releases the last active hold.
+const idleSeconds = 15 * 60
 
-type Options struct {
-	Size string
-	From string // Snapshot chosen by Core, never by the caller.
-}
+var _ places.Service = (*Client)(nil)
+
+var sizes = []string{"small", "default", "large", "xlarge"}
 
 func ValidSize(size string) bool {
-	switch size {
-	case "", "small", "default", "large", "xlarge":
-		return true
-	}
-	return false
+	return size == "" || slices.Contains(sizes, size)
 }
 
 var boatID = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
@@ -39,6 +37,8 @@ var boatID = regexp.MustCompile("^[A-Za-z0-9_-]{1,128}$")
 const ownershipLabel = "core-machine"
 
 type Client struct {
+	Deploy deployer
+
 	mu        sync.RWMutex
 	key, base string
 	http      *http.Client
@@ -50,6 +50,17 @@ func (b *Client) SetKey(key string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.key = key
+}
+
+func (b *Client) Check(ctx context.Context) (places.Info, error) {
+	b.mu.RLock()
+	key := b.key
+	b.mu.RUnlock()
+	owner, err := b.Verify(ctx, key)
+	if err != nil {
+		return places.Info{}, placeError(err)
+	}
+	return places.Info{Owner: owner, Sizes: slices.Clone(sizes)}, nil
 }
 
 var boatKey = regexp.MustCompile(`^(boat|box)_[!-~]{1,500}$`)
@@ -119,7 +130,7 @@ func (b *Client) request(ctx context.Context, base, method, path string, body, r
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return &Failure{cause: link.ErrUnavailable, Kind: "transport"}
+		return &failure{cause: link.ErrUnavailable, Kind: "transport"}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -128,15 +139,20 @@ func (b *Client) request(ctx context.Context, base, method, path string, body, r
 		Code string
 	}
 	failed := func(kind string, cause error) error {
-		return &Failure{cause: cause, Kind: kind, HTTP: resp.StatusCode, Excerpt: Excerpt(string(data))}
+		return &failure{cause: cause, Kind: kind, HTTP: resp.StatusCode, Excerpt: Excerpt(string(data))}
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return failed("http", link.ErrDenied)
 	}
 	if err != nil || json.Unmarshal(data, &envelope) != nil {
 		return failed("response", link.ErrUnavailable)
 	}
 	if !envelope.OK || resp.StatusCode/100 != 2 {
 		switch resp.StatusCode {
-		case 401, 403:
-			return failed("http", link.ErrDenied)
+		case 400, 422:
+			if method == http.MethodPost && base == b.base && path == "" {
+				return failed("http", link.ErrInvalid)
+			}
 		case 404:
 			return failed("http", link.ErrNotFound)
 		case 409:
@@ -157,33 +173,44 @@ var errCreating = errors.New("creation in progress")
 
 // Boat retains idempotency keys for 24 hours. On a late restart, recover
 // by the private allocation label only. Never issue a second billable create.
-func (b *Client) Allocate(ctx context.Context, token string, o Options, started time.Time) (string, error) {
-	if token == "" || started.IsZero() || !ValidSize(o.Size) {
-		return "", link.ErrInvalid
+func (b *Client) Create(ctx context.Context, r places.Ref, o places.Options) (string, error) {
+	token, started := r.Key, r.Asked
+	if !boatID.MatchString(token) || started.IsZero() || !ValidSize(o.Size) || o.Folder != "" ||
+		o.Template != "" && !snapshotName.MatchString(o.Template) {
+		return "", problem.Invalid
+	}
+	if r.ID != "" {
+		if err := b.owned(ctx, r.ID, token); err != nil {
+			return "", placeError(err)
+		}
+		return r.ID, nil
 	}
 	var reply struct{ Sandbox sandbox }
 	body := map[string]any{
-		"name": "machine-" + strings.ToLower(token), "type": cmp.Or(o.Size, "small"), "ttlSeconds": IdleSeconds,
+		"name": "machine-" + strings.ToLower(token), "type": cmp.Or(o.Size, sizes[0]), "ttlSeconds": idleSeconds,
 		"noEnv": true, "labels": map[string]string{ownershipLabel: token},
 	}
-	if o.From != "" {
-		body["from"] = o.From
+	if o.Template != "" {
+		body["from"] = o.Template
 	}
 	for {
 		if time.Since(started) >= 23*time.Hour {
 			id, err := b.find(ctx, token)
 			if err == nil && id == "" {
-				return "", link.ErrConflict
+				return "", problem.Conflict
 			}
-			return id, err
+			return id, placeError(err)
 		}
 		err := b.call(ctx, "POST", "", body, &reply, "Idempotency-Key", token)
 		if !errors.Is(err, errCreating) {
 			if err != nil {
-				return "", err
+				return "", placeError(err)
 			}
 			if !boatID.MatchString(reply.Sandbox.ID) {
-				return "", link.ErrUnavailable
+				return "", problem.Unavailable
+			}
+			if key, ok := reply.Sandbox.Labels[ownershipLabel]; ok && key != token {
+				return "", problem.Conflict
 			}
 			return reply.Sandbox.ID, nil
 		}
@@ -229,39 +256,44 @@ func (b *Client) owned(ctx context.Context, id, token string) error {
 	return nil
 }
 
-func (b *Client) Installer(ctx context.Context, id, token string) (string, func(context.Context, string, []byte) ([]byte, error), error) {
-	if err := b.owned(ctx, id, token); err != nil {
-		return "", nil, err
+func (b *Client) Address(ctx context.Context, r places.Ref) (string, error) {
+	state, err := b.State(ctx, r)
+	if err != nil {
+		return "", err
+	}
+	if state == places.Gone {
+		return "", problem.NotFound
+	}
+	if state != places.Awake {
+		return "", problem.Unavailable
 	}
 	var reply struct{ URL string }
-	if err := b.call(ctx, "POST", "/"+id+"/host", map[string]any{"port": 7431, "title": "Machine Host"}, &reply); err != nil {
-		return "", nil, err
+	if err := b.call(ctx, "POST", "/"+r.ID+"/host", map[string]any{"port": 7431, "title": "Machine Host"}, &reply); err != nil {
+		return "", placeError(err)
 	}
 	endpoint, err := url.Parse(reply.URL)
 	if err != nil || endpoint.Scheme != "https" || endpoint.Hostname() == "" || endpoint.User != nil || endpoint.Fragment != "" {
-		return "", nil, link.ErrUnavailable
+		return "", problem.Unavailable
 	}
 	endpoint.Scheme = "wss"
-	run := func(ctx context.Context, script string, stdin []byte) ([]byte, error) {
-		return b.installCommand(ctx, id, token, script, stdin)
-	}
-	return endpoint.String(), run, nil
+	return endpoint.String(), nil
 }
 
-func (b *Client) Delete(ctx context.Context, id, token string, started time.Time) error {
-	if token == "" {
-		return link.ErrInvalid
+func (b *Client) Delete(ctx context.Context, r places.Ref) error {
+	id, token := r.ID, r.Key
+	if !boatID.MatchString(token) {
+		return problem.Invalid
 	}
 	if id == "" {
 		// The process may have died after allocation but before saving
 		// the ID. Deleting must never call the create API to find it.
 		found, err := b.find(ctx, token)
 		if err != nil {
-			return err
+			return placeError(err)
 		}
 		if found == "" {
-			if time.Since(started) < 2*time.Minute {
-				return link.ErrUnavailable
+			if time.Since(r.Asked) < 2*time.Minute {
+				return problem.Unavailable
 			}
 			return nil
 		}
@@ -274,5 +306,5 @@ func (b *Client) Delete(ctx context.Context, id, token string, started time.Time
 	if errors.Is(err, link.ErrNotFound) {
 		return nil
 	}
-	return err
+	return placeError(err)
 }
