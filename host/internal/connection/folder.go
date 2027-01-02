@@ -23,6 +23,15 @@ func folderPath(raw string) (string, error) {
 			return "", err
 		}
 		raw = home + strings.TrimPrefix(raw, "~")
+	} else if !filepath.IsAbs(raw) {
+		if !filepath.IsLocal(raw) || filepath.Clean(raw) == "." {
+			return "", link.ErrInvalid
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		raw = filepath.Join(home, "Acentric", raw)
 	}
 	if !filepath.IsAbs(raw) || strings.IndexByte(raw, 0) >= 0 {
 		return "", link.ErrInvalid
@@ -62,7 +71,11 @@ func identify(path string) (owner, error) {
 	return owner{string(data[:n]), uint64(stat.Dev), stat.Ino}, nil
 }
 
-func createFolder(path string) (*owner, error) {
+func managed(name string) bool {
+	return name != "" && name != "~" && !strings.HasPrefix(name, "~/") && !filepath.IsAbs(name)
+}
+
+func createFolder(path, name string) (*owner, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return nil, err
 	}
@@ -79,7 +92,7 @@ func createFolder(path string) (*owner, error) {
 		}
 		return nil, nil
 	}
-	if home, err := os.UserHomeDir(); err != nil || filepath.Clean(home) == path {
+	if !managed(name) {
 		return nil, nil
 	}
 	if canonical, err := filepath.EvalSymlinks(path); err != nil || canonical != path {
@@ -97,7 +110,9 @@ func createFolder(path string) (*owner, error) {
 }
 
 func (c *Connection) deletable(m *member) bool {
-	if m.Owner == nil {
+	// No original relative name was recorded on older connections. They
+	// could also claim a newly created absolute path, so keep those folders.
+	if m.Owner == nil || !managed(m.Name) {
 		return false
 	}
 	if canonical, err := filepath.EvalSymlinks(m.Folder); err != nil || canonical != m.Folder {

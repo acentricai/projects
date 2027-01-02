@@ -16,13 +16,17 @@ var validRef = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 func (r Ref) Valid() bool { return validRef.MatchString(string(r)) }
 
+// Start creates or resumes a Host and replaces its lease. Without Folder it
+// only refers to an existing Machine. With Existing it never wakes one up.
 type Start struct {
-	Folder string        `json:"folder,omitempty"`
-	For    time.Duration `json:"for,omitempty"`
-	Ref    Ref           `json:"ref"`
+	Existing bool          `json:"existing,omitempty"`
+	Folder   string        `json:"folder,omitempty"`
+	For      time.Duration `json:"for,omitempty"`
+	Ref      Ref           `json:"ref"`
 }
 
 type Host struct {
+	Starting        bool              `json:"starting,omitempty"`
 	Folder          string            `json:"folder"`
 	CanRemoveFolder bool              `json:"can_remove_folder"`
 	Port            uint16            `json:"port"` // First of ten consecutive ports.
@@ -37,6 +41,9 @@ type Activity struct {
 }
 
 type Info struct {
+	Name            string     `json:"name"`
+	Version         string     `json:"version"`
+	DiskBytes       uint64     `json:"disk_bytes"`
 	System          string     `json:"system"`
 	Cores           int        `json:"cores"`
 	MemoryBytes     uint64     `json:"memory_bytes"`

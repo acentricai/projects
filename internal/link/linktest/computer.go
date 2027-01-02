@@ -37,6 +37,9 @@ func (c *Computer) Start(ctx context.Context, arg computer.Start) (computer.Host
 	}
 	h, ok := c.hosts[arg.Ref]
 	if !ok {
+		if arg.Existing || arg.Folder == "" {
+			return h, link.ErrNotFound
+		}
 		pub, _, err := ed25519.GenerateKey(rand.Reader)
 		if err != nil {
 			return h, err
@@ -53,14 +56,19 @@ func (c *Computer) Start(ctx context.Context, arg computer.Start) (computer.Host
 			port += 10
 		}
 		h = computer.Host{Ref: arg.Ref, PublicKey: pub, Folder: arg.Folder, Port: port}
-	} else if h.Folder != arg.Folder {
+	} else if arg.Folder != "" && h.Folder != arg.Folder {
 		return computer.Host{}, link.ErrConflict
 	}
-	if !time.Now().Before(c.deadlines[arg.Ref]) {
-		delete(c.deadlines, arg.Ref)
+	if arg.Existing {
+		h, err := c.lookup(ctx, arg.Ref)
+		if err != nil || !h.Running {
+			return h, err
+		}
 	}
-	if end := time.Now().Add(arg.For); arg.For > 0 && end.After(c.deadlines[arg.Ref]) {
-		c.deadlines[arg.Ref] = end
+	if arg.For > 0 {
+		c.deadlines[arg.Ref] = time.Now().Add(arg.For)
+	} else {
+		delete(c.deadlines, arg.Ref)
 	}
 	h.Running = true
 	c.hosts[arg.Ref] = h
